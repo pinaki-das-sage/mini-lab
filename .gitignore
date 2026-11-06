@@ -1,0 +1,18 @@
+# Purpose: Keeps machine-specific credentials, generated uploads, and local runtime output out of version control.
+# @author    Pinaki Das <pinaki.das@sage.com>
+# @copyright 2026 Sage Intacct Corporation, All Rights Reserved
+
+# Local secrets copied from the tracked examples.
+/app/config/database.php
+/app/config/ai.php
+
+# User-uploaded source documents and generated exports are runtime data.
+/storage/uploads/*
+!/storage/uploads/README.md
+/storage/exports/*
+!/storage/exports/README.md
+
+# Editor and operating-system metadata.
+.DS_Store
+.idea/
+.vscode/

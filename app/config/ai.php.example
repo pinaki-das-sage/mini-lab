@@ -1,0 +1,19 @@
+<?php
+/**
+ * Purpose: Provides a safe local-only template for Team 2's server-side LLM integration settings.
+ *
+ * @author    Pinaki Das <pinaki.das@sage.com>
+ * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
+ *
+ * Copy this file to ai.php and use environment variables for the real API key.
+ * Never expose this configuration or an API key to browser JavaScript.
+ */
+
+declare(strict_types=1);
+
+return [
+    'provider' => getenv('INTELLIFLOW_AI_PROVIDER') ?: 'replace-with-provider-name',
+    'api_url' => getenv('INTELLIFLOW_AI_API_URL') ?: 'https://replace-with-provider-endpoint.example/v1',
+    'api_key' => getenv('INTELLIFLOW_AI_API_KEY') ?: 'replace-with-secret-api-key',
+    'timeout_seconds' => 45,
+];

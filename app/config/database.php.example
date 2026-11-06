@@ -1,0 +1,20 @@
+<?php
+/**
+ * Purpose: Provides a safe local-only Oracle configuration template for IntelliFlow Hub.
+ *
+ * @author    Pinaki Das <pinaki.das@sage.com>
+ * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
+ *
+ * Copy this file to database.php, replace the placeholder values, and keep the
+ * copied file out of version control. Environment variables are preferred so
+ * credentials do not sit in source files.
+ */
+
+declare(strict_types=1);
+
+return [
+    'username' => getenv('INTELLIFLOW_DB_USERNAME') ?: 'replace-with-local-schema-user',
+    'password' => getenv('INTELLIFLOW_DB_PASSWORD') ?: 'replace-with-local-schema-password',
+    'connection_string' => getenv('INTELLIFLOW_DB_DSN') ?: '//localhost:1521/FREEPDB1',
+    'character_set' => 'AL32UTF8',
+];
