@@ -6,6 +6,8 @@ Purpose: Gives Team 3 a practical onboarding brief, starter tasks, and completio
 
 # Team 3 brief — Approval and GL Coding
 
+The team page is currently a placeholder. Login, Smarty views, the Oracle schema, and user permissions are shared foundations; approval and coding workflows remain to be implemented. Enforce the applicable registered `approvals` and `invoices` permissions in server-side actions.
+
 ## Your mission
 
 Make invoice decisions reliable and auditable. An approver must see confirmed invoice data and line-level GL coding, make an allowed decision, and leave a permanent event explaining what happened.
@@ -80,4 +82,4 @@ This prevents two approvers from silently overwriting each other's decision and 
 
 - What amount threshold needs a second approval level for the exercise?
 - Is a comment mandatory for rejection and return? The recommended answer is yes.
-- How will this learning project identify the current user before real authentication exists? Use a controlled development identity, not a free-text browser value.
+- How should the authenticated user's identity be represented in each approval audit event? Use the server-side session identity rather than a free-text browser value.

@@ -6,6 +6,8 @@ Purpose: Gives Team 1 a practical onboarding brief, starter tasks, and completio
 
 # Team 1 brief — Master Data
 
+The team page is currently a placeholder. Login, Smarty views, the Oracle schema, and user permissions are shared foundations; master-data CRUD remains to be implemented. Use the registered `vendors` and `gl_accounts` permissions in server-side actions.
+
 ## Your mission
 
 Build the trustworthy reference data that every other IntelliFlow Hub module uses. Your first users need to create, find, view, and maintain vendors and GL accounts without introducing duplicates or unsafe SQL.
@@ -26,7 +28,7 @@ Build the trustworthy reference data that every other IntelliFlow Hub module use
 ## Day 1 starting points
 
 1. Read the [master data migrations](../../database/001-master-data), especially the `VENDORS` and `GL_ACCOUNTS` constraints.
-2. Run the seed script in the shared development schema and inspect the 50 records of each type.
+2. Run `./migration.sh --with-seed` in a disposable development schema and inspect the 50 sample records of each type.
 3. Read `../common/db/class.db.php`. Every SQL value must be passed as a named bind variable.
 4. Build a read-only vendor list first. Display vendor code, name, term, status, and Intacct mapping ID.
 5. Add a bound search by vendor name or code before creating an add/edit form.

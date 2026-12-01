@@ -6,4 +6,4 @@ Purpose: Keeps the ignored runtime upload directory present without placing sour
 
 # Runtime uploads
 
-Team 2 stores validated local development uploads here. This directory is ignored by Git; do not place real customer invoices in the repository.
+Team 2 may store validated local development uploads here after implementing ingestion. Upload handling is not implemented yet. Generated files in this directory are ignored by Git; do not place real customer invoices in the repository.

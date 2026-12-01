@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+# Purpose: Exercises Smarty pages, sessions, API authorization, and user CRUD against an isolated SQLite stand-in.
+# @author    Pinaki Das <pinaki.das@sage.com>
+# @copyright 2026 Sage Intacct Corporation, All Rights Reserved
+
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+PHP = os.environ.get('PHP_BIN', 'php')
+
+
+def request(opener, base, path, method='GET', body=None, csrf=None):
+    headers = {}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers['Content-Type'] = 'application/json'
+    if csrf is not None:
+        headers['X-CSRF-Token'] = csrf
+    req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+    try:
+        response = opener.open(req, timeout=5)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        raw = response.read().decode()
+        content_type = response.headers.get('Content-Type', '')
+        return response.status, json.loads(raw) if 'application/json' in content_type else raw
+
+
+def main():
+    if not (ROOT / 'vendor/autoload.php').exists():
+        raise SystemExit('Run composer install before the HTTP tests.')
+    with tempfile.TemporaryDirectory(prefix='intelliflow-http-') as directory:
+        temp = Path(directory)
+        shutil.copytree(ROOT / 'app', temp / 'app')
+        shutil.copytree(ROOT / 'public', temp / 'public')
+        shutil.copy2(ROOT / 'tests/support/sqlite_bootstrap.php', temp / 'app/bootstrap.php')
+        (temp / 'vendor').symlink_to(ROOT / 'vendor', target_is_directory=True)
+        (temp / 'storage').mkdir()
+        (temp / 'public/mini').mkdir()
+        (temp / 'public/mini/public').symlink_to(temp / 'public', target_is_directory=True)
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
+        base = f'http://127.0.0.1:{port}'
+        env = os.environ.copy()
+        env['INTELLIFLOW_TEST_SQLITE'] = str(temp / 'test.sqlite')
+        env['APP_BASE_PATH'] = ''
+        server = subprocess.Popen([PHP, '-S', f'127.0.0.1:{port}', '-t', str(temp / 'public')], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        admin = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        graduate = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        mounted = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        try:
+            for attempt in range(50):
+                try:
+                    status, page = request(admin, base, '/login/index.php')
+                    break
+                except urllib.error.URLError:
+                    if server.poll() is not None:
+                        raise RuntimeError('PHP server exited before starting.')
+                    time.sleep(.1)
+            else:
+                raise RuntimeError('PHP server did not start.')
+            assert status == 200 and '<h1>Sign in</h1>' in page and '/assets/css/app.css' in page
+            status, mounted_page = request(mounted, base, '/mini/public/login/index.php')
+            assert status == 200 and '/mini/public/assets/css/app.css' in mounted_page
+            status, mounted_login = request(mounted, base, '/mini/public/api/index.php/session', 'POST', {'username': 'admin', 'password': 'admin'})
+            assert status == 200 and mounted_login['user']['role'] == 'admin'
+            status, _ = request(mounted, base, '/mini/public/api/index.php/users')
+            assert status == 200
+            status, login_page = request(browser, base, '/login/index.php')
+            login_token = re.search(r'name="csrf" value="([a-f0-9]+)"', login_page).group(1)
+            body = urllib.parse.urlencode({'username': 'admin', 'password': 'admin', 'csrf': login_token}).encode()
+            with browser.open(urllib.request.Request(base + '/login/index.php', data=body, method='POST')) as response:
+                dashboard = response.read().decode()
+                assert response.status == 200 and 'Invoice processing' in dashboard and 'Administrator' in dashboard
+            logout_token = re.search(r'name="csrf" value="([a-f0-9]+)"', dashboard).group(1)
+            body = urllib.parse.urlencode({'csrf': logout_token}).encode()
+            with browser.open(urllib.request.Request(base + '/logout/index.php', data=body, method='POST')) as response:
+                assert '<h1>Sign in</h1>' in response.read().decode()
+            status, data = request(admin, base, '/api/index.php/users')
+            assert status == 401, (status, data)
+            status, data = request(admin, base, '/api/index.php/session', 'POST', {'username': 'admin', 'password': 'admin'})
+            assert status == 200 and data['user']['role'] == 'admin' and data['user']['permissions'] == {}
+            csrf = data['csrf_token']
+            status, page = request(admin, base, '/users/index.php')
+            assert status == 200 and 'Object permissions' in page and 'Users' in page
+            payload = {'username': 'learner', 'display_name': 'Learner', 'password': 'testpass', 'role': 'non-admin', 'active': True, 'permissions': {'vendors': {'read': True}}}
+            status, _ = request(admin, base, '/api/index.php/users', 'POST', payload)
+            assert status == 403
+            status, data = request(admin, base, '/api/index.php/users', 'POST', payload, csrf)
+            assert status == 201 and data['user']['permissions']['vendors']['read'] is True and 'password' not in data['user']
+            user_id = data['user']['id']
+            status, data = request(graduate, base, '/api/index.php/session', 'POST', {'username': 'learner', 'password': 'testpass'})
+            assert status == 200 and data['user']['role'] == 'non-admin'
+            status, _ = request(graduate, base, '/api/index.php/users')
+            assert status == 403
+            status, _ = request(graduate, base, '/users/index.php')
+            assert status == 403
+            payload['permissions'] = {'invoices': {'read': True}}
+            payload.pop('password')
+            status, data = request(admin, base, f'/api/index.php/users/{user_id}', 'PUT', payload, csrf)
+            assert status == 200 and data['user']['permissions']['invoices']['read'] is True and 'vendors' not in data['user']['permissions']
+            status, data = request(graduate, base, '/api/index.php/session')
+            assert status == 200 and data['user']['permissions']['invoices']['read'] is True
+            status, _ = request(admin, base, '/api/index.php/users/1', 'DELETE', csrf=csrf)
+            assert status == 422
+            status, _ = request(admin, base, f'/api/index.php/users/{user_id}', 'DELETE', csrf=csrf)
+            assert status == 200
+            status, _ = request(graduate, base, '/api/index.php/session')
+            assert status == 401
+            status, _ = request(admin, base, '/api/index.php/session', 'DELETE', csrf=csrf)
+            assert status == 200
+            print('Smarty and HTTP session, authorization, and CRUD checks passed (SQLite stand-in; Oracle not exercised).')
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+
+
+if __name__ == '__main__':
+    main()

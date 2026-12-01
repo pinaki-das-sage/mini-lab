@@ -1,0 +1,101 @@
+<?php
+/**
+ * Purpose: Exercises user CRUD and permissions with an isolated SQLite test adapter.
+ *
+ * @author    Pinaki Das <pinaki.das@sage.com>
+ * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
+ */
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/vendor/autoload.php';
+require_once dirname(__DIR__) . '/app/users/service.php';
+
+function checkUserTest(bool $value, string $message): void
+{
+    if (!$value) { throw new RuntimeException($message); }
+}
+function expectUserValidation(callable $operation): void
+{
+    try { $operation(); } catch (UserValidationException $expected) { return; }
+    throw new RuntimeException('Expected user validation failure.');
+}
+
+/** This test adapter is not an Oracle substitute; it exercises service behavior only. */
+final class UserTestDatabase
+{
+    private PDO $db;
+    private int $sequence = 0;
+    public function __construct()
+    {
+        $this->db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_CASE => PDO::CASE_UPPER]);
+        $this->db->exec('PRAGMA foreign_keys = ON');
+        $this->db->exec('CREATE TABLE APP_USERS (USER_ID INTEGER PRIMARY KEY, USERNAME TEXT UNIQUE NOT NULL, DISPLAY_NAME TEXT NOT NULL, PASSWORD_HASH TEXT NOT NULL, USER_ROLE TEXT NOT NULL, IS_ACTIVE TEXT NOT NULL, UPDATED_AT TEXT)');
+        $this->db->exec('CREATE TABLE APP_USER_PERMISSIONS (USER_ID INTEGER NOT NULL, OBJECT_KEY TEXT NOT NULL, CAN_CREATE TEXT NOT NULL, CAN_READ TEXT NOT NULL, CAN_UPDATE TEXT NOT NULL, CAN_DELETE TEXT NOT NULL, PRIMARY KEY (USER_ID, OBJECT_KEY), FOREIGN KEY (USER_ID) REFERENCES APP_USERS(USER_ID) ON DELETE CASCADE)');
+    }
+    private function sql(string $sql): string
+    {
+        $sql = str_replace('SYSTIMESTAMP', 'CURRENT_TIMESTAMP', $sql);
+        $sql = str_replace(' FOR UPDATE', '', $sql);
+        if (str_contains($sql, 'APP_USERS_SEQ.NEXTVAL')) { $sql = str_replace('APP_USERS_SEQ.NEXTVAL', (string) ++$this->sequence, $sql); }
+        return $sql;
+    }
+    public function execute(string $sql, array $params = []): int
+    {
+        $statement = $this->db->prepare($this->sql($sql));
+        $statement->execute($params);
+        return $statement->rowCount();
+    }
+    public function select(string $sql, array $params = []): array
+    {
+        $statement = $this->db->prepare($this->sql($sql));
+        $statement->execute($params);
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+    public function selectOne(string $sql, array $params = []): ?array { return $this->select($sql, $params)[0] ?? null; }
+    public function beginTransaction(): void { $this->db->beginTransaction(); }
+    public function commit(): void { $this->db->commit(); }
+    public function rollback(): void { $this->db->rollBack(); }
+}
+
+$db = new UserTestDatabase();
+$service = new UserService($db);
+$admin = $service->create(['username' => 'admin', 'display_name' => 'Admin', 'password' => 'admin', 'role' => 'admin']);
+checkUserTest($service->authenticate('ADMIN', 'admin')['id'] === $admin['id'], 'Admin authentication failed.');
+checkUserTest($service->authenticate('admin', 'wrong') === null, 'Invalid password accepted.');
+checkUserTest(!array_key_exists('PASSWORD_HASH', $service->getUser($admin['id'])), 'Password hash was exposed.');
+checkUserTest(intelliFlowCan($admin, 'vendors', 'delete') && intelliFlowCan($admin, 'users', 'create'), 'Admin access failed.');
+checkUserTest(!intelliFlowCan($admin, 'missing', 'read') && !intelliFlowCan($admin, 'vendors', 'missing'), 'Unknown access was granted.');
+
+$input = ['username' => 'graduate', 'display_name' => 'Graduate', 'password' => 'example', 'role' => 'non-admin',
+    'permissions' => ['vendors' => ['create' => true, 'read' => true, 'update' => false, 'delete' => false]]];
+$user = $service->create($input);
+checkUserTest(intelliFlowCan($user, 'vendors', 'create') && intelliFlowCan($user, 'vendors', 'read'), 'Granted access failed.');
+checkUserTest(!intelliFlowCan($user, 'vendors', 'delete') && !intelliFlowCan($user, 'users', 'read'), 'Access was granted unexpectedly.');
+checkUserTest(!intelliFlowCan($user, 'invoices', 'read'), 'Missing object permission must default to denied.');
+$inactive = $user;
+$inactive['active'] = false;
+checkUserTest(!intelliFlowCan($inactive, 'vendors', 'read'), 'Inactive user was granted access.');
+expectUserValidation(fn () => $service->create($input));
+expectUserValidation(fn () => $service->create(array_merge($input, ['username' => 'other', 'permissions' => ['unknown' => ['read' => true]]])));
+expectUserValidation(fn () => $service->create(array_merge($input, ['username' => 'other', 'permissions' => ['vendors' => ['read' => 'true']]])));
+expectUserValidation(fn () => $service->create(array_merge($input, ['username' => 'other', 'active' => null])));
+expectUserValidation(fn () => $service->create(array_merge($input, ['username' => 'other', 'permissions' => null])));
+
+$update = ['username' => 'graduate', 'display_name' => 'Updated', 'role' => 'non-admin', 'active' => true,
+    'permissions' => ['invoices' => ['read' => true]]];
+$user = $service->update($user['id'], $update);
+checkUserTest(!intelliFlowCan($user, 'vendors', 'read') && intelliFlowCan($user, 'invoices', 'read'), 'Permission replacement failed.');
+checkUserTest($service->authenticate('graduate', 'example') !== null, 'Omitted update password did not remain unchanged.');
+$update['active'] = false;
+$service->update($user['id'], $update);
+checkUserTest($service->authenticate('graduate', 'example') === null, 'Inactive user was allowed to log in.');
+expectUserValidation(fn () => $service->delete($admin['id']));
+expectUserValidation(fn () => $service->update($admin['id'], ['username' => 'admin', 'display_name' => 'Admin', 'role' => 'non-admin', 'active' => true]));
+checkUserTest($service->getUser($admin['id'])['role'] === 'admin', 'Admin guard did not roll back.');
+$second = $service->create(['username' => 'admin2', 'display_name' => 'Second admin', 'password' => 'admin', 'role' => 'admin']);
+$service->delete($admin['id']);
+checkUserTest($service->getUser($second['id'])['role'] === 'admin', 'Second admin was not retained.');
+$service->delete($user['id']);
+checkUserTest(count($service->listUsers()) === 1, 'Delete or listing failed.');
+
+echo "User CRUD, authentication and permission checks passed (SQLite adapter; Oracle not exercised).\n";

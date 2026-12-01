@@ -6,4 +6,4 @@ Purpose: Keeps the ignored runtime export directory present without placing gene
 
 # Runtime exports
 
-Team 4 may write local payload previews here during development. This directory is ignored by Git; do not use it as a delivery audit system.
+Team 4 may write local payload previews here after implementing export. Payload preview generation is not implemented yet. Generated files in this directory are ignored by Git; do not use it as a delivery audit system.

@@ -6,6 +6,8 @@ Purpose: Gives Team 4 a practical onboarding brief, starter tasks, and completio
 
 # Team 4 brief — Finance Dashboard and Export
 
+The team page is currently a placeholder. Login, Smarty views, the Oracle schema, and user permissions are shared foundations; dashboards and payload previews remain to be implemented. Enforce the applicable registered `exports` permissions in server-side actions.
+
 ## Your mission
 
 Turn approved local invoice data into useful finance views and reviewable Sage Intacct-ready JSON previews. In this mini-project, generating JSON is not the same thing as sending or exporting it.

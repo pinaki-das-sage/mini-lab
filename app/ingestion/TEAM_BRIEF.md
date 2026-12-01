@@ -6,6 +6,8 @@ Purpose: Gives Team 2 a practical onboarding brief, starter tasks, and completio
 
 # Team 2 brief — Ingestion and AI Engine
 
+The team page is currently a placeholder. Login, Smarty views, the Oracle schema, and user permissions are shared foundations; upload, extraction, and review remain to be implemented. Enforce the applicable registered `invoices` permissions in server-side actions.
+
 ## Your mission
 
 Turn an uploaded invoice PDF or image into a reviewer-friendly draft. AI speeds up data entry; it never replaces human verification or database validation.

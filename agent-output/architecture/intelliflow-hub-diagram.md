@@ -9,16 +9,21 @@ Status: Active
 
 ```mermaid
 flowchart LR
-    Browser[Browser: HTML / JavaScript] --> Public[PHP public entry points]
-    Public --> Common[Shared layout and OCI8 gateway]
-    Public --> T1[Team 1: Master Data]
-    Public --> T2[Team 2: Ingestion]
-    Public --> T3[Team 3: Approvals]
-    Public --> T4[Team 4: Dashboard and Export]
-    T1 --> Oracle[(Local Oracle schema)]
-    T2 --> Oracle
-    T3 --> Oracle
-    T4 --> Oracle
-    T2 -. server-side cURL only .-> LLM[LLM API]
-    T4 -. payload preview, no live call .-> Intacct[Sage Intacct REST contracts]
+    Browser[Browser: HTML / JavaScript] --> Public[PHP public entry points and JSON user API]
+    Public --> Views[Smarty templates and shared layout]
+    Public --> Users[Login, user CRUD and permissions]
+    Users --> DB[Shared OCI8 gateway]
+    DB --> Oracle[(Oracle development schema)]
+    Migrations[PHP migration runner] --> DB
+    Public --> Teams[Four team starter pages]
+    Teams -. planned .-> T1[Master Data]
+    Teams -. planned .-> T2[Ingestion]
+    Teams -. planned .-> T3[Approvals]
+    Teams -. planned .-> T4[Dashboard and Export]
+    T1 -. planned .-> DB
+    T2 -. planned .-> DB
+    T3 -. planned .-> DB
+    T4 -. planned .-> DB
+    T2 -. future server-side call .-> LLM[LLM API]
+    T4 -. future payload preview only .-> Intacct[Sage Intacct REST contracts]
 ```

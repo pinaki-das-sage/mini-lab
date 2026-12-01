@@ -2,7 +2,10 @@
     "_readme": [
         "This file locks the dependencies of your project to a known state",
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
-        "This file is @generated automatically"
+        "This file is @generated automatically",
+        "Purpose: Locks the dependency versions used by IntelliFlow Hub.",
+        "@author    Pinaki Das <pinaki.das@sage.com>",
+        "@copyright 2026 Sage Intacct Corporation, All Rights Reserved"
     ],
     "content-hash": "c09bf7440edc5c72865cb2dc707aee7e",
     "packages": [

@@ -2,6 +2,7 @@
   "name": "sage-intacct/intelliflow-hub",
   "description": "Learning application for invoice workflows with reusable Smarty views.",
   "type": "project",
+  "license": "proprietary",
   "authors": [
     { "name": "Pinaki Das", "email": "pinaki.das@sage.com" }
   ],
