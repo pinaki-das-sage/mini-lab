@@ -8,6 +8,8 @@
 !/.env.example
 /app/config/database.php
 /app/config/ai.php
+/vendor/
+/storage/smarty/
 
 # User-uploaded source documents and generated exports are runtime data.
 /storage/uploads/*

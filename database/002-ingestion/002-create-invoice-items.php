@@ -1,0 +1,38 @@
+<?php
+/**
+ * Purpose: Migration to create invoice items for IntelliFlow Hub.
+ *
+ * @author    Pinaki Das <pinaki.das@sage.com>
+ * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
+ */
+
+declare(strict_types=1);
+
+return [
+    'type' => 'schema',
+    'up' => static function ($db): void {
+        $db->execute(<<<'SQL'
+CREATE TABLE INVOICE_ITEMS (
+    INVOICE_ITEM_ID        NUMBER(12)      NOT NULL,
+    INVOICE_ID             NUMBER(12)      NOT NULL,
+    LINE_NUMBER            NUMBER(6)       NOT NULL,
+    DESCRIPTION            VARCHAR2(1000 CHAR) NOT NULL,
+    QUANTITY               NUMBER(18, 4)   DEFAULT 1 NOT NULL,
+    UNIT_PRICE             NUMBER(18, 4)   DEFAULT 0 NOT NULL,
+    LINE_AMOUNT            NUMBER(18, 2)   DEFAULT 0 NOT NULL,
+    GL_ACCOUNT_ID          NUMBER(12),
+    TAX_CODE               VARCHAR2(30 CHAR),
+    PROJECT_CODE           VARCHAR2(50 CHAR),
+    CREATED_AT             TIMESTAMP(6)    DEFAULT SYSTIMESTAMP NOT NULL,
+    UPDATED_AT             TIMESTAMP(6)    DEFAULT SYSTIMESTAMP NOT NULL,
+    CONSTRAINT PK_INVOICE_ITEMS PRIMARY KEY (INVOICE_ITEM_ID),
+    CONSTRAINT UQ_INVOICE_ITEMS_LINE UNIQUE (INVOICE_ID, LINE_NUMBER),
+    CONSTRAINT FK_INVOICE_ITEMS_INVOICE FOREIGN KEY (INVOICE_ID) REFERENCES INVOICES (INVOICE_ID),
+    CONSTRAINT FK_INVOICE_ITEMS_GL_ACCOUNT FOREIGN KEY (GL_ACCOUNT_ID) REFERENCES GL_ACCOUNTS (GL_ACCOUNT_ID),
+    CONSTRAINT CK_INVOICE_ITEMS_LINE CHECK (LINE_NUMBER > 0),
+    CONSTRAINT CK_INVOICE_ITEMS_QUANTITY CHECK (QUANTITY > 0),
+    CONSTRAINT CK_INVOICE_ITEMS_PRICES CHECK (UNIT_PRICE >= 0 AND LINE_AMOUNT >= 0)
+)
+SQL);
+    },
+];

@@ -1,14 +1,17 @@
--- Purpose: Creates or refreshes deterministic local development data for IntelliFlow Hub dashboards and payload exercises.
--- @author    Pinaki Das <pinaki.das@sage.com>
--- @copyright 2026 Sage Intacct Corporation, All Rights Reserved
---
--- Prerequisite: Run schema.sql first in a disposable development schema.
--- This script is idempotent for its reserved VEND-*, GL-*, and SEED-INV-* records.
--- It creates 50 vendors, 50 GL accounts, 50 invoice headers, 100 invoice lines,
--- and audit history for the approved invoices. It does not delete non-seed data.
+<?php
+/**
+ * Purpose: Migration to seed development data for IntelliFlow Hub.
+ *
+ * @author    Pinaki Das <pinaki.das@sage.com>
+ * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
+ */
 
-WHENEVER SQLERROR EXIT SQL.SQLCODE ROLLBACK;
+declare(strict_types=1);
 
+return [
+    'type' => 'seed',
+    'up' => static function ($db): void {
+        $db->execute(<<<'SQL'
 DECLARE
     l_vendor_id       VENDORS.VENDOR_ID%TYPE;
     l_gl_account_id   GL_ACCOUNTS.GL_ACCOUNT_ID%TYPE;
@@ -123,7 +126,7 @@ BEGIN
             target.TOTAL_AMOUNT = l_total,
             target.STATUS = l_status,
             target.SOURCE_FILENAME = 'seed-invoice-' || TO_CHAR(i, 'FM000') || '.pdf',
-            target.AI_EXTRACTION_JSON = '{"source":"seed_data.sql","seedInvoice":' || TO_CHAR(i) || '}',
+            target.AI_EXTRACTION_JSON = '{"source":"001-seed-development-data.php","seedInvoice":' || TO_CHAR(i) || '}',
             target.EXTRACTION_CONFIDENCE = 92.50,
             -- Approved is deliberately not synonymous with exported. Team 4 needs
             -- these records available for payload-preview exercises.
@@ -140,7 +143,7 @@ BEGIN
             'PO-SEED-' || TO_CHAR(i, 'FM000'), l_invoice_date, l_due_date,
             'USD', l_subtotal, l_tax, l_total, l_status,
             'seed-invoice-' || TO_CHAR(i, 'FM000') || '.pdf',
-            '{"source":"seed_data.sql","seedInvoice":' || TO_CHAR(i) || '}',
+            '{"source":"001-seed-development-data.php","seedInvoice":' || TO_CHAR(i) || '}',
             92.50,
             NULL
         );
@@ -236,8 +239,7 @@ BEGIN
         END IF;
     END LOOP;
 
-    COMMIT;
 END;
-/
-
-PROMPT Seed data complete. Expected counts: 50 vendors, 50 GL accounts, 50 invoices, 100 invoice items.
+SQL);
+    },
+];

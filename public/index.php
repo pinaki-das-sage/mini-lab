@@ -47,7 +47,7 @@ intelliFlowRenderPageStart('Day 1 Starter Kit');
 <section class="callout">
     <h2>Before writing feature code</h2>
     <p>
-        Run the Oracle schema and seed scripts, create your ignored local <code>.env</code> configuration,
+        Create your ignored local <code>.env</code> configuration, run the Oracle migrations,
         and read your team's README under <code>app/</code>. The first UI pages deliberately do
         not connect to Oracle, so the application can be introduced before credentials are shared.
     </p>
