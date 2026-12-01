@@ -1,21 +1,8 @@
----
-ID: 000
-Origin: 000
-UUID: 1f6a0d4c
-Status: Active
----
-
 # IntelliFlow Hub system architecture
-
-## Changelog
-
-| Date | Change | Rationale | Plan |
-| --- | --- | --- | --- |
-| 2026-11-06 | Established Day 1 starter architecture | Give four graduate teams stable boundaries before feature implementation | Direct user request |
 
 ## Purpose
 
-IntelliFlow Hub is an external invoice-processing satellite application. It stores workflow data in its own Oracle schema and produces Sage Intacct-compatible payload previews after local approval. It is not a Sage Intacct customization and does not make live Intacct calls in the Day 1 scope.
+IntelliFlow Hub is an external invoice-processing application. It stores workflow data in its own Oracle schema and produces Sage Intacct-compatible payload previews after local approval. It is not a Sage Intacct customization and does not make live Intacct calls in the Day 1 scope.
 
 ## High-level architecture
 

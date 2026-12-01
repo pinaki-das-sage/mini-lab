@@ -26,7 +26,7 @@ Turn an uploaded invoice PDF or image into a reviewer-friendly draft. AI speeds 
 
 ## Day 1 starting points
 
-1. Read `../config/ai.php.example`; copy it locally only when a safe development key is available. Never commit `ai.php`.
+1. Read the AI settings in `../../.env.example`; add a safe development key to your ignored `.env` only when one is available. The AI integration is not implemented yet.
 2. Read the `INVOICES` and `INVOICE_ITEMS` fields in [the schema](../../database/schema.sql).
 3. Start with an upload page that accepts a file and shows its filename and size—without any AI call.
 4. Define a small extraction contract before writing cURL code: vendor name, invoice number, invoice date, due date, currency, subtotal, tax, total, and line items.

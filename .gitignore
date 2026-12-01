@@ -3,6 +3,9 @@
 # @copyright 2026 Sage Intacct Corporation, All Rights Reserved
 
 # Local secrets copied from the tracked examples.
+/.env
+/.env.*
+!/.env.example
 /app/config/database.php
 /app/config/ai.php
 

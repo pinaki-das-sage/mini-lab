@@ -18,9 +18,10 @@ IntelliFlow Hub is a learning project for turning vendor invoices into reviewed,
 ## Directory map
 
 ```text
+.env.example               # Configuration template; copy to ignored .env.
 app/
-  config/                  # Tracked configuration examples only; real secrets stay ignored.
   common/
+    config/environment.php # Reads .env and process environment settings.
     db/class.db.php        # Shared OCI8 wrapper used by every team.
     layout/                # Shared PHP page header and footer helpers.
   master_data/             # Team 1 domain code.
@@ -37,16 +38,33 @@ agent-output/architecture/ # Current architecture decision record and diagram.
 
 ## Local setup
 
-1. Confirm PHP has OCI8 enabled: `php -m | grep oci8`.
-2. In a disposable Oracle development schema, run `database/schema.sql`, then `database/seed_data.sql`.
-3. Copy `app/config/database.php.example` to `app/config/database.php` and enter local connection details. Do not commit that file.
-4. Start PHP's local development server from the project root:
+1. Install PHP 8 with OCI8 and a compatible Oracle client. Confirm the PHP environment you will use has OCI8 enabled: `php -m | grep -i oci8`. For Apache or PHP-FPM, check that OCI8 is enabled in the web server's PHP environment as well.
+2. In a disposable Oracle development schema, run `database/schema.sql`, then `database/seed_data.sql` using an Oracle SQL client.
+3. From the project root, create your private configuration file:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Edit `.env` and fill in `INTELLIFLOW_DB_USERNAME`, `INTELLIFLOW_DB_PASSWORD`, and `INTELLIFLOW_DB_DSN`. The DSN uses Oracle's `//host:port/service-name` format; for example, `//db.example.test:1521/FREEPDB1`. Ask your database administrator for the host, port, service name, and development schema credentials. The default character set is `AL32UTF8`.
+
+   `.env` is ignored by Git and belongs in the project root, outside the `public/` document root. Restrict its file permissions and never commit or share credentials. Existing `app/config/database.php` and `app/config/ai.php` files are no longer read; move any needed settings into `.env` or the process environment.
+
+   Settings are `KEY=value`, one per line. Blank lines and lines starting with `#` are ignored. Values are literal: `#`, `=`, `$`, and backslashes have no special meaning, and interpolation and escape sequences are not supported. Optional matching single or double quotes preserve leading or trailing spaces. Do not put comments after a value. A process environment variable takes precedence over the corresponding `.env` value, even when it is empty. The AI settings are placeholders for future implementation and are not required for the current pages.
+
+4. Check the connection from the project root:
+
+   ```bash
+   php -r 'require "app/bootstrap.php"; try { intelliFlowDatabase()->select("SELECT 1 FROM DUAL"); echo "Oracle connection OK\n"; } catch (Throwable $e) { fwrite(STDERR, "Oracle connection failed; check configuration, OCI8, and database access.\n"); exit(1); }'
+   ```
+
+5. Start PHP's local development server from the project root:
 
    ```bash
    php -S localhost:8080 -t public
    ```
 
-5. Open `http://localhost:8080`.
+6. Open `http://localhost:8080`. The starter pages do not query Oracle; the separate connection check above verifies connectivity from the command line. For a remote host, use SSH port forwarding or a properly configured web server with `public/` as its document root.
 
 The supplied DDL targets Oracle 19c-compatible syntax. It is a local learning-schema baseline, not a production migration tool.
 

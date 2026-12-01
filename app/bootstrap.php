@@ -9,6 +9,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/common/db/class.db.php';
+require_once __DIR__ . '/common/config/environment.php';
 require_once __DIR__ . '/common/layout/header.php';
 require_once __DIR__ . '/common/layout/footer.php';
 
@@ -23,29 +24,22 @@ function intelliFlowDatabase(): OracleDatabase
         return $database;
     }
 
-    $configPath = __DIR__ . '/config/database.php';
-    if (!is_file($configPath)) {
-        throw new RuntimeException(
-            'Missing app/config/database.php. Copy database.php.example and add local development credentials.'
-        );
-    }
-
-    $config = require $configPath;
-    if (!is_array($config)) {
-        throw new RuntimeException('Database configuration must return an array.');
-    }
-
-    foreach (['username', 'password', 'connection_string'] as $requiredKey) {
-        if (!isset($config[$requiredKey]) || $config[$requiredKey] === '') {
-            throw new RuntimeException('Database configuration is missing a value for ' . $requiredKey . '.');
+    $config = [
+        'INTELLIFLOW_DB_USERNAME' => intelliFlowEnv('INTELLIFLOW_DB_USERNAME'),
+        'INTELLIFLOW_DB_PASSWORD' => intelliFlowEnv('INTELLIFLOW_DB_PASSWORD'),
+        'INTELLIFLOW_DB_DSN' => intelliFlowEnv('INTELLIFLOW_DB_DSN'),
+    ];
+    foreach ($config as $name => $value) {
+        if ($value === '') {
+            throw new RuntimeException('Missing ' . $name . '. Set it in .env or the process environment.');
         }
     }
 
     $database = new OracleDatabase(
-        (string) $config['username'],
-        (string) $config['password'],
-        (string) $config['connection_string'],
-        (string) ($config['character_set'] ?? 'AL32UTF8')
+        $config['INTELLIFLOW_DB_USERNAME'],
+        $config['INTELLIFLOW_DB_PASSWORD'],
+        $config['INTELLIFLOW_DB_DSN'],
+        intelliFlowEnv('INTELLIFLOW_DB_CHARACTER_SET', 'AL32UTF8')
     );
 
     return $database;
