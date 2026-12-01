@@ -21,7 +21,7 @@ function expectFailure(callable $action, string $message): void
 {
     try {
         $action();
-    } catch (RuntimeException $error) {
+    } catch (RuntimeException | LogicException $error) {
         return;
     }
     throw new RuntimeException($message);
@@ -52,6 +52,86 @@ final class MigrationFakeDatabase
     public function commit(): void { $this->events[] = 'commit'; }
     public function rollback(): void { $this->events[] = 'rollback'; }
 }
+
+/** Models lock-table decisions without claiming to reproduce Oracle concurrency. */
+final class MigrationLockFakeDatabase
+{
+    public bool $tableExists = false;
+    public bool $validPrimaryKey = true;
+    public bool $raceOnCreate = false;
+    public ?string $ownerToken = null;
+    private bool $inTransaction = false;
+    private bool $pendingDelete = false;
+
+    public function selectOne(string $sql): array
+    {
+        if (str_contains($sql, 'USER_TABLES')) { return ['TOTAL' => $this->tableExists ? 1 : 0]; }
+        if (str_contains($sql, 'USER_CONSTRAINTS')) { return ['TOTAL' => $this->validPrimaryKey ? 1 : 0]; }
+        throw new RuntimeException('Unexpected fake query.');
+    }
+
+    public function execute(string $sql, array $parameters = []): int
+    {
+        if (str_starts_with($sql, 'CREATE TABLE')) {
+            $this->tableExists = true;
+            if ($this->raceOnCreate) { throw new RuntimeException('Simulated concurrent table creation.', 955); }
+            return 0;
+        }
+        if (str_starts_with($sql, 'INSERT INTO IFLOW_MIGRATION_LOCK')) {
+            if ($this->ownerToken !== null) { throw new RuntimeException('Simulated unique constraint.', 1); }
+            $this->ownerToken = $parameters['token'];
+            return 1;
+        }
+        if (str_starts_with($sql, 'DELETE FROM IFLOW_MIGRATION_LOCK')) {
+            if ($this->ownerToken !== $parameters['token']) { return 0; }
+            $this->pendingDelete = true;
+            return 1;
+        }
+        throw new RuntimeException('Unexpected fake statement.');
+    }
+
+    public function beginTransaction(): void
+    {
+        if ($this->inTransaction) { throw new LogicException('Transaction already active.'); }
+        $this->inTransaction = true;
+    }
+    public function commit(): void
+    {
+        if ($this->pendingDelete) { $this->ownerToken = null; }
+        $this->pendingDelete = false;
+        $this->inTransaction = false;
+    }
+    public function rollback(): void
+    {
+        $this->pendingDelete = false;
+        $this->inTransaction = false;
+    }
+}
+
+$lockDb = new MigrationLockFakeDatabase();
+$token = intelliFlowMigrationLock($lockDb);
+expect($lockDb->tableExists && $lockDb->ownerToken === $token, 'First runner did not acquire the lock.');
+expectFailure(static fn () => intelliFlowMigrationLock($lockDb), 'A second runner acquired the same lock.');
+expectFailure(static fn () => intelliFlowReleaseMigrationLock($lockDb, 'wrong-token'), 'An unrelated runner released the lock.');
+expect($lockDb->ownerToken === $token, 'Wrong-token release changed the owner.');
+$lockDb->beginTransaction();
+expectFailure(static fn () => intelliFlowReleaseMigrationLock($lockDb, $token), 'An open transaction must block lock release.');
+expect($lockDb->ownerToken === $token, 'Open-transaction release changed the owner.');
+$lockDb->rollback();
+intelliFlowReleaseMigrationLock($lockDb, $token);
+expect($lockDb->ownerToken === null, 'Owner did not release the lock.');
+$nextToken = intelliFlowMigrationLock($lockDb);
+expect($nextToken !== $token, 'A later runner did not receive its own token.');
+intelliFlowReleaseMigrationLock($lockDb, $nextToken);
+$raceDb = new MigrationLockFakeDatabase();
+$raceDb->raceOnCreate = true;
+$raceToken = intelliFlowMigrationLock($raceDb);
+expect($raceDb->ownerToken === $raceToken, 'Concurrent lock-table creation was not handled.');
+intelliFlowReleaseMigrationLock($raceDb, $raceToken);
+$invalidDb = new MigrationLockFakeDatabase();
+$invalidDb->tableExists = true;
+$invalidDb->validPrimaryKey = false;
+expectFailure(static fn () => intelliFlowMigrationLock($invalidDb), 'An invalid lock table was accepted.');
 
 $migrations = intelliFlowDiscoverMigrations(dirname(__DIR__) . '/database');
 expect(count($migrations) >= 20, 'Expected the baseline schema and sample migrations.');

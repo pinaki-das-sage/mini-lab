@@ -16,6 +16,9 @@ if (PHP_VERSION_ID < 80000) {
 require_once dirname(__DIR__) . '/app/bootstrap.php';
 require_once dirname(__DIR__) . '/app/common/migrations/runner.php';
 
+$db = null;
+$lockToken = null;
+$exitCode = 0;
 try {
     $options = array_slice($argv, 1);
     $allowed = ['--help', '--plan', '--with-seed', '--without-seed'];
@@ -69,7 +72,7 @@ FROM DUAL
 SQL);
     $targetName = $target['DB_NAME'] . '/' . $target['CON_NAME'] . '/' . $target['SCHEMA_NAME'];
     echo 'Oracle target: ' . $targetName . "\n";
-    intelliFlowMigrationLock($db, $targetName);
+    $lockToken = intelliFlowMigrationLock($db);
     intelliFlowEnsureMigrationHistory($db);
     $history = $db->select('SELECT MIGRATION_PATH, MIGRATION_TYPE, CHECKSUM, STATUS FROM IFLOW_MIGRATIONS');
     $plan = intelliFlowMigrationPlan($migrations, $history, $includeSeed);
@@ -87,8 +90,17 @@ SQL);
         }
         echo "Selected migrations completed.\n";
     }
-    // Closing the Oracle session releases the migration lock, even after DDL commits.
 } catch (Throwable $error) {
     fwrite(STDERR, 'Migration stopped: ' . $error->getMessage() . "\n");
-    exit(1);
+    $exitCode = 1;
+} finally {
+    if ($lockToken !== null) {
+        try {
+            intelliFlowReleaseMigrationLock($db, $lockToken);
+        } catch (Throwable $error) {
+            fwrite(STDERR, 'Migration lock release failed: ' . $error->getMessage() . "\n");
+            $exitCode = 1;
+        }
+    }
 }
+exit($exitCode);

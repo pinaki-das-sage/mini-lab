@@ -50,7 +50,7 @@ agent-output/architecture/ # Architecture notes and diagram.
 ## Local setup
 
 1. Install PHP 8 with OCI8, a compatible Oracle client, and Composer. Confirm the PHP environment you will use has OCI8 enabled: `php -m | grep -i oci8`. For Apache or PHP-FPM, check that OCI8 is enabled in the web server's PHP environment as well. From the project root, run `composer install` to install the locked Smarty dependency. The web server user must be able to write to `storage/smarty/`; it is created on first use and is ignored by Git.
-2. Obtain a disposable, empty Oracle development schema. The schema user needs permission to create tables, sequences and indexes, and `EXECUTE` on Oracle's `DBMS_LOCK` package for the migration lock. Request the package privilege from the database administrator if needed.
+2. Obtain a disposable, empty Oracle development schema. The schema user needs permission to create tables, sequences and indexes, and to read and modify its own migration tables. No `DBMS_LOCK` grant is required.
 3. From the project root, create your private configuration file:
 
    ```bash
@@ -125,7 +125,7 @@ The example below uses `/srv/intelliflow` and the URL `/intelliflow/`; replace t
    nano .env
    ```
 
-   Set the Oracle username, password and DSN, for example `INTELLIFLOW_DB_DSN=//db-host:1521/service-name`. Set `APP_BASE_PATH=/intelliflow` for the Apache alias below, or leave it blank to detect the path. The schema must be a disposable development schema with table, sequence and index creation privileges and `EXECUTE` on `DBMS_LOCK`. Ensure network access to its listener and service.
+   Set the Oracle username, password and DSN, for example `INTELLIFLOW_DB_DSN=//db-host:1521/service-name`. Set `APP_BASE_PATH=/intelliflow` for the Apache alias below, or leave it blank to detect the path. The schema must be a disposable development schema with table, sequence and index creation privileges. The migration runner does not require `DBMS_LOCK`. Ensure network access to its listener and service.
 
 4. **Make the configuration readable and Smarty's compile directory writable by the PHP web-server process.** For example, if the PHP process uses the `www-data` group:
 
@@ -167,6 +167,16 @@ The example below uses `/srv/intelliflow` and the URL `/intelliflow/`; replace t
 
 These are setup instructions; the Oracle schema and Apache deployment have not been verified by this repository's offline tests.
 
+### Shared hosting without Apache configuration access
+
+If the whole project checkout is under an existing web directory, the application entry point is its `public/` subdirectory. For example, if the checkout is reachable at `https://host.example/users/example/mini-lab/`, start with `https://host.example/users/example/mini-lab/public/index.php`. The name of the checkout directory is not fixed. If automatic URL detection does not match the deployment, set `APP_BASE_PATH=/users/example/mini-lab/public` in the root `.env`. This setting controls URLs; it does not configure Apache.
+
+This URL does not require a project `.htaccess` file provided the host already executes PHP and forwards `PATH_INFO`. An unauthenticated request to `public/api/index.php/session` should return JSON with status 401; redirects to host authentication, a 404, or HTML require investigation of the existing server configuration. If `PATH_INFO` is not passed to PHP, the user-management API cannot dispatch its routes even if the login page loads. The host administrator may need to adjust PHP/Apache configuration.
+
+**A checkout under a web-served directory may also expose files outside `public/`, including `.env`.** Using the `/public/` URL alone does not make those other files inaccessible. Prefer placing the full project outside the web-served tree and exposing only `public/`, for example through an existing host-supported mapping or a symlink where Apache permits it. In that arrangement, set `APP_BASE_PATH` to the public URL prefix without `/public`. Otherwise use host-provided access controls for the rest of the checkout and verify they are actually enforced before storing database credentials there.
+
+An `.htaccess` redirect from the project root to `public/` is optional and does not by itself protect private files. Apache only honors `.htaccess` directives permitted by the server's `AllowOverride` or `AllowOverrideList` settings; the checkout owner cannot enable those settings without server configuration access. See the [Apache `.htaccess` documentation](https://httpd.apache.org/docs/2.4/en/howto/htaccess.html). If access controls cannot be verified or the host does not permit the needed configuration, ask the host administrator for a mapping that exposes only `public/`.
+
 ## Adding migrations
 
 The runner discovers numbered folders and PHP files recursively, ignoring `README.md` files. At each directory level, use unique three-digit prefixes such as `001-master-data` and `001-create-vendors.php`; entries execute in numeric, depth-first order. Initial folders follow object dependencies. The export team currently has no database objects. For a later change, use a **new top-level folder number after all existing folders**, named for the responsible team, such as `007-approvals/001-add-review-note.php`. This prevents a new migration from sorting before one already applied.
@@ -175,7 +185,19 @@ Each PHP migration returns an array containing `type` (`schema` or `seed`) and a
 
 `IFLOW_MIGRATIONS` records each path, checksum, type, status and timestamps. Applied files are immutable: create a new migration for an alteration, and do not rename or delete an applied file. Before running anything, the runner checks the full history and stops on changed, missing, failed, or out-of-order migrations. Schema and optional sample-data migrations have separate ordering histories; all pending schema changes run before selected sample-data changes. Re-running skips already successful migrations instead of refreshing sample records.
 
-Oracle commits DDL implicitly, so a failed migration can leave changes behind. A `RUNNING` or `FAILED` record blocks subsequent runs; inspect the actual database state and resolve it deliberately before repairing the history. Never simply delete the history row and retry without checking. An existing application schema without migration history is also blocked rather than automatically baselined. The session lock prevents concurrent runs and is released when the connection closes; its `DBMS_LOCK` privilege is required even when no migrations are pending.
+Oracle commits DDL implicitly, so a failed migration can leave changes behind. A `RUNNING` or `FAILED` record blocks subsequent runs; inspect the actual database state and resolve it deliberately before repairing the history. Never simply delete the history row and retry without checking. An existing application schema without migration history is also blocked rather than automatically baselined.
+
+The runner creates `IFLOW_MIGRATION_LOCK` in the application schema and claims a single row before checking or applying migrations. Its primary key prevents concurrent runners using this version, including runners on different hosts, from claiming the lock at the same time. The row survives Oracle DDL commits and is removed by its owner when the runner finishes. A process crash or lost connection can leave the row behind: the runner stops rather than clearing it automatically. Older runners that use `DBMS_LOCK` do not coordinate with the table-based lock, so do not run an older and a newer version simultaneously.
+
+If a lock remains, first check the row:
+
+```sql
+SELECT LOCK_NAME, OWNER_TOKEN, ACQUIRED_AT
+FROM IFLOW_MIGRATION_LOCK
+WHERE LOCK_NAME = 'SCHEMA';
+```
+
+Confirm that no migration runner is still active on any host using this schema. Only after confirming that, remove the exact observed lock using its `OWNER_TOKEN`, then commit. Inspect `IFLOW_MIGRATIONS` and the affected schema objects separately: an interrupted migration may still be marked `RUNNING` and must be resolved before a retry. Do not clear a lock held by a running process or automatically reset a failed migration.
 
 ## Users and permissions
 

@@ -126,23 +126,88 @@ function intelliFlowMigrationPlan(array $migrations, array $history, bool $inclu
 }
 
 /**
- * Hold an Oracle session lock across DDL commits, including history-table creation.
- * The schema user needs EXECUTE privilege on DBMS_LOCK.
+ * Create a schema-owned lock table if necessary. A unique primary key ensures
+ * that concurrent runners cannot both claim the single migration lock.
  */
-function intelliFlowMigrationLock($db, string $target): void
+function intelliFlowEnsureMigrationLockTable($db): void
 {
-    $lockId = (int) (sprintf('%u', crc32('INTELLIFLOW:' . $target)) % 1073741823);
-    $db->execute(<<<'SQL'
-DECLARE
-    result_code INTEGER;
-BEGIN
-    result_code := DBMS_LOCK.REQUEST(id => :lock_id, lockmode => DBMS_LOCK.X_MODE,
-                                     timeout => 0, release_on_commit => FALSE);
-    IF result_code <> 0 THEN
-        RAISE_APPLICATION_ERROR(-20001, 'Cannot acquire migration lock; result ' || result_code);
-    END IF;
-END;
-SQL, ['lock_id' => $lockId]);
+    $tableQuery = "SELECT COUNT(*) AS TOTAL FROM USER_TABLES WHERE TABLE_NAME = 'IFLOW_MIGRATION_LOCK'";
+    $row = $db->selectOne($tableQuery);
+    if ((int) $row['TOTAL'] === 0) {
+        try {
+            $db->execute(<<<'SQL'
+CREATE TABLE IFLOW_MIGRATION_LOCK (
+    LOCK_NAME VARCHAR2(30 CHAR) NOT NULL,
+    OWNER_TOKEN VARCHAR2(48 CHAR) NOT NULL,
+    ACQUIRED_AT TIMESTAMP(6) DEFAULT SYSTIMESTAMP NOT NULL,
+    CONSTRAINT PK_IFLOW_MIGRATION_LOCK PRIMARY KEY (LOCK_NAME)
+)
+SQL);
+        } catch (Throwable $error) {
+            // Another runner may have created this exact table after our check.
+            if ((int) $error->getCode() !== 955 || (int) $db->selectOne($tableQuery)['TOTAL'] !== 1) {
+                throw $error;
+            }
+        }
+    }
+    // Do not use an unrelated or malformed existing table as a concurrency lock.
+    $key = $db->selectOne(<<<'SQL'
+SELECT COUNT(*) AS TOTAL FROM USER_CONSTRAINTS c
+WHERE c.TABLE_NAME = 'IFLOW_MIGRATION_LOCK'
+  AND c.CONSTRAINT_TYPE = 'P' AND c.STATUS = 'ENABLED' AND c.VALIDATED = 'VALIDATED'
+  AND (SELECT COUNT(*) FROM USER_CONS_COLUMNS cols
+       WHERE cols.CONSTRAINT_NAME = c.CONSTRAINT_NAME AND cols.TABLE_NAME = c.TABLE_NAME) = 1
+  AND EXISTS (SELECT 1 FROM USER_CONS_COLUMNS cols
+              WHERE cols.CONSTRAINT_NAME = c.CONSTRAINT_NAME AND cols.TABLE_NAME = c.TABLE_NAME
+                AND cols.COLUMN_NAME = 'LOCK_NAME')
+SQL);
+    if ((int) $key['TOTAL'] !== 1) {
+        throw new RuntimeException('IFLOW_MIGRATION_LOCK must have an enabled, validated primary key on LOCK_NAME alone.');
+    }
+}
+
+/** Claim a durable lock that is unaffected by Oracle DDL commits. */
+function intelliFlowMigrationLock($db): string
+{
+    intelliFlowEnsureMigrationLockTable($db);
+    $token = bin2hex(random_bytes(24));
+    try {
+        $db->execute(
+            'INSERT INTO IFLOW_MIGRATION_LOCK (LOCK_NAME, OWNER_TOKEN) VALUES (:name, :token)',
+            ['name' => 'SCHEMA', 'token' => $token]
+        );
+    } catch (Throwable $error) {
+        if ((int) $error->getCode() === 1) {
+            throw new RuntimeException(
+                'A migration lock already exists. Another runner may be active, or an interrupted run may need manual recovery. See the README.',
+                0,
+                $error
+            );
+        }
+        throw $error;
+    }
+    return $token;
+}
+
+/** Release only the lock belonging to this invocation. */
+function intelliFlowReleaseMigrationLock($db, string $token): void
+{
+    // An unexpected open transaction must fail closed instead of silently
+    // rolling back the lock deletion when the connection is later closed.
+    $db->beginTransaction();
+    try {
+        $deleted = $db->execute(
+            'DELETE FROM IFLOW_MIGRATION_LOCK WHERE LOCK_NAME = :name AND OWNER_TOKEN = :token',
+            ['name' => 'SCHEMA', 'token' => $token]
+        );
+        if ($deleted !== 1) {
+            throw new RuntimeException('Could not release this runner\'s migration lock; inspect the lock table.');
+        }
+        $db->commit();
+    } catch (Throwable $error) {
+        try { $db->rollback(); } catch (Throwable $ignored) { /* A lost connection may leave the lock in place. */ }
+        throw $error;
+    }
 }
 
 /** Create the history table only for a fresh, uninstalled application schema. */
