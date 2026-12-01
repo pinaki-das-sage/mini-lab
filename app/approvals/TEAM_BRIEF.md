@@ -26,7 +26,7 @@ Make invoice decisions reliable and auditable. An approver must see confirmed in
 
 ## Day 1 starting points
 
-1. Read `INVOICES`, `INVOICE_ITEMS`, and `APPROVAL_LOGS` in [the schema](../../database/schema.sql).
+1. Read `INVOICES` and `INVOICE_ITEMS` in the [ingestion migrations](../../database/002-ingestion), and `APPROVAL_LOGS` in the [approval migrations](../../database/003-approvals).
 2. Inspect seed invoices in `PENDING_APPROVAL`, `APPROVED`, `DRAFT`, `REJECTED`, and `EXTRACTED` states.
 3. Write the allowed transitions in plain language before building buttons.
 4. Build an invoice detail page showing header values, line items, selected GL accounts, and existing approval events.

@@ -26,8 +26,8 @@ Turn approved local invoice data into useful finance views and reviewable Sage I
 
 ## Day 1 starting points
 
-1. Run [the seed script](../../database/seed_data.sql) and examine the different invoice statuses.
-2. Read the relevant tables in [the schema](../../database/schema.sql): `VENDORS`, `INVOICES`, `INVOICE_ITEMS`, and `APPROVAL_LOGS`.
+1. Run the migrations with sample data as described in the [README](../../README.md) and examine the different invoice statuses.
+2. Read the relevant migrations for `VENDORS`, `INVOICES`, `INVOICE_ITEMS`, and `APPROVAL_LOGS` under [database](../../database).
 3. Build one simple number card: count and total value of invoices by status.
 4. Add a vendor-spend view using a bound date range and vendor filter.
 5. Create one JSON preview from a single `APPROVED` invoice without changing its database status.

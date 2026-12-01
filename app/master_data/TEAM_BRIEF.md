@@ -25,7 +25,7 @@ Build the trustworthy reference data that every other IntelliFlow Hub module use
 
 ## Day 1 starting points
 
-1. Read [the schema](../../database/schema.sql), especially the `VENDORS` and `GL_ACCOUNTS` constraints.
+1. Read the [master data migrations](../../database/001-master-data), especially the `VENDORS` and `GL_ACCOUNTS` constraints.
 2. Run the seed script in the shared development schema and inspect the 50 records of each type.
 3. Read `../common/db/class.db.php`. Every SQL value must be passed as a named bind variable.
 4. Build a read-only vendor list first. Display vendor code, name, term, status, and Intacct mapping ID.

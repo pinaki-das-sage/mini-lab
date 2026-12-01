@@ -27,7 +27,7 @@ Turn an uploaded invoice PDF or image into a reviewer-friendly draft. AI speeds 
 ## Day 1 starting points
 
 1. Read the AI settings in `../../.env.example`; add a safe development key to your ignored `.env` only when one is available. The AI integration is not implemented yet.
-2. Read the `INVOICES` and `INVOICE_ITEMS` fields in [the schema](../../database/schema.sql).
+2. Read the `INVOICES` and `INVOICE_ITEMS` fields in the [ingestion migrations](../../database/002-ingestion).
 3. Start with an upload page that accepts a file and shows its filename and size—without any AI call.
 4. Define a small extraction contract before writing cURL code: vendor name, invoice number, invoice date, due date, currency, subtotal, tax, total, and line items.
 5. Build a mock extractor that returns the same JSON shape. Replace only this mock with the LLM call after the review screen works.
