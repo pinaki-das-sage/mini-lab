@@ -1,0 +1,332 @@
+# Path items and schemas for the existing PHP session and admin API.
+session:
+  post:
+    tags: [Starter]
+    operationId: signIn
+    summary: Sign in and return a session CSRF token
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [username, password]
+            properties:
+              username: {type: string}
+              password: {type: string, format: password, writeOnly: true}
+    responses:
+      "200":
+        description: Signed-in user and session CSRF token.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user, csrf_token]
+              properties:
+                user:
+                  "$ref": "#/User"
+                csrf_token: {type: string}
+      "401":
+        "$ref": "./errors.yaml#/Unauthorized"
+      "422":
+        "$ref": "./errors.yaml#/InvalidRequest"
+      "500":
+        "$ref": "./errors.yaml#/ServerError"
+  get:
+    tags: [Starter]
+    operationId: getSession
+    summary: Read the current session
+    security:
+      - sessionCookie: []
+    responses:
+      "200":
+        description: Signed-in user and session CSRF token.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user, csrf_token]
+              properties:
+                user:
+                  "$ref": "#/User"
+                csrf_token: {type: string}
+      "401":
+        "$ref": "./errors.yaml#/Unauthorized"
+      "500":
+        "$ref": "./errors.yaml#/ServerError"
+  delete:
+    tags: [Starter]
+    operationId: signOut
+    summary: Sign out of the current session
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    responses:
+      "200":
+        description: Signed out.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: {type: string}
+      "401":
+        "$ref": "./errors.yaml#/Unauthorized"
+      "403":
+        "$ref": "./errors.yaml#/InvalidCsrf"
+      "500":
+        "$ref": "./errors.yaml#/ServerError"
+
+objects:
+  get:
+    tags: [Starter]
+    operationId: listPermissionObjects
+    summary: List the registered permission objects and actions
+    x-required-permission: users.read
+    security:
+      - sessionCookie: []
+    responses:
+      "200":
+        description: Permission registry.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [objects, actions]
+              properties:
+                objects:
+                  type: object
+                  additionalProperties: {type: string}
+                actions:
+                  type: array
+                  items:
+                    type: string
+                    enum: [create, read, update, delete]
+      "401":
+        "$ref": "./errors.yaml#/Unauthorized"
+      "403":
+        "$ref": "./errors.yaml#/Forbidden"
+      "500":
+        "$ref": "./errors.yaml#/ServerError"
+
+users:
+  get:
+    tags: [Starter]
+    operationId: listUsers
+    summary: List users
+    x-required-permission: users.read
+    security:
+      - sessionCookie: []
+    responses:
+      "200":
+        description: User records.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [users]
+              properties:
+                users:
+                  type: array
+                  items:
+                    "$ref": "#/User"
+      "401":
+        "$ref": "./errors.yaml#/Unauthorized"
+      "403":
+        "$ref": "./errors.yaml#/Forbidden"
+      "500":
+        "$ref": "./errors.yaml#/ServerError"
+  post:
+    tags: [Starter]
+    operationId: createUser
+    summary: Create a user
+    x-required-permission: users.read
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [username, display_name, role, password]
+            properties:
+              username:
+                type: string
+                description: "Trimmed and converted to lowercase. Use 3–100 letters, numbers, dots, dashes or underscores, starting with a letter or number."
+              display_name: {type: string, maxLength: 200, minLength: 1}
+              role:
+                type: string
+                enum: [admin, non-admin]
+              active: {type: boolean, default: true}
+              password:
+                type: string
+                format: password
+                writeOnly: true
+                description: Up to 72 bytes. Supply a nonempty value when creating a user. Omit it or pass an empty string to retain the existing password on update.
+              permissions:
+                "$ref": "#/Permissions"
+    responses:
+      "201":
+        description: User record.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user]
+              properties:
+                user:
+                  "$ref": "#/User"
+      "401":
+        "$ref": "./errors.yaml#/Unauthorized"
+      "403":
+        "$ref": "./errors.yaml#/ForbiddenOrCsrf"
+      "422":
+        "$ref": "./errors.yaml#/InvalidRequest"
+      "500":
+        "$ref": "./errors.yaml#/ServerError"
+
+user:
+  parameters:
+    - name: userId
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1, maximum: 999999999999}
+  get:
+    tags: [Starter]
+    operationId: getUser
+    summary: Read a user
+    x-required-permission: users.read
+    security:
+      - sessionCookie: []
+    responses:
+      "200":
+        description: User record.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user]
+              properties:
+                user:
+                  "$ref": "#/User"
+      "401":
+        "$ref": "./errors.yaml#/Unauthorized"
+      "403":
+        "$ref": "./errors.yaml#/Forbidden"
+      "404":
+        "$ref": "./errors.yaml#/NotFound"
+      "500":
+        "$ref": "./errors.yaml#/ServerError"
+  put:
+    tags: [Starter]
+    operationId: updateUser
+    summary: Update a user
+    description: "For an existing non-admin user, omit permissions to retain the current grants."
+    x-required-permission: users.read
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [username, display_name, role, active]
+            properties:
+              username:
+                type: string
+                description: "Trimmed and converted to lowercase. Use 3–100 letters, numbers, dots, dashes or underscores, starting with a letter or number."
+              display_name: {type: string, maxLength: 200, minLength: 1}
+              role:
+                type: string
+                enum: [admin, non-admin]
+              active: {type: boolean}
+              password:
+                type: string
+                format: password
+                writeOnly: true
+                description: Up to 72 bytes. Supply a nonempty value when creating a user. Omit it or pass an empty string to retain the existing password on update.
+              permissions:
+                "$ref": "#/Permissions"
+    responses:
+      "200":
+        description: User record.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user]
+              properties:
+                user:
+                  "$ref": "#/User"
+      "401":
+        "$ref": "./errors.yaml#/Unauthorized"
+      "403":
+        "$ref": "./errors.yaml#/ForbiddenOrCsrf"
+      "404":
+        "$ref": "./errors.yaml#/NotFound"
+      "422":
+        "$ref": "./errors.yaml#/InvalidRequest"
+      "500":
+        "$ref": "./errors.yaml#/ServerError"
+  delete:
+    tags: [Starter]
+    operationId: deleteUser
+    summary: Delete a user
+    description: The last active administrator cannot be deleted.
+    x-required-permission: users.read
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    responses:
+      "200":
+        description: User deleted.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: {type: string}
+      "401":
+        "$ref": "./errors.yaml#/Unauthorized"
+      "403":
+        "$ref": "./errors.yaml#/ForbiddenOrCsrf"
+      "404":
+        "$ref": "./errors.yaml#/NotFound"
+      "422":
+        "$ref": "./errors.yaml#/InvalidRequest"
+      "500":
+        "$ref": "./errors.yaml#/ServerError"
+
+User:
+  type: object
+  required: [id, username, display_name, role, active, permissions]
+  properties:
+    id: {type: integer, minimum: 1}
+    username: {type: string}
+    display_name: {type: string}
+    role:
+      type: string
+      enum: [admin, non-admin]
+    active: {type: boolean}
+    permissions:
+      "$ref": "#/Permissions"
+
+Permissions:
+  type: object
+  propertyNames:
+    enum: [vendors, gl_accounts, invoices, approvals, exports]
+  additionalProperties:
+    type: object
+    additionalProperties: false
+    properties:
+      create: {type: boolean}
+      read: {type: boolean}
+      update: {type: boolean}
+      delete: {type: boolean}

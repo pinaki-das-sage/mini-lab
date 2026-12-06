@@ -1,0 +1,40 @@
+openapi: 3.1.0
+info:
+  title: IntelliFlow Hub API
+  version: 0.1.0
+  description: |
+    The starter implements session, permission-registry, and admin user operations.
+    Domain operations marked `x-status: planned` are draft contracts for team review.
+    Those operations are unavailable in the starter. Their paths and payloads may change
+    during implementation. Server-side authorization uses the permission in
+    `x-required-permission` where present.
+servers:
+  - url: /api/index.php
+    description: For deployments under a URL prefix, prepend the configured APP_BASE_PATH.
+paths:
+  /session:
+    $ref: './common/starter-api.yaml#/session'
+  /objects:
+    $ref: './common/starter-api.yaml#/objects'
+  /users:
+    $ref: './common/starter-api.yaml#/users'
+  /users/{userId}:
+    $ref: './common/starter-api.yaml#/user'
+  /master_data/vendors:
+    $ref: './master_data/master-data.yaml#/vendors'
+  /ingestion/uploads:
+    $ref: './ingestion/upload.yaml#/upload'
+  /ingestion/uploads/{uploadId}/extraction:
+    $ref: './ingestion/extraction.yaml#/extraction'
+  /approvals/invoices/{invoiceId}/decision:
+    $ref: './approvals/approvals.yaml#/decision'
+  /export/dashboard:
+    $ref: './export/dashboards.yaml#/dashboard'
+  /export/invoices/{invoiceId}/intacct-preview:
+    $ref: './export/intacct-preview.yaml#/preview'
+components:
+  securitySchemes:
+    sessionCookie:
+      $ref: './common/security.yaml#/sessionCookie'
+    csrfToken:
+      $ref: './common/security.yaml#/csrfToken'

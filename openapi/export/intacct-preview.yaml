@@ -1,0 +1,46 @@
+preview:
+  parameters:
+    - name: invoiceId
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1}
+  get:
+    tags: [Export]
+    operationId: getIntacctPreview
+    summary: Preview an Intacct payload for an approved invoice
+    description: Build a local preview without a delivery attempt or status change. The payload shape remains subject to Intacct contract review.
+    x-status: planned
+    x-required-permission: exports.read
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: Local payload preview for an approved invoice.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoiceId, payload]
+              properties:
+                invoiceId: {type: integer, minimum: 1}
+                payload: {type: object}
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/Forbidden'
+      '422':
+        $ref: '../common/errors.yaml#/InvalidRequest'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
+      '404':
+        description: Invoice not found.
+        content:
+          application/json:
+            schema:
+              $ref: '../common/errors.yaml#/Error'
+      '409':
+        description: The invoice has not been approved.
+        content:
+          application/json:
+            schema:
+              $ref: '../common/errors.yaml#/Error'

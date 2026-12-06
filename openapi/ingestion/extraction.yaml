@@ -1,0 +1,43 @@
+extraction:
+  parameters:
+    - name: uploadId
+      in: path
+      required: true
+      schema: {type: string}
+  post:
+    tags: [Ingestion]
+    operationId: extractInvoice
+    summary: Extract proposed fields for invoice review
+    description: Run extraction server-side and validate the result before persistence. A reviewer verifies the proposed fields.
+    x-status: planned
+    x-required-permission: invoices.update
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    responses:
+      '200':
+        description: Validated extraction result for reviewer verification.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [uploadId, fields]
+              properties:
+                uploadId: {type: string}
+                fields:
+                  description: Proposed invoice fields and line items. Confirm the shape with the ingestion team.
+                  type: object
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/ForbiddenOrCsrf'
+      '422':
+        $ref: '../common/errors.yaml#/InvalidRequest'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
+      '404':
+        description: Staged upload not found.
+        content:
+          application/json:
+            schema:
+              $ref: '../common/errors.yaml#/Error'
