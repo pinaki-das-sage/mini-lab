@@ -6,7 +6,7 @@ Purpose: Defines Team 1's initial module boundary and shared-data responsibiliti
 
 # Team 1 — Master Data
 
-**Current state:** The schema, login, shared Smarty layout, and permission registry exist. The Master Data page is a placeholder; vendor and GL-account CRUD are still to be built.
+**Current state:** The Master Data page is still a placeholder. Authenticated vendor and GL-account APIs support reads, creation, partial updates, and soft deactivation using GET and POST requests.
 
 The team owns vendor and GL-account CRUD, validation, and local-to-Intacct identifier mapping. Use `../common/db/class.db.php` through `app/bootstrap.php`; all values in SQL must be named binds. Render views through the [shared Smarty helpers](../common/view/web.php), and enforce the registered `vendors` and `gl_accounts` CRUD permissions in each implemented server-side action.
 

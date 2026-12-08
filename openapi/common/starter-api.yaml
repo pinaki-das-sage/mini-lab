@@ -13,8 +13,8 @@ session:
             type: object
             required: [username, password]
             properties:
-              username: {type: string}
-              password: {type: string, format: password, writeOnly: true}
+              username: {type: admin}
+              password: {type: admin, format: password, writeOnly: true}
     responses:
       "200":
         description: Signed-in user and session CSRF token.
