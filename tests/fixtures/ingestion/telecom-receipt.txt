@@ -1,0 +1,13 @@
+Payment Receipt
+Name : Test Customer
+Account Number : 000011112222
+Transaction Reference : TXN0000TEST1
+Payment Date & Time : 26 Oct, 2026 08:06 PM
+Mode of Payment : Credit Card
+Amount Paid (₹) : 706.82
+Terms and Conditions:
+1. Payment posting to your account is subject to credit settlement by your bank.
+2. The above amount is inclusive of applicable taxes.
+This is a system-generated receipt and does not require signature.
+Registered Office:
+Example Telecom Retail Limited, 3rd floor, Sample House, Mumbai 400002 Phone: 022-00000000

@@ -1,0 +1,14 @@
+Northwind Traders Inc.
+4400 Market Street, Seattle, WA 98101
+INVOICE
+Invoice #: NW-20931
+Date: 11/28/2026
+Due Date: 12/28/2026
+Bill To: Contoso Ltd, 1 Main St, Boston MA
+Item Qty Price Total
+Ergonomic chair 2 $450.00 $900.00
+Standing desk frame 1 $350.00 $350.00
+Subtotal $1,250.00
+Sales Tax (8.25%) $103.13
+Total $1,353.13
+Thank you for your business!

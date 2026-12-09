@@ -1,0 +1,1 @@
+Tesseract.js 7.0.0 OCR files. Setup: app/ingestion/OCR_SETUP.md. lang/eng.traineddata: tessdata_fast English model (Debian tesseract-ocr-eng 4.1.0), Apache-2.0.

@@ -1,0 +1,12 @@
+{
+  "vendor.name": "Bright Spark Electricals",
+  "vendor.tax_id": null,
+  "invoice_number": "BSE-5510",
+  "invoice_date": "2026-12-07",
+  "due_date": "2026-12-21",
+  "currency": "INR",
+  "subtotal": "2000.00",
+  "tax": "360.00",
+  "total": "2360.00",
+  "line_count": 2
+}

@@ -15,7 +15,7 @@ Browser                                   Server (PHP)
 -------                                   ------------
 choose file ──── POST /api/uploads ─────▶ validate type/size, store file, INVOICE_UPLOADS row (UPLOADED)
 PDF with text layer: pdf.js reads text
-image / scanned PDF: Tesseract.js OCR (week 2)
+image / scanned PDF: Tesseract.js OCR in the browser
 raw text ─────── POST /api/uploads/{id}/text ─▶ extractor turns text into contract JSON,
                                                 validator lists issues, row becomes EXTRACTED
 review screen ◀─ contract JSON + issues
@@ -51,7 +51,7 @@ The browser only ever sends **raw text**. Field values are always produced and v
 | Field | Type | Rule |
 | --- | --- | --- |
 | `contract_version` | string | Always `"1"` for this version. |
-| `extractor` | string | Which extractor produced it: `mock`, `rules`, … |
+| `extractor` | string | Which extractor produced it: `rules` (rule-based parser, default) or `mock` (fixed sample values), set by `INTELLIFLOW_EXTRACTOR`. |
 | `vendor.name`, `vendor.tax_id` | string or null | Free text; matched to `VENDORS` later (week 3). |
 | `invoice_number` | string or null | Required before confirmation; max 100 characters. |
 | `invoice_date`, `due_date` | `YYYY-MM-DD` or null | Invoice date required; due date must not be earlier. |

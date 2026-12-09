@@ -58,10 +58,72 @@ def make_pdf(lines):
     return bytes(out)
 
 
-def make_png(width=8, height=6):
-    raw = b''.join(b'\x00' + b'\xff\xff\xff' * width for _ in range(height))
+def make_png(width=40, height=30, ink=True, sideways=False):
+    """White RGB image with a black band of 'text': rows 10-19, or columns 10-19 when the page is sideways."""
+    black, white = b'\x00\x00\x00', b'\xff\xff\xff'
+    def pixel(row, column):
+        return black if ink and 10 <= (column if sideways else row) < 20 else white
+    raw = b''.join(b'\x00' + b''.join(pixel(row, column) for column in range(width)) for row in range(height))
     chunk = lambda kind, data: struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+
+
+def make_scan_pdf(width=200, height=280):
+    """One-page PDF whose only content is a greyscale image (like a scanner makes), with a black band as 'ink'."""
+    pixels = zlib.compress(b''.join((b'\x00' if 100 <= row < 140 else b'\xff') * width for row in range(height)))
+    content = b'q 595 0 0 842 0 0 cm /Im1 Do Q'
+    objects = [
+        b'<< /Type /Catalog /Pages 2 0 R >>',
+        b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>',
+        b'<< /Length %d >>\nstream\n' % len(content) + content + b'\nendstream',
+        b'<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n'
+        % (width, height, len(pixels)) + pixels + b'\nendstream',
+    ]
+    out = bytearray(b'%PDF-1.4\n')
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b'%d 0 obj\n' % number + body + b'\nendobj\n'
+    xref = len(out)
+    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objects) + 1) + b''.join(b'%010d 00000 n \n' % offset for offset in offsets)
+    out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(objects) + 1, xref)
+    return bytes(out)
+
+
+# Stand-in for Tesseract.js (not available offline). It mimics the v7 API the page uses, checks that the
+# bundled language file is reachable at langPath, and only "reads" text when the canvas really contains ink.
+FAKE_TESSERACT = r'''
+window.Tesseract = {
+  createWorker: async (lang, oem, options) => {
+    window.__ocr = { lang, oem, options, calls: 0, sizes: [] };
+    const model = await fetch(options.langPath + '/eng.traineddata', { method: 'HEAD' });
+    if (!model.ok) throw new Error('language file missing: HTTP ' + model.status);
+    return {
+      recognize: async (canvas, recognizeOptions, output) => {
+        window.__ocr.calls += 1;
+        window.__ocr.sizes.push([canvas.width, canvas.height]);
+        window.__ocr.output = output;
+        options.logger({ status: 'recognizing text', progress: 0.5 });
+        const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        let ink = 0;
+        let horizontalLine = false;  // Like real Tesseract, only text running left to right is readable.
+        for (let y = 0; y < canvas.height; y += 1) {
+          let row = 0;
+          for (let x = 0; x < canvas.width; x += 1) if (pixels[(y * canvas.width + x) * 4] < 100) row += 1;
+          ink += row;
+          if (row >= canvas.width * 0.5) horizontalLine = true;
+        }
+        if (!ink) return { data: { text: '', blocks: [] } };
+        if (!horizontalLine) return { data: { text: 'Il1 |:', blocks: [{ paragraphs: [{ lines: [{ words: [{ text: 'Il1', confidence: 20 }] }] }] }] } };
+        return { data: { text: 'ACME OFFICE SUPPLIES LTD\nInvoice Number: OCR-77\nTotal: 108.00', blocks: [
+          { paragraphs: [{ lines: [{ words: [{ text: 'ACME', confidence: 90 }, { text: 'INVOICE', confidence: 92 }] }] }] }] } };
+      },
+      terminate: async () => {},
+    };
+  },
+};
+'''
 
 
 def request(opener, url, method='GET', body=None, csrf=None, files=None):
@@ -130,7 +192,7 @@ def api_checks(base, temp):
     assert status == 422, (status, data)
 
     status, data, _ = request(uploader, f'{api}/uploads/{upload_id}/text', 'POST', {'text': '\n'.join(INVOICE_LINES), 'source': 'pdf_text', 'confidence': None, 'read_ms': 250}, csrf)
-    assert status == 200 and data['upload']['read_ms'] == 250 and data['upload']['status'] == 'EXTRACTED' and data['upload']['extraction']['contract_version'] == '1', (status, data)
+    assert status == 200 and data['upload']['read_ms'] == 250 and data['upload']['status'] == 'EXTRACTED' and data['upload']['extraction']['invoice_number'] == 'INV-2026-001' and data['upload']['extraction']['contract_version'] == '1', (status, data)
     status, data, _ = request(uploader, f'{api}/uploads/{upload_id}/text', 'POST', {'text': '', 'source': 'pdf_text'}, csrf)
     assert status == 422, (status, data)
     status, data, _ = request(uploader, f'{api}/uploads/{upload_id}/text', 'POST', ['not', 'an', 'object'], csrf)
@@ -174,8 +236,11 @@ def browser_checks(base, temp):
     files = temp / 'fixtures'
     files.mkdir()
     (files / 'invoice.pdf').write_bytes(make_pdf(INVOICE_LINES))
-    (files / 'scan.pdf').write_bytes(make_pdf([]))
+    (files / 'blank-scan.pdf').write_bytes(make_pdf([]))
+    (files / 'scan.pdf').write_bytes(make_scan_pdf())
     (files / 'photo.png').write_bytes(make_png())
+    (files / 'landscape-photo.png').write_bytes(make_png(sideways=True))
+    fake_tesseract = temp / 'public/assets/vendor/tesseract/tesseract.min.js'
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport={'width': 1280, 'height': 1000})
@@ -194,17 +259,67 @@ def browser_checks(base, temp):
         raw = page.text_content('#result-text')
         assert 'Invoice Number: INV-2026-001' in raw and 'Subtotal: 100.00' in raw, raw
         assert raw.index('ACME OFFICE') < raw.index('Subtotal'), 'Text lines are in reading order.'
-        assert 'MOCK-' in page.text_content('#result-fields'), 'Mock extraction is shown.'
+        fields = page.text_content('#result-fields')
+        assert 'ACME OFFICE SUPPLIES LTD' in fields and 'INV-2026-001' in fields and '108.00' in fields, fields
         info = page.text_content('#result-read-info')
         assert __import__('re').fullmatch(r'Read by pdf\.js in \d+(\.\d\d)? m?s · [\d,]+ characters', info), info
-        assert 'Mock extractor' in page.text_content('#result-issues')
+        assert 'Extractor: rules' in page.text_content('#result-extractor')
+        # The original is shown in the page (PDF viewer), with the text one tab away.
+        page.wait_for_function('''(() => {
+            const canvas = document.querySelector('#result-preview canvas');
+            if (!canvas) return false;
+            const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+            for (let i = 0; i < pixels.length; i += 4) if (pixels[i] < 100) return true;  // dark text was drawn
+            return false;
+        })()''', timeout=20000)
+        assert page.get_attribute('#result-document', 'href').endswith('/document') and not page.is_visible('.preview__status')
+        assert page.is_visible('#panel-original') and page.is_hidden('#panel-text')
+        page.click('#tab-text')
+        assert page.is_visible('#result-text') and page.is_hidden('#panel-original')
+        page.click('#tab-original')
         page.wait_for_function("document.querySelectorAll('#upload-rows tr').length >= 3")
         page.screenshot(path=str(Path(os.environ.get('INGESTION_SCREENSHOT_DIR', temp)) / 'ingestion-pdf.png'), full_page=True)
 
-        page.set_input_files('#file-input', str(files / 'scan.pdf'))
-        page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('no text layer')", timeout=20000)
+        # Without the Tesseract.js files the photo is still stored, with a pointer to the setup guide.
+        assert not fake_tesseract.exists()
         page.set_input_files('#file-input', str(files / 'photo.png'))
-        page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('OCR')", timeout=20000)
+        page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('OCR_SETUP.md')", timeout=20000)
+        errors.clear()  # The browser logs the 404 for the missing engine file; that is the case under test.
+
+        # With the engine in place, the stored photo can be read with "Read text now".
+        fake_tesseract.write_text(FAKE_TESSERACT)
+        page.reload()
+        page.wait_for_function("document.querySelector('#upload-rows tr td:nth-child(2)').textContent === 'photo.png'")
+        page.click('#upload-rows tr:first-child button')
+        page.wait_for_selector('#result-read:not([hidden])')
+        page.click('#result-read')
+        page.wait_for_function("document.getElementById('result-text').textContent.includes('OCR-77')", timeout=20000)
+        info = page.text_content('#result-read-info')
+        assert __import__('re').fullmatch(r'Read by OCR \(Tesseract\.js\) in \d+(\.\d\d)? m?s · 91% confidence · [\d,]+ characters', info), info
+        page.wait_for_function("(() => { const img = document.querySelector('#result-preview img'); return img && img.complete && img.naturalWidth === 40; })()")
+        ocr = page.evaluate('window.__ocr')
+        assert ocr['lang'] == 'eng' and ocr['oem'] == 1 and ocr['options']['gzip'] is False and ocr['output'] == {'text': True, 'blocks': True}, ocr
+        assert ocr['options']['corePath'].endswith('/assets/vendor/tesseract/core') and ocr['options']['workerPath'].endswith('/worker.min.js'), ocr
+
+        # A scanned PDF (image only) has no text layer: pdf.js renders it at ~300 DPI and OCR reads it.
+        page.set_input_files('#file-input', str(files / 'scan.pdf'))
+        page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('read with OCR')", timeout=20000)
+        page.wait_for_function("document.querySelector('[data-step=extract]').classList.contains('is-done')", timeout=20000)
+        width, height = page.evaluate('window.__ocr.sizes[window.__ocr.sizes.length - 1]')
+        assert (width, height) == (2479, 3508), (width, height)  # A4 at 300 DPI.
+        assert 'EXTRACTED' in page.text_content('#upload-rows tr:first-child')
+
+        # A sideways photo (common with landscape shots) is detected by trying rotations, then read upright.
+        page.set_input_files('#file-input', str(files / 'landscape-photo.png'))
+        page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('rotated 90')", timeout=20000)
+        page.wait_for_function("document.querySelector('[data-step=extract]').classList.contains('is-done')", timeout=20000)
+        assert 'OCR-77' in page.text_content('#result-text') and '91% confidence' in page.text_content('#result-read-info')
+        assert page.evaluate('window.__ocr.sizes.slice(-2)') == [[30, 40], [30, 40]], page.evaluate('window.__ocr.sizes')
+
+        # A blank scan gives no text: the upload stays stored and the user is told why.
+        page.set_input_files('#file-input', str(files / 'blank-scan.pdf'))
+        page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('almost no text')", timeout=20000)
+        page.screenshot(path=str(Path(os.environ.get('INGESTION_SCREENSHOT_DIR', temp)) / 'ingestion-ocr.png'), full_page=True)
         page.click('#upload-rows tr:last-child button')
         page.wait_for_function("document.getElementById('result-title').textContent.includes('Acme INV-2026-001.pdf')")
         assert page.is_hidden('#result-read'), 'No retry button for an already extracted upload.'

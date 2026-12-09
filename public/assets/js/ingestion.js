@@ -1,6 +1,7 @@
 /**
- * Purpose: Team 2 upload page: uploads a document, reads PDF text with pdf.js in the browser,
- * sends only the raw text to the server, and shows the server's draft extraction.
+ * Purpose: Team 2 upload page: uploads a document, reads its text in the browser (pdf.js for PDFs with a
+ * text layer, Tesseract.js OCR for photos and scanned PDFs), sends only the raw text to the server,
+ * and shows the server's draft extraction.
  *
  * @author    Team 2 (Ingestion)
  * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
@@ -16,6 +17,14 @@
     const MAX_PDF_PAGES = 20;
     const MIN_TEXT_CHARACTERS = 20; // Fewer non-space characters than this means "no real text layer".
     const MAX_TEXT_BYTES = 30000;
+    const MAX_OCR_PAGES = 5;          // OCR takes seconds per page; invoices rarely need more.
+    const OCR_DPI = 300;              // Tesseract works best around 300 DPI.
+    const MAX_OCR_SIDE = 4000;        // Cap canvas size so phones and old laptops do not run out of memory.
+    const LOW_OCR_CONFIDENCE = 60;
+    const ORIENTATION_RETRY_BELOW = 60;  // First-pass confidence below this triggers the rotation check.
+    const ORIENTATION_TRIAL_SIDE = 1200; // Rotation trials run on a small copy to keep them quick.
+    const ORIENTATION_GOOD = 80;         // A trial this confident ends the rotation check early.
+    const MAX_PREVIEW_PAGES = 10;
 
     const form = document.getElementById('upload-form');
     const input = document.getElementById('file-input');
@@ -26,6 +35,8 @@
     const result = document.getElementById('result');
     const readButton = document.getElementById('result-read');
     let pdfjsPromise = null;
+    let ocrWorkerPromise = null;
+    let ocrProgress = () => {};
 
     // ---- Small helpers -------------------------------------------------------
 
@@ -35,10 +46,12 @@
         message.hidden = !text;
     }
 
-    function setStep(name, state) {
+    function setStep(name, state, label) {
         const item = steps.querySelector(`[data-step="${name}"]`);
         item.classList.remove('is-active', 'is-done', 'is-skipped');
         if (state) item.classList.add('is-' + state);
+        if (!item.dataset.label) item.dataset.label = item.textContent;
+        item.textContent = label || item.dataset.label;
     }
 
     function resetSteps() {
@@ -166,15 +179,252 @@
         return { text: text.slice(0, end), truncated: true };
     }
 
+    // ---- OCR with Tesseract.js -------------------------------------------------------
+
+    function loadScript(src) {
+        return new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = src;
+            script.onload = resolve;
+            script.onerror = () => reject(new Error('could not download ' + src));
+            document.head.appendChild(script);
+        });
+    }
+
+    /** One OCR worker per page visit; creating it loads the engine and the 4 MB English model (cached after the first time). */
+    function getOcrWorker() {
+        if (!ocrWorkerPromise) {
+            ocrWorkerPromise = (async () => {
+                if (!window.Tesseract) await loadScript(app.dataset.tesseract);
+                if (!window.Tesseract || typeof window.Tesseract.createWorker !== 'function') throw new Error('Tesseract.js did not start');
+                const absolute = (path) => new URL(path, window.location.href).href;
+                return window.Tesseract.createWorker('eng', 1, {
+                    workerPath: absolute(app.dataset.tesseractWorker),
+                    corePath: absolute(app.dataset.tesseractCore),
+                    langPath: absolute(app.dataset.tesseractLang),
+                    gzip: false,
+                    logger: (event) => {
+                        if (event && event.status === 'recognizing text' && typeof event.progress === 'number') ocrProgress(event.progress);
+                    },
+                });
+            })().catch((error) => {
+                ocrWorkerPromise = null;
+                throw new Error(`The OCR engine could not be loaded (${error.message}). See app/ingestion/OCR_SETUP.md.`);
+            });
+        }
+        return ocrWorkerPromise;
+    }
+    window.addEventListener('pagehide', () => {
+        if (ocrWorkerPromise) ocrWorkerPromise.then((worker) => worker.terminate()).catch(() => {});
+    });
+
+    /** Average word confidence weighted by word length, or the page confidence if that is all we get. */
+    function ocrConfidence(data) {
+        const words = (data.blocks || [])
+            .flatMap((block) => block.paragraphs || [])
+            .flatMap((paragraph) => paragraph.lines || [])
+            .flatMap((line) => line.words || [])
+            .filter((word) => typeof word.confidence === 'number' && word.text && word.text.trim());
+        if (words.length) {
+            const weight = words.reduce((sum, word) => sum + word.text.length, 0);
+            return words.reduce((sum, word) => sum + word.confidence * word.text.length, 0) / weight;
+        }
+        return typeof data.confidence === 'number' ? data.confidence : null;
+    }
+
+    async function recognize(worker, canvas, label) {
+        ocrProgress = (fraction) => setStep('read', 'active', `Read text (${label} ${Math.round(fraction * 100)}%)`);
+        ocrProgress(0);
+        const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
+        return { text: (data.text || '').trim(), confidence: ocrConfidence(data) };
+    }
+
+    /** Returns a copy of the canvas turned clockwise by 90, 180 or 270 degrees. */
+    function rotatedCanvas(source, degrees, maxSide = MAX_OCR_SIDE) {
+        const scale = Math.min(1, maxSide / Math.max(source.width, source.height));
+        const width = Math.round(source.width * scale);
+        const height = Math.round(source.height * scale);
+        const sideways = degrees % 180 !== 0;
+        const canvas = document.createElement('canvas');
+        canvas.width = sideways ? height : width;
+        canvas.height = sideways ? width : height;
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.translate(canvas.width / 2, canvas.height / 2);
+        context.rotate((degrees * Math.PI) / 180);
+        context.drawImage(source, -width / 2, -height / 2, width, height);
+        return canvas;
+    }
+
+    /**
+     * Runs OCR on one page. Tesseract's LSTM engine cannot detect page rotation, so a sideways or upside-down page
+     * (common with landscape photos) reads as noise. When the first pass is not confident, small copies are tried
+     * at 90°, 180° and 270°, and the most confident rotation is read again at full size.
+     */
+    async function ocrCanvas(worker, canvas, number, count) {
+        const page = count > 1 ? ` page ${number} of ${count}` : '';
+        const first = await recognize(worker, canvas, `OCR${page}`);
+        if (first.confidence !== null && first.confidence >= ORIENTATION_RETRY_BELOW && first.text.replace(/\s/g, '').length >= MIN_TEXT_CHARACTERS) {
+            return { ...first, rotation: 0 };
+        }
+        let best = { rotation: 0, confidence: first.confidence ?? 0 };
+        for (const degrees of [90, 270, 180]) {
+            const trial = await recognize(worker, rotatedCanvas(canvas, degrees, ORIENTATION_TRIAL_SIDE), `OCR${page}, checking rotation ${degrees}°`);
+            const letters = trial.text.replace(/\s/g, '').length;
+            if (trial.confidence !== null && letters >= MIN_TEXT_CHARACTERS && trial.confidence > best.confidence + 5) {
+                best = { rotation: degrees, confidence: trial.confidence };
+                if (trial.confidence >= ORIENTATION_GOOD) break; // Clearly the right way up: skip the remaining trials.
+            }
+        }
+        if (best.rotation === 0) return { ...first, rotation: 0 };
+        const turned = await recognize(worker, rotatedCanvas(canvas, best.rotation), `OCR${page}, rotated ${best.rotation}°`);
+        return { ...turned, rotation: best.rotation };
+    }
+
+    function scaledCanvas(width, height) {
+        const scale = Math.min(1, MAX_OCR_SIDE / Math.max(width, height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        return canvas;
+    }
+
+    /** Photos: draw with EXIF rotation applied, on white (for transparent PNGs), then OCR. */
+    async function ocrImage(blob) {
+        const worker = await getOcrWorker();
+        const started = performance.now();
+        const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+        const canvas = scaledCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
+        const page = await ocrCanvas(worker, canvas, 1, 1);
+        return { text: page.text, confidence: page.confidence, ms: Math.round(performance.now() - started), truncatedPages: false, rotations: [page.rotation] };
+    }
+
+    /** Scanned PDFs: render each page at about 300 DPI with pdf.js, then OCR it. */
+    async function ocrPdf(blob) {
+        const [pdfjs, worker] = await Promise.all([loadPdfjs(), getOcrWorker()]);
+        const started = performance.now();
+        const loadingTask = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false });
+        try {
+            const pdf = await loadingTask.promise;
+            const count = Math.min(pdf.numPages, MAX_OCR_PAGES);
+            const pages = [];
+            for (let number = 1; number <= count; number += 1) {
+                const page = await pdf.getPage(number);
+                const base = page.getViewport({ scale: 1 });
+                const scale = Math.min(OCR_DPI / 72, MAX_OCR_SIDE / Math.max(base.width, base.height));
+                const viewport = page.getViewport({ scale });
+                const canvas = scaledCanvas(viewport.width, viewport.height);
+                const context = canvas.getContext('2d');
+                context.fillStyle = '#fff';
+                context.fillRect(0, 0, canvas.width, canvas.height);
+                await page.render({ canvasContext: context, viewport }).promise;
+                page.cleanup();
+                pages.push(await ocrCanvas(worker, canvas, number, count));
+                canvas.width = 0; // Release the page bitmap memory early.
+            }
+            const text = pages.map((page) => page.text).join('\n\n').trim();
+            const scored = pages.filter((page) => page.confidence !== null && page.text);
+            const letters = scored.reduce((sum, page) => sum + page.text.length, 0);
+            return {
+                text,
+                confidence: letters ? scored.reduce((sum, page) => sum + page.confidence * page.text.length, 0) / letters : null,
+                ms: Math.round(performance.now() - started),
+                truncatedPages: pdf.numPages > MAX_OCR_PAGES,
+                rotations: pages.map((page) => page.rotation),
+            };
+        } finally {
+            loadingTask.destroy();
+        }
+    }
+
     // ---- Rendering --------------------------------------------------------------
+
+    let previewId = null;
+
+    /** Shows the stored original inside the page: PDF pages drawn by pdf.js (works in every browser), or the image. */
+    function showPreview(upload, documentUrl) {
+        if (previewId === upload.id) return; // Re-rendering the same upload must not redraw the preview.
+        previewId = upload.id;
+        const preview = document.getElementById('result-preview');
+        preview.replaceChildren();
+        selectTab('original');
+        if (upload.mime_type === 'application/pdf') {
+            renderPdfPreview(preview, documentUrl, upload.id);
+            return;
+        }
+        const image = document.createElement('img');
+        image.src = documentUrl;
+        image.alt = `Original document: ${upload.original_filename}`;
+        preview.appendChild(image);
+    }
+
+    async function renderPdfPreview(container, documentUrl, id) {
+        const status = document.createElement('p');
+        status.className = 'hint preview__status';
+        status.textContent = 'Loading preview…';
+        container.appendChild(status);
+        try {
+            const [pdfjs, response] = await Promise.all([loadPdfjs(), fetch(documentUrl, { credentials: 'same-origin' })]);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const loadingTask = pdfjs.getDocument({ data: new Uint8Array(await response.arrayBuffer()), isEvalSupported: false });
+            try {
+                const pdf = await loadingTask.promise;
+                const count = Math.min(pdf.numPages, MAX_PREVIEW_PAGES);
+                const cssWidth = Math.max(300, container.clientWidth - 24);
+                for (let number = 1; number <= count; number += 1) {
+                    if (previewId !== id) return; // The user opened another upload meanwhile.
+                    const page = await pdf.getPage(number);
+                    const scale = (cssWidth / page.getViewport({ scale: 1 }).width) * (window.devicePixelRatio || 1);
+                    const viewport = page.getViewport({ scale });
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.round(viewport.width);
+                    canvas.height = Math.round(viewport.height);
+                    canvas.setAttribute('role', 'img');
+                    canvas.setAttribute('aria-label', `Page ${number} of the original document`);
+                    const context = canvas.getContext('2d');
+                    context.fillStyle = '#fff';
+                    context.fillRect(0, 0, canvas.width, canvas.height);
+                    await page.render({ canvasContext: context, viewport }).promise;
+                    page.cleanup();
+                    container.insertBefore(canvas, status);
+                }
+                if (pdf.numPages > MAX_PREVIEW_PAGES) {
+                    status.textContent = `Showing the first ${MAX_PREVIEW_PAGES} of ${pdf.numPages} pages. Use "Open in new tab" for all of them.`;
+                } else {
+                    status.remove();
+                }
+            } finally {
+                loadingTask.destroy();
+            }
+        } catch (error) {
+            status.textContent = `The preview could not be shown (${error.message}). Use "Open in new tab".`;
+        }
+    }
+
+    function selectTab(name) {
+        ['original', 'text'].forEach((tab) => {
+            const selected = tab === name;
+            document.getElementById(`tab-${tab}`).setAttribute('aria-selected', String(selected));
+            document.getElementById(`panel-${tab}`).hidden = !selected;
+        });
+    }
+    document.getElementById('tab-original').addEventListener('click', () => selectTab('original'));
+    document.getElementById('tab-text').addEventListener('click', () => selectTab('text'));
 
     function renderUpload(upload) {
         result.hidden = false;
         document.getElementById('result-title').textContent = `#${upload.id} · ${upload.original_filename}`;
-        const link = document.getElementById('result-document');
-        link.href = `${api}/uploads/${upload.id}/document`;
+        const documentUrl = `${api}/uploads/${upload.id}/document`;
+        document.getElementById('result-document').href = documentUrl;
+        showPreview(upload, documentUrl);
         // Only the uploader's page has the steps panel; non-uploaders cannot submit text anyway.
-        readButton.hidden = !(form && upload.status === 'UPLOADED' && upload.mime_type === 'application/pdf');
+        readButton.hidden = !(form && upload.status === 'UPLOADED');
         readButton.onclick = () => retryRead(upload);
 
         const extraction = upload.extraction;
@@ -247,7 +497,8 @@
         if (!upload.raw_text) return '';
         const tool = upload.text_source === 'ocr' ? 'OCR (Tesseract.js)' : 'pdf.js';
         const time = upload.read_ms == null ? 'reading time not recorded' : `in ${formatDuration(upload.read_ms)}`;
-        return `Read by ${tool} ${time} · ${upload.raw_text.length.toLocaleString()} characters`;
+        const confidence = upload.ocr_confidence == null ? '' : ` · ${Math.round(upload.ocr_confidence)}% confidence`;
+        return `Read by ${tool} ${time}${confidence} · ${upload.raw_text.length.toLocaleString()} characters`;
     }
 
     async function loadUploads() {
@@ -294,31 +545,54 @@
 
     // ---- Main flow --------------------------------------------------------------
 
-    /** Reads a PDF's text layer in the browser and sends only the text to the server for extraction. */
-    async function readAndExtract(upload, pdfFile, notes) {
+    /**
+     * Gets the document's text in the browser and sends only the text to the server for extraction:
+     * PDF text layer with pdf.js first; OCR for photos and for PDFs without a text layer (scans).
+     */
+    async function readAndExtract(upload, blob, notes) {
         setStep('read', 'active');
-        const read = await readPdfText(pdfFile);
-        if (read.text.replace(/\s/g, '').length < MIN_TEXT_CHARACTERS) {
-            setStep('read', 'skipped');
-            setStep('extract', 'skipped');
-            notes.push('This PDF has no text layer (probably a scan). OCR for scans is added in week 2.');
-            return upload;
+        let read = null;
+        let source = 'pdf_text';
+        if (upload.mime_type === 'application/pdf') {
+            read = await readPdfText(blob);
+            if (read.text.replace(/\s/g, '').length < MIN_TEXT_CHARACTERS) {
+                notes.push('This PDF has no text layer (probably a scan), so it was read with OCR.');
+                read = null;
+            }
+        }
+        if (read === null) {
+            source = 'ocr';
+            read = upload.mime_type === 'application/pdf' ? await ocrPdf(blob) : await ocrImage(blob);
+            if (read.text.replace(/\s/g, '').length < MIN_TEXT_CHARACTERS) {
+                setStep('read', 'skipped');
+                setStep('extract', 'skipped');
+                notes.push('OCR found almost no text. Try a sharper, well-lit, straight photo or scan.');
+                return upload;
+            }
+            const turned = (read.rotations || []).filter((degrees) => degrees);
+            if (turned.length) {
+                notes.push(`The ${read.rotations.length > 1 ? `${turned.length} page(s) were` : 'page was'} sideways or upside down, so ${turned.length > 1 ? 'they were' : 'it was'} rotated ${[...new Set(turned)].join('°/')}° before reading.`);
+            }
+            if (read.confidence !== null && read.confidence < LOW_OCR_CONFIDENCE) {
+                notes.push(`OCR confidence is low (${Math.round(read.confidence)}%), so check every value carefully.`);
+            }
         }
         setStep('read', 'done');
-        if (read.truncatedPages) notes.push(`Only the first ${MAX_PDF_PAGES} pages were read.`);
+        if (read.truncatedPages) notes.push(`Only the first ${source === 'ocr' ? MAX_OCR_PAGES : MAX_PDF_PAGES} pages were read.`);
         const limited = limitBytes(read.text);
         if (limited.truncated) notes.push('The text was very long and was shortened before extraction.');
         setStep('extract', 'active');
+        const confidence = source === 'ocr' && read.confidence !== null ? Math.round(read.confidence * 100) / 100 : null;
         const extracted = (await requestJson(`/uploads/${upload.id}/text`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: limited.text, source: 'pdf_text', confidence: null, read_ms: read.ms }),
+            body: JSON.stringify({ text: limited.text, source, confidence, read_ms: read.ms }),
         })).upload;
         setStep('extract', extracted.status === 'EXTRACTED' ? 'done' : 'skipped');
         return extracted;
     }
 
-    /** Retries reading for a stored PDF (e.g. after the PDF reader failed to load), using the stored original. */
+    /** Retries reading a stored upload (e.g. after the reader failed to load), using the stored original. */
     async function retryRead(upload) {
         showMessage('');
         resetSteps();
@@ -360,13 +634,7 @@
             const notes = [];
             if (stored.duplicate_of) notes.push(`This file was already uploaded as #${stored.duplicate_of}.`);
 
-            if (upload.mime_type !== 'application/pdf') {
-                setStep('read', 'skipped');
-                setStep('extract', 'skipped');
-                notes.push('Photos need OCR, which is added in week 2. The file is stored and listed below.');
-            } else {
-                upload = await readAndExtract(upload, file, notes);
-            }
+            upload = await readAndExtract(upload, file, notes);
             renderUpload(upload);
             showMessage([`Uploaded #${upload.id}.`, ...notes].join(' '), upload.error ? 'error' : 'success');
         } catch (error) {

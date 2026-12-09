@@ -11,9 +11,13 @@ Purpose: Team 2 upload page: sends a document, reads PDF text in the browser and
   data-csrf="{$csrf|escape}"
   data-max-bytes="{$max_bytes|escape}"
   data-pdfjs="{$base_path|escape}/assets/vendor/pdfjs/pdf.min.js"
-  data-pdfjs-worker="{$base_path|escape}/assets/vendor/pdfjs/pdf.worker.min.js">
+  data-pdfjs-worker="{$base_path|escape}/assets/vendor/pdfjs/pdf.worker.min.js"
+  data-tesseract="{$base_path|escape}/assets/vendor/tesseract/tesseract.min.js"
+  data-tesseract-worker="{$base_path|escape}/assets/vendor/tesseract/worker.min.js"
+  data-tesseract-core="{$base_path|escape}/assets/vendor/tesseract/core"
+  data-tesseract-lang="{$base_path|escape}/assets/vendor/tesseract/lang">
   <div class="page-heading"><div><p class="eyebrow">Team 2</p><h1>Ingestion</h1>
-  <p>Upload an invoice PDF or photo. Text is read in your browser, then the server turns it into draft values for review.</p></div></div>
+  <p>Upload an invoice PDF or photo. Text is read in your browser (pdf.js, or OCR for photos and scans), then the server turns it into draft values for review.</p></div></div>
 
   {if $can_upload}
   <form id="upload-form" class="card upload-card" novalidate>
@@ -36,12 +40,23 @@ Purpose: Team 2 upload page: sends a document, reads PDF text in the browser and
   <div id="ingestion-message" class="notice" role="status" hidden></div>
 
   <section id="result" class="card result" hidden>
-    <div class="page-heading"><h2 id="result-title">Result</h2><div class="result-actions"><button id="result-read" class="button button--small" type="button" hidden>Read text now</button><a id="result-document" class="button button--secondary button--small" target="_blank" rel="noopener">Open original</a></div></div>
+    <div class="page-heading"><h2 id="result-title">Result</h2><div class="result-actions"><button id="result-read" class="button button--small" type="button" hidden>Read text now</button></div></div>
     <div class="result-grid">
       <div><h3>Extracted values</h3><p id="result-extractor" class="hint"></p><div class="table-wrap"><table><tbody id="result-fields"></tbody></table></div>
         <h3>Line items</h3><div class="table-wrap"><table><thead><tr><th>#</th><th>Description</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody id="result-lines"></tbody></table></div>
         <h3>Issues</h3><ul id="result-issues" class="issues"></ul></div>
-      <div><h3>Text read from the document</h3><p id="result-read-info" class="hint read-info"></p><pre id="result-text" class="raw-text"></pre></div>
+      <div class="doc-pane">
+        <p id="result-read-info" class="hint read-info"></p>
+        <div class="tabs" role="tablist" aria-label="Document view">
+          <button id="tab-original" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-original">Original document</button>
+          <button id="tab-text" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-text">Text read</button>
+        </div>
+        <div id="panel-original" role="tabpanel" aria-labelledby="tab-original">
+          <div id="result-preview" class="preview"></div>
+          <a id="result-document" class="hint" target="_blank" rel="noopener">Open in new tab</a>
+        </div>
+        <div id="panel-text" role="tabpanel" aria-labelledby="tab-text" hidden><pre id="result-text" class="raw-text"></pre></div>
+      </div>
     </div>
   </section>
 

@@ -1,0 +1,10 @@
+Müller Bürobedarf GmbH
+Hauptstraße 5, 10115 Berlin
+VAT No: DE123456789
+Invoice No.: 2026-118
+Date: 03.12.2026
+Due: 02.01.2027
+Office chairs 4 250,00 1.000,00
+Net amount: 1.000,00 EUR
+VAT 19%: 190,00 EUR
+Total: 1.190,00 EUR

@@ -1,0 +1,12 @@
+{
+  "vendor.name": "ACME OFFICE SUPPLIES LTD",
+  "vendor.tax_id": "TAX-0042",
+  "invoice_number": "INV-2026-001",
+  "invoice_date": "2026-12-01",
+  "due_date": "2026-12-31",
+  "currency": "USD",
+  "subtotal": "100.00",
+  "tax": "8.00",
+  "total": "108.00",
+  "line_count": 2
+}

@@ -11,6 +11,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/service.php';
+require_once __DIR__ . '/rules_extractor.php';
 
 function intelliFlowIngestionService(): InvoiceUploadService
 {
@@ -18,8 +19,21 @@ function intelliFlowIngestionService(): InvoiceUploadService
         intelliFlowDatabase(),
         dirname(__DIR__, 2) . '/storage/uploads',
         intelliFlowUploadMaxBytes(),
-        new MockInvoiceExtractor()
+        intelliFlowInvoiceExtractor()
     );
+}
+
+/** INTELLIFLOW_EXTRACTOR=rules (default) or mock; INTELLIFLOW_DATE_ORDER=DMY (default) or MDY for dates like 05/12/2026. */
+function intelliFlowInvoiceExtractor(): InvoiceExtractor
+{
+    $kind = intelliFlowEnv('INTELLIFLOW_EXTRACTOR', 'rules');
+    if ($kind === 'mock') {
+        return new MockInvoiceExtractor();
+    }
+    if ($kind !== 'rules') {
+        throw new RuntimeException('INTELLIFLOW_EXTRACTOR must be rules or mock.');
+    }
+    return new RuleBasedInvoiceExtractor(strtoupper(intelliFlowEnv('INTELLIFLOW_DATE_ORDER', 'DMY')));
 }
 
 /** The configured limit, lowered to what this PHP installation actually accepts. */

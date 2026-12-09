@@ -1,0 +1,12 @@
+{
+  "vendor.name": "Example Telecom Retail Limited",
+  "vendor.tax_id": null,
+  "invoice_number": null,
+  "invoice_date": "2026-10-26",
+  "due_date": null,
+  "currency": "INR",
+  "subtotal": "706.82",
+  "tax": "0.00",
+  "total": "706.82",
+  "line_count": 0
+}

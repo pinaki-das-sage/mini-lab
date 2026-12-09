@@ -36,3 +36,13 @@
 .result h2 { overflow-wrap: anywhere; }
 #upload-rows td:nth-child(2) { overflow-wrap: anywhere; }
 .read-info { margin: 0 0 .5rem; font-weight: 600; }
+
+/* Original document shown inside the result card, with a tab for the text read from it. */
+.tabs { display: flex; gap: .25rem; margin-bottom: .75rem; border-bottom: 1px solid #dfe5f0; }
+.tab { padding: .45rem .9rem; border: 0; border-bottom: 3px solid transparent; background: none; color: #5a6477; font: inherit; font-weight: 600; cursor: pointer; }
+.tab[aria-selected="true"] { border-bottom-color: #354fc4; color: #172033; }
+.tab:focus-visible { outline: 3px solid #536dfe; outline-offset: 2px; }
+.preview { display: grid; gap: .75rem; justify-items: center; max-height: 75vh; min-height: 12rem; margin-bottom: .4rem; padding: .75rem; overflow: auto; border: 1px solid #dfe5f0; border-radius: .5rem; background: #e9edf4; }
+.preview canvas, .preview img { display: block; width: 100%; height: auto; background: #fff; box-shadow: 0 1px 3px rgba(23, 32, 51, .18); }
+.preview img { width: auto; max-width: 100%; }
+.preview__status { margin: 0; align-self: center; }

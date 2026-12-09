@@ -1,0 +1,8 @@
+ACME OFFICE SUPPLIES LTD
+Tax ID: TAX-0042
+Invoice Number: INV-2026-001
+Invoice Date: 2026-12-01 Due Date: 2026-12-31
+Description Qty Unit price Amount
+A4 paper, box 2 25.00 50.00
+Toner cartridge 1 50.00 50.00
+Subtotal: 100.00 Tax: 8.00 Total: 108.00 USD

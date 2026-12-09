@@ -8,6 +8,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/app/ingestion/service.php';
+require_once dirname(__DIR__) . '/app/ingestion/rules_extractor.php';
 
 $checks = 0;
 function check(bool $condition, string $message): void
@@ -128,6 +129,33 @@ expectException(InvalidArgumentException::class, fn () => IngestionContract::nor
 $mock = IngestionContract::normalize((new MockInvoiceExtractor())->extract('anything'));
 check(IngestionContract::isConfirmable($mock) && issueFor($mock, 'extractor', 'warning'), 'Mock output satisfies the contract and warns that it is a mock.');
 check(InvoiceUploadService::cleanFilename("..\\..\\C:/x/evil\x07.pdf") === 'evil.pdf', 'Paths and control characters are removed from file names.');
+
+// ---- Rule-based parser -------------------------------------------------------
+
+foreach (['1,234.56' => '1234.56', '1,23,456.78' => '123456.78', '1.234,56' => '1234.56', '12,50' => '12.50', '1,234' => '1234',
+          '1.200.00' => '1200.00', '1.234.567' => '1234567', '850' => '850'] as $raw => $normalized) {
+    // PHP turns numeric-looking keys such as '850' into integers, hence the cast.
+    check(RuleBasedInvoiceExtractor::normalizeAmount((string) $raw) === $normalized, "Amount {$raw} reads as {$normalized}.");
+}
+$rules = new RuleBasedInvoiceExtractor('DMY');
+$parse = static fn (string $text, string $order = 'DMY') => IngestionContract::normalize((new RuleBasedInvoiceExtractor($order))->extract($text));
+$gst = $parse("Sharma Traders\nInvoice No: ST-1\nInvoice Date: 05/12/2026\nTaxable Value 1,000.00\nCGST @ 9% 90.00\nSGST @ 9% 90.00\nGrand Total 1,180.00 INR");
+check($gst['tax'] === '180.00' && $gst['total'] === '1180.00' && $gst['subtotal'] === '1000.00', 'CGST and SGST are added up; rates are never read as amounts.');
+check($gst['invoice_date'] === '2026-12-05' && issueFor($gst, 'invoice_date', 'warning'), 'Ambiguous 05/12/2026 is day/month by default, with a warning.');
+check($parse("Invoice Date: 05/12/2026", 'MDY')['invoice_date'] === '2026-05-12', 'MDY setting reads 05/12/2026 as 12 May.');
+check($parse("Invoice Date: 13/12/2026", 'MDY')['invoice_date'] === '2026-12-13', 'An unambiguous date ignores the setting.');
+$billTo = $parse("Bill To:\nBuyer Corp Pvt Ltd\nInvoice #A-77\nSeller Supplies Ltd\nTotal 50.00");
+check($billTo['vendor']['name'] === 'Seller Supplies Ltd', 'The customer in a "Bill To" block is not taken as the vendor.');
+$idOnly = $parse("Acme Ltd\nTax ID: TAX-0042\nInvoice No: 9\nTotal: 20.00 USD");
+check($idOnly['tax'] === null && $idOnly['vendor']['tax_id'] === 'TAX-0042', 'A tax ID number is not read as a tax amount.');
+check($parse("Northwind\nInvoice No 5\nSubtotal 10.00\nTotal 12.00")['tax'] === '2.00', 'Missing tax is derived from total minus subtotal.');
+check(issueFor($parse("Northwind\nInvoice No 5\nSubtotal 10.00\nTotal 12.00"), 'tax', 'warning'), 'Derived values carry a warning.');
+$noise = $parse("Phone 022-67673800\nPIN 400002\nThank you");
+check($noise['lines'] === [] && $noise['total'] === null, 'Phone numbers and postcodes are not read as lines or totals.');
+check(issueFor($parse("Total 108.00"), 'lines', 'warning'), 'No recognized line items is flagged for the reviewer.');
+$output = [];
+exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/ingestion_accuracy.php') . ' --min=95', $output, $exitCode);
+check($exitCode === 0, "Parser stays at 95% or better on the sample set:\n" . implode("\n", $output));
 
 // ---- Upload service ----------------------------------------------------------
 
