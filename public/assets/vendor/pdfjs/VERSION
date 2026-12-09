@@ -1,0 +1,1 @@
+pdfjs-dist 6.2.108: build/pdf.min.mjs and build/pdf.worker.min.mjs, renamed to .js so any web server sends them as JavaScript (many Apache setups do not know .mjs). Apache-2.0 licence in LICENSE.

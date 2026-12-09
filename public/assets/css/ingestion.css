@@ -1,0 +1,38 @@
+/**
+ * Purpose: Styles for the Team 2 ingestion page, built on the shared app.css.
+ *
+ * @author    Team 2 (Ingestion)
+ * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
+ */
+
+.upload-card, .result, .recent { margin-top: 1.25rem; }
+.drop-zone { display: grid; gap: .3rem; place-items: center; padding: 2.5rem 1rem; border: 2px dashed #aeb9cc; border-radius: .75rem; background: #f8faff; text-align: center; cursor: pointer; }
+.drop-zone:hover, .drop-zone.is-dragging { border-color: #354fc4; background: #eef2ff; }
+.drop-zone:focus-within { outline: 3px solid #536dfe; outline-offset: 2px; }
+.drop-zone.is-busy { opacity: .6; pointer-events: none; }
+.progress { height: .5rem; margin-top: 1rem; border-radius: 1rem; background: #dfe5f0; overflow: hidden; }
+.progress__bar { width: 0; height: 100%; background: #354fc4; transition: width .15s; }
+.steps { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin: 1rem 0 0; padding: 0; list-style: none; color: #5a6477; }
+.steps li::before { content: "○ "; }
+.steps li.is-active { color: #172033; font-weight: 700; }
+.steps li.is-active::before { content: "◔ "; }
+.steps li.is-done { color: #1e5c3a; }
+.steps li.is-done::before { content: "● "; }
+.steps li.is-skipped::before { content: "– "; }
+.result-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.5rem; }
+.result h3 { margin: 1rem 0 .4rem; font-size: 1rem; }
+.result th { width: 40%; color: #5a6477; font-weight: 600; }
+.result thead th { width: auto; }
+.raw-text { max-height: 32rem; margin: 0; padding: 1rem; overflow: auto; border-radius: .5rem; background: #f5f7fb; font-size: .8rem; white-space: pre-wrap; word-break: break-word; }
+.issues { margin: 0; padding-left: 1.2rem; }
+.issues .is-error { color: #792433; }
+.issues .is-warning { color: #7a5400; }
+.status { display: inline-block; padding: .1rem .5rem; border-radius: 1rem; background: #edf1f9; font-size: .8rem; font-weight: 700; }
+.status--EXTRACTED { background: #e8f7ed; color: #1e5c3a; }
+.status--UPLOADED { background: #fff6e0; color: #7a5400; }
+.value-missing { color: #a62938; font-style: italic; }
+.notice:not(.notice--error):not(.notice--success) { color: #263b6a; background: #edf1f9; border: 1px solid #c9d3e3; }
+.result-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.result h2 { overflow-wrap: anywhere; }
+#upload-rows td:nth-child(2) { overflow-wrap: anywhere; }
+.read-info { margin: 0 0 .5rem; font-weight: 600; }
