@@ -98,4 +98,25 @@ checkUserTest($service->getUser($second['id'])['role'] === 'admin', 'Second admi
 $service->delete($user['id']);
 checkUserTest(count($service->listUsers()) === 1, 'Delete or listing failed.');
 
+$levelOne = ['approval_level_1' => ['update' => true]];
+$approver = $service->create(['username' => 'approver.one', 'display_name' => 'Approver one', 'password' => 'example', 'role' => 'non-admin', 'permissions' => $levelOne + ['approvals' => ['read' => true]]]);
+checkUserTest(intelliFlowCanApproveAtLevel($approver, 1) && !intelliFlowCanApproveAtLevel($approver, 2), 'Approval levels must be granted independently.');
+checkUserTest(!intelliFlowCanApproveAtLevel($approver, 3), 'An unknown approval level was granted.');
+checkUserTest(!intelliFlowCanApproveAtLevel($second, 1) && !intelliFlowCan($second, 'approval_level_2', 'update'), 'Admin without an approval flag was allowed to approve.');
+checkUserTest(intelliFlowCan($second, 'approvals', 'update'), 'Admin lost implicit access to other objects.');
+$adminUpdate = ['username' => 'admin2', 'display_name' => 'Second admin', 'role' => 'admin', 'active' => true];
+$second = $service->update($second['id'], $adminUpdate + ['permissions' => ['approval_level_2' => ['update' => true], 'vendors' => ['read' => true]]]);
+checkUserTest(intelliFlowCanApproveAtLevel($second, 2) && !intelliFlowCanApproveAtLevel($second, 1), 'Admin approval flag was not stored.');
+checkUserTest(!array_key_exists('vendors', $second['permissions']), 'Admin stored a non-approval permission.');
+$second = $service->update($second['id'], $adminUpdate);
+checkUserTest(intelliFlowCanApproveAtLevel($second, 2), 'Admin approval flag was lost when permissions were omitted.');
+$adminApprover = $service->create(['username' => 'admin3', 'display_name' => 'Third admin', 'password' => 'admin', 'role' => 'admin', 'permissions' => $levelOne]);
+checkUserTest(intelliFlowCanApproveAtLevel($adminApprover, 1), 'Admin created with an approval flag cannot approve.');
+$bothLevels = ['approval_level_1' => ['update' => true], 'approval_level_2' => ['update' => true]];
+expectUserValidation(fn () => $service->create(['username' => 'approver.both', 'display_name' => 'Both levels', 'password' => 'example', 'role' => 'non-admin', 'permissions' => $bothLevels]));
+expectUserValidation(fn () => $service->create(['username' => 'admin.both', 'display_name' => 'Both levels', 'password' => 'admin', 'role' => 'admin', 'permissions' => $bothLevels]));
+expectUserValidation(fn () => $service->update($approver['id'], ['username' => 'approver.one', 'display_name' => 'Approver one', 'role' => 'non-admin', 'active' => true, 'permissions' => $bothLevels]));
+checkUserTest(intelliFlowCanApproveAtLevel($service->getUser($approver['id']), 1) && !intelliFlowCanApproveAtLevel($service->getUser($approver['id']), 2), 'Rejected update changed approval levels.');
+expectUserValidation(fn () => $service->create(['username' => 'approver.noread', 'display_name' => 'No read', 'password' => 'example', 'role' => 'non-admin', 'permissions' => ['approval_level_2' => ['update' => true]]]));
+
 echo "User CRUD, authentication and permission checks passed (SQLite adapter; Oracle not exercised).\n";

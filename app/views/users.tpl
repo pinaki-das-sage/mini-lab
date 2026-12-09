@@ -18,9 +18,9 @@ Purpose: Provides the administrator user list and per-object permission editor.
       <label>Password <span class="hint">Leave blank to keep the current password when editing.</span><input name="password" type="password" maxlength="72" autocomplete="new-password"></label>
       <label>Role<select name="role"><option value="non-admin">Non-admin</option><option value="admin">Admin</option></select></label></div>
       <label class="check-label"><input name="active" type="checkbox" checked> Active</label>
-      <div id="permission-editor"><h3>Object permissions</h3><p>Permissions are granted to non-admin users. User management is admin-only.</p>
+      <div id="permission-editor"><h3>Object permissions</h3><p>Permissions are granted to non-admin users. Admins have every other object automatically but must be given approval levels explicitly. User management is admin-only.</p>
       <div class="table-wrap"><table><thead><tr><th>Object</th>{foreach $actions as $action}<th>{$action|capitalize|escape}</th>{/foreach}</tr></thead>
-      <tbody>{foreach $objects as $key => $label}<tr><th scope="row">{$label|escape}</th>{foreach $actions as $action}<td><label class="permission-check"><input type="checkbox" data-object="{$key|escape}" data-action="{$action|escape}"><span class="sr-only">{$action|escape} {$label|escape}</span></label></td>{/foreach}</tr>{/foreach}</tbody></table></div></div>
+      <tbody>{foreach $objects as $key => $label}<tr{if isset($approval_objects[$key])} data-admin-grantable{/if}><th scope="row">{$label|escape}</th>{foreach $actions as $action}<td>{if !isset($approval_objects[$key]) || $action === $approval_action}<label class="permission-check"><input type="checkbox" data-object="{$key|escape}" data-action="{$action|escape}"><span class="sr-only">{$action|escape} {$label|escape}</span></label>{/if}</td>{/foreach}</tr>{/foreach}</tbody></table></div></div>
       <div class="form-actions"><button class="button" type="submit">Save user</button><button id="cancel-user" class="button button--secondary" type="button">Cancel</button></div>
     </form>
   </section>

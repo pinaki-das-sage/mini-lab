@@ -54,6 +54,7 @@ final class UserService
             $row = $this->db->selectOne('SELECT USER_ID FROM APP_USERS WHERE USERNAME = :username', ['username' => $data['username']]);
             $id = (int) $row['USER_ID'];
             if ($data['role'] === 'non-admin') { $this->replacePermissions($id, $data['permissions']); }
+            else { $this->replacePermissions($id, $this->approvalLevelGrants($data['permissions'])); }
             $this->db->commit();
         } catch (Throwable $error) {
             $this->db->rollback();
@@ -81,7 +82,8 @@ final class UserService
             }
             $this->db->execute($sql . ' WHERE USER_ID = :id', $binds);
             if ($data['role'] === 'admin') {
-                $this->replacePermissions($id, []);
+                $granted = array_key_exists('permissions', $input) ? $data['permissions'] : $current['permissions'];
+                $this->replacePermissions($id, $this->approvalLevelGrants($granted));
             } elseif (array_key_exists('permissions', $input) || $current['role'] === 'admin') {
                 $this->replacePermissions($id, $data['permissions']);
             }
@@ -126,15 +128,21 @@ final class UserService
     private function mapUser(array $row): array
     {
         $permissions = [];
-        if ($row['USER_ROLE'] === 'non-admin') {
-            foreach ($this->db->select('SELECT OBJECT_KEY, CAN_CREATE, CAN_READ, CAN_UPDATE, CAN_DELETE FROM APP_USER_PERMISSIONS WHERE USER_ID = :id', ['id' => (int) $row['USER_ID']]) as $permission) {
-                if (!array_key_exists($permission['OBJECT_KEY'], intelliFlowObjects())) { continue; }
-                foreach (intelliFlowActions() as $action) {
-                    $permissions[$permission['OBJECT_KEY']][$action] = $permission['CAN_' . strtoupper($action)] === 'Y';
-                }
+        $isAdmin = $row['USER_ROLE'] === 'admin';
+        foreach ($this->db->select('SELECT OBJECT_KEY, CAN_CREATE, CAN_READ, CAN_UPDATE, CAN_DELETE FROM APP_USER_PERMISSIONS WHERE USER_ID = :id', ['id' => (int) $row['USER_ID']]) as $permission) {
+            if (!array_key_exists($permission['OBJECT_KEY'], intelliFlowObjects())) { continue; }
+            if ($isAdmin && !in_array($permission['OBJECT_KEY'], intelliFlowApprovalLevelObjects(), true)) { continue; }
+            foreach (intelliFlowActions() as $action) {
+                $permissions[$permission['OBJECT_KEY']][$action] = $permission['CAN_' . strtoupper($action)] === 'Y';
             }
         }
         return ['id' => (int) $row['USER_ID'], 'username' => $row['USERNAME'], 'display_name' => $row['DISPLAY_NAME'], 'role' => $row['USER_ROLE'], 'active' => $row['IS_ACTIVE'] === 'Y', 'permissions' => $permissions];
+    }
+
+    /** Admins already have every other object implicitly, so only approval-level flags are stored for them. */
+    private function approvalLevelGrants(array $permissions): array
+    {
+        return array_intersect_key($permissions, array_flip(intelliFlowApprovalLevelObjects()));
     }
 
     private function replacePermissions(int $id, array $permissions): void
@@ -174,6 +182,11 @@ final class UserService
             foreach ($actions as $action => $allowed) {
                 if (!in_array($action, intelliFlowActions(), true) || !is_bool($allowed)) { throw new UserValidationException('Each permission must be a CRUD action with a boolean value.'); }
             }
+        }
+        $grantedLevels = array_filter(intelliFlowApprovalLevelObjects(), fn ($object) => ($permissions[$object][intelliFlowApprovalLevelAction()] ?? false) === true);
+        if (count($grantedLevels) > 1) { throw new UserValidationException('A user can be an approver for only one approval level.'); }
+        if ($grantedLevels !== [] && $input['role'] === 'non-admin' && ($permissions['approvals']['read'] ?? false) !== true) {
+            throw new UserValidationException('Approval level users also need Approvals: Read.');
         }
         return ['username' => $username, 'display_name' => $name, 'role' => $input['role'], 'active' => $active, 'password' => $password, 'permissions' => $permissions];
     }
