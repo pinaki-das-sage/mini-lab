@@ -35,8 +35,23 @@
 
     function updatePermissionVisibility() {
         const isAdmin = role.value === 'admin';
+        document.getElementById('preset-buttons').hidden = isAdmin;
         document.querySelectorAll('#permission-editor tbody tr').forEach((row) => {
             row.hidden = isAdmin && !row.hasAttribute('data-admin-grantable');
+        });
+    }
+
+    // Mirrors the user-type table in the approvals design doc.
+    const PRESETS = {
+        normal: { invoices: ['create', 'read', 'update'], approvals: ['read'] },
+        approver1: { invoices: ['read'], approvals: ['read'], approval_level_1: ['update'] },
+        approver2: { invoices: ['read'], approvals: ['read'], approval_level_2: ['update'] },
+    };
+
+    function applyPreset(name) {
+        const preset = PRESETS[name];
+        form.querySelectorAll('[data-object]').forEach((checkbox) => {
+            checkbox.checked = (preset[checkbox.dataset.object] || []).includes(checkbox.dataset.action);
         });
     }
 
@@ -104,6 +119,9 @@
     document.getElementById('new-user').addEventListener('click', () => editUser());
     document.getElementById('cancel-user').addEventListener('click', () => { editor.hidden = true; });
     role.addEventListener('change', updatePermissionVisibility);
+    form.querySelectorAll('[data-preset]').forEach((button) => {
+        button.addEventListener('click', () => applyPreset(button.dataset.preset));
+    });
     // A user may approve at only one level; the server enforces the same rule.
     const levelBoxes = form.querySelectorAll('tr[data-admin-grantable] [data-object]');
     levelBoxes.forEach((checkbox) => {

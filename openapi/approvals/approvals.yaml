@@ -4,9 +4,9 @@ queue:
     operationId: listApprovalQueue
     summary: List invoices waiting for a decision at an approval level
     description: >-
-      Returns PENDING_APPROVAL invoices at the requested level, oldest first. Level 1 lists invoices
-      with no approval in the current cycle; level 2 lists invoices already approved at level 1.
-      Invoices the caller submitted, or approved at level 1, are listed with a blockedReason.
+      Returns invoices waiting at the requested level, oldest first: level 1 lists PENDING_APPROVAL
+      invoices, level 2 lists PARTIALLY_APPROVED invoices that need two levels. Legacy invoices
+      without an owner are excluded. Invoices the caller submitted, or approved at level 1, are listed with a blockedReason.
     x-status: implemented
     x-required-permission: approvals.read and approval_level_1.update or approval_level_2.update for the requested level
     security:

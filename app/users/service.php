@@ -108,6 +108,10 @@ final class UserService
             $this->db->commit();
         } catch (Throwable $error) {
             $this->db->rollback();
+            // ORA-02292: invoices or approval logs still reference this user.
+            if ($error->getCode() === 2292 || str_contains($error->getMessage(), 'ORA-02292')) {
+                throw new UserValidationException('This user has history; deactivate instead.');
+            }
             throw $error;
         }
     }

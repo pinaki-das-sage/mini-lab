@@ -93,7 +93,10 @@
         rows.replaceChildren();
         data.invoices.forEach((invoice) => {
             const row = document.createElement('tr');
-            appendCell(row, invoice.invoiceNumber);
+            const link = document.createElement('a');
+            link.href = app.dataset.detail + encodeURIComponent(invoice.invoiceId);
+            link.textContent = invoice.invoiceNumber;
+            appendCell(row, '').appendChild(link);
             appendCell(row, invoice.vendorName);
             appendCell(row, invoice.invoiceDate);
             appendCell(row, invoice.dueDate || '—');

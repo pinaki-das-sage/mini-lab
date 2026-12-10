@@ -5,7 +5,7 @@ Purpose: Shows the invoices waiting for the approver's level with approve and re
 {extends file='layout.tpl'}
 {block name='head'}<link rel="stylesheet" href="{$base_path|escape}/assets/approvals/approvals.css">{/block}
 {block name='content'}
-<section id="approval-app" data-api="{$base_path|escape}/api/index.php" data-csrf="{$csrf|escape}" data-level="{$level|escape}" data-can-decide="{if $can_decide}1{else}0{/if}">
+<section id="approval-app" data-api="{$base_path|escape}/api/index.php" data-detail="{$base_path|escape}/approvals/index.php?view=detail&amp;id=" data-csrf="{$csrf|escape}" data-level="{$level|escape}" data-can-decide="{if $can_decide}1{else}0{/if}">
   <div class="page-heading"><div><p class="eyebrow">Approvals</p><h1>Level {$level|escape} approvals</h1><p>Invoices waiting for your level {$level|escape} decision. A reason is required to reject.</p></div><button id="refresh-queue" class="button button--secondary" type="button">Refresh</button></div>
   <div id="approval-message" class="notice" role="status" hidden></div>
   <div class="card table-wrap"><table><thead><tr><th>Invoice</th><th>Vendor</th><th>Invoice date</th><th>Due date</th><th>Total</th><th>Approval</th><th>Submitted by</th><th>Actions</th></tr></thead><tbody id="approval-rows"><tr><td colspan="8">Loading invoices…</td></tr></tbody></table></div>

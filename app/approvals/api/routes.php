@@ -8,13 +8,10 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/services/ApprovalService.php';
 
-/** Builds the service with the configured threshold, or the placeholder default when none is set. */
+/** Required levels are set at submit time from app/common/config/approvals.php, so decisions need no threshold. */
 function intelliFlowApprovalService(): ApprovalService
 {
-    $threshold = trim(intelliFlowEnv('INTELLIFLOW_APPROVAL_THRESHOLD'));
-    if ($threshold === '') { return new ApprovalService(intelliFlowDatabase()); }
-    if (!is_numeric($threshold)) { throw new RuntimeException('INTELLIFLOW_APPROVAL_THRESHOLD must be a number.'); }
-    return new ApprovalService(intelliFlowDatabase(), (float) $threshold);
+    return new ApprovalService(intelliFlowDatabase());
 }
 
 /**
@@ -51,9 +48,7 @@ function intelliFlowApprovalsApi(ApprovalService $service, string $method, strin
             } else {
                 throw new ApprovalValidationException('The decision must be APPROVE or REJECT.');
             }
-            // The database keeps PENDING_APPROVAL; the API reports a level 1 approval that still needs level 2 as partially approved.
-            $status = $result['status'] === 'PENDING_APPROVAL' ? 'PARTIALLY_APPROVED' : $result['status'];
-            return [200, ['invoiceId' => $result['invoiceId'], 'status' => $status, 'approvalLogId' => $result['approvalLogId']]];
+            return [200, ['invoiceId' => $result['invoiceId'], 'status' => $result['status'], 'approvalLogId' => $result['approvalLogId']]];
         }
         return [404, ['error' => 'Endpoint not found.']];
     } catch (ApprovalValidationException $error) {

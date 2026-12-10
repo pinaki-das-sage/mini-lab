@@ -10,12 +10,15 @@ require_once __DIR__ . '/support/approval_test_support.php';
 require_once dirname(__DIR__) . '/api/routes.php';
 
 $db = new ApprovalTestDatabase();
-$service = new ApprovalService($db, 1000.00);
-$levelOne = approvalUser('level.one', [1]);
-$levelTwo = approvalUser('level.two', [2]);
-$readOnly = approvalUser('read.only', [1]);
+$service = new ApprovalService($db);
+$creator = approvalUser(10, 'creator', []);
+$levelOne = approvalUser(20, 'level.one', [1]);
+$otherOne = approvalUser(21, 'other.one', [1]);
+$levelTwo = approvalUser(30, 'level.two', [2]);
+$readOnly = approvalUser(25, 'read.only', [1]);
 $readOnly['permissions']['approvals']['update'] = false;
-$bothLevels = approvalUser('both.levels', [1, 2]);
+$bothLevels = approvalUser(26, 'both.levels', [1, 2]);
+foreach ([$creator, $levelOne, $otherOne, $levelTwo, $readOnly, $bothLevels] as $user) { $db->addUser($user); }
 
 /** Calls the router the way public/api/index.php does, with a pre-decoded JSON body. */
 function callApprovalsApi(ApprovalService $service, array $user, string $method, string $path, array $query = [], array $body = [], bool $csrfValid = true): array
@@ -23,11 +26,11 @@ function callApprovalsApi(ApprovalService $service, array $user, string $method,
     return intelliFlowApprovalsApi($service, $method, $path, $query, $user, $csrfValid, fn () => $body);
 }
 
-$db->addInvoice(1, 500.00);
-$db->addInvoice(2, 1500.00);
-$db->addInvoice(3, 1500.00);
-$db->addInvoice(4, 1500.00);
-$db->log(4, 1, 'APPROVED', 'other.one');
+$db->addInvoice(1, 500.00, $creator);
+$db->addInvoice(2, 1500.00, $creator);
+$db->addInvoice(3, 1500.00, $creator);
+$db->addInvoice(4, 1500.00, $creator);
+$service->approve(4, $otherOne, 0);
 
 [$status, $reply] = callApprovalsApi($service, $levelOne, 'GET', 'approvals/queue', ['level' => '1']);
 checkApproval($status === 200 && $reply['level'] === 1 && array_column($reply['invoices'], 'invoiceId') === [1, 2, 3], 'GET queue must list the level 1 invoices.');
@@ -50,8 +53,8 @@ checkApproval($status === 200 && $reply['status'] === 'APPROVED' && is_int($repl
 checkApproval(callApprovalsApi($service, $levelOne, 'POST', $decision, [], ['decision' => 'APPROVE'])[0] === 409, 'A repeated decision must be reported as a conflict.');
 
 [$status, $reply] = callApprovalsApi($service, $levelOne, 'POST', 'approvals/invoices/2/decision', [], ['decision' => 'APPROVE']);
-checkApproval($status === 200 && $reply['status'] === 'PARTIALLY_APPROVED' && $db->status(2) === 'PENDING_APPROVAL',
-    'Level 1 approval of a two-level invoice must be reported as partially approved while the database stays pending.');
+checkApproval($status === 200 && $reply['status'] === 'PARTIALLY_APPROVED' && $db->status(2) === 'PARTIALLY_APPROVED',
+    'Level 1 approval of a two-level invoice must leave it partially approved.');
 checkApproval(callApprovalsApi($service, $levelOne, 'POST', 'approvals/invoices/2/decision', [], ['decision' => 'APPROVE'])[0] === 409,
     'A level 1 approver must get a conflict once the invoice has moved to level 2.');
 
@@ -66,7 +69,7 @@ checkApproval($status === 200 && $reply['status'] === 'REJECTED' && $db->status(
 checkApproval(callApprovalsApi($service, $levelTwo, 'POST', 'approvals/invoices/1/decision', [], ['decision' => 'APPROVE'])[0] === 409,
     'A level 2 approver must not act on an invoice that is not waiting at level 2.');
 checkApproval(callApprovalsApi($service, $levelTwo, 'POST', 'approvals/invoices/4/decision', [], ['decision' => 'APPROVE'])[1]['status'] === 'APPROVED',
-    'The level 2 approver must complete a level 1 approved invoice.');
+    'The level 2 approver must complete a partially approved invoice.');
 checkApproval(callApprovalsApi($service, $levelOne, 'POST', 'approvals/invoices/999/decision', [], ['decision' => 'APPROVE'])[0] === 404, 'An unknown invoice must be not found.');
 checkApproval(callApprovalsApi($service, $levelOne, 'GET', 'approvals/unknown')[0] === 404, 'An unknown approvals path must be not found.');
 

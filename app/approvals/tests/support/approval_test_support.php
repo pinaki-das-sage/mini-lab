@@ -8,7 +8,9 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__, 2) . '/services/ApprovalService.php';
 
-/** This test adapter is not an Oracle substitute; it exercises service behaviour only. */
+ini_set('error_log', sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'intelliflow_approval_decisions_test.log');
+
+/** This test adapter is not an Oracle substitute: it strips FOR UPDATE and does not run Oracle check constraints. */
 final class ApprovalTestDatabase
 {
     public PDO $pdo;
@@ -18,18 +20,26 @@ final class ApprovalTestDatabase
     public function __construct()
     {
         $this->pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_CASE => PDO::CASE_UPPER]);
-        $this->pdo->exec('CREATE TABLE GL_ACCOUNTS (GL_ACCOUNT_ID INTEGER PRIMARY KEY, IS_ACTIVE TEXT NOT NULL)');
-        $this->pdo->exec('CREATE TABLE VENDORS (VENDOR_ID INTEGER PRIMARY KEY, VENDOR_NAME TEXT NOT NULL)');
-        $this->pdo->exec("CREATE TABLE INVOICES (INVOICE_ID INTEGER PRIMARY KEY, VENDOR_ID INTEGER NOT NULL, INVOICE_NUMBER TEXT NOT NULL, INVOICE_DATE TEXT NOT NULL, DUE_DATE TEXT, CURRENCY_CODE TEXT NOT NULL DEFAULT 'USD', STATUS TEXT NOT NULL, TOTAL_AMOUNT REAL NOT NULL, UPDATED_AT TEXT)");
-        $this->pdo->exec('CREATE TABLE INVOICE_ITEMS (INVOICE_ID INTEGER NOT NULL, LINE_NUMBER INTEGER NOT NULL, GL_ACCOUNT_ID INTEGER)');
-        $this->pdo->exec('CREATE TABLE APPROVAL_LOGS (APPROVAL_LOG_ID INTEGER PRIMARY KEY, INVOICE_ID INTEGER NOT NULL, APPROVAL_LEVEL INTEGER NOT NULL, ACTION_TYPE TEXT NOT NULL, ACTED_BY TEXT NOT NULL, COMMENTS TEXT)');
-        $this->pdo->exec("INSERT INTO GL_ACCOUNTS (GL_ACCOUNT_ID, IS_ACTIVE) VALUES (1, 'Y'), (2, 'Y'), (3, 'N')");
-        $this->pdo->exec("INSERT INTO VENDORS (VENDOR_ID, VENDOR_NAME) VALUES (1, 'Acme Supplies')");
+        foreach ([
+            'CREATE TABLE APP_USERS (USER_ID INTEGER PRIMARY KEY, USERNAME TEXT NOT NULL)',
+            'CREATE TABLE GL_ACCOUNTS (GL_ACCOUNT_ID INTEGER PRIMARY KEY, IS_ACTIVE TEXT NOT NULL)',
+            'CREATE TABLE VENDORS (VENDOR_ID INTEGER PRIMARY KEY, VENDOR_NAME TEXT NOT NULL)',
+            "CREATE TABLE INVOICES (INVOICE_ID INTEGER PRIMARY KEY, VENDOR_ID INTEGER NOT NULL, INVOICE_NUMBER TEXT NOT NULL, INVOICE_DATE TEXT NOT NULL, DUE_DATE TEXT,
+                CURRENCY_CODE TEXT NOT NULL DEFAULT 'USD', STATUS TEXT NOT NULL, TOTAL_AMOUNT REAL NOT NULL, CREATED_BY INTEGER, REQUIRED_APPROVAL_LEVELS INTEGER,
+                CURRENT_APPROVAL_LEVEL INTEGER NOT NULL DEFAULT 0, UPDATED_AT TEXT)",
+            'CREATE TABLE INVOICE_ITEMS (INVOICE_ID INTEGER NOT NULL, LINE_NUMBER INTEGER NOT NULL, GL_ACCOUNT_ID INTEGER)',
+            'CREATE TABLE APPROVAL_LOGS (APPROVAL_LOG_ID INTEGER PRIMARY KEY, INVOICE_ID INTEGER NOT NULL, APPROVAL_LEVEL INTEGER NOT NULL, ACTION_TYPE TEXT NOT NULL,
+                MODIFIED_BY TEXT NOT NULL, MODIFIED_BY_USER_ID INTEGER, MODIFIED_AT TEXT, COMMENTS TEXT)',
+            "INSERT INTO GL_ACCOUNTS (GL_ACCOUNT_ID, IS_ACTIVE) VALUES (1, 'Y'), (2, 'Y'), (3, 'N')",
+            "INSERT INTO VENDORS (VENDOR_ID, VENDOR_NAME) VALUES (1, 'Acme Supplies')",
+        ] as $statement) {
+            $this->pdo->exec($statement);
+        }
     }
 
     private function sql(string $sql): string
     {
-        $sql = str_replace(['SYSTIMESTAMP', ' FOR UPDATE', ' FROM DUAL'], ['CURRENT_TIMESTAMP', '', ''], $sql);
+        $sql = str_replace(['SYSTIMESTAMP', ' FOR UPDATE'], ['CURRENT_TIMESTAMP', ''], $sql);
         $sql = preg_replace("/TO_CHAR\\(([A-Za-z_.]+), 'YYYY-MM-DD'\\)/", '$1', $sql);
         if (str_contains($sql, 'APPROVAL_LOGS_SEQ.NEXTVAL')) { $sql = str_replace('APPROVAL_LOGS_SEQ.NEXTVAL', (string) ++$this->sequence, $sql); }
         return $sql;
@@ -54,28 +64,50 @@ final class ApprovalTestDatabase
     public function commit(): void { $this->pdo->commit(); }
     public function rollback(): void { $this->pdo->rollBack(); }
 
-    /** Invoice numbers are INV-<id> and invoice dates follow the id, so queue order matches id order. */
-    public function addInvoice(int $id, float $total, string $status = 'PENDING_APPROVAL', ?string $submittedBy = 'creator', array $glAccounts = [1, 2]): void
+    public function addUser(array $user): void
+    {
+        $this->execute('INSERT INTO APP_USERS (USER_ID, USERNAME) VALUES (:id, :username)', ['id' => $user['id'], 'username' => $user['username']]);
+    }
+
+    /**
+     * Adds an invoice as if $creator had submitted it: required levels follow a threshold of 1000 and a SUBMITTED row is logged.
+     * A null creator makes a legacy invoice. Invoice numbers are INV-<id> and dates follow the id, so queues list ids in order.
+     */
+    public function addInvoice(int $id, float $total, ?array $creator, string $status = 'PENDING_APPROVAL', array $glAccounts = [1, 2]): void
     {
         $this->execute(
-            'INSERT INTO INVOICES (INVOICE_ID, VENDOR_ID, INVOICE_NUMBER, INVOICE_DATE, DUE_DATE, STATUS, TOTAL_AMOUNT) VALUES (:id, 1, :number, :invoice_date, NULL, :status, :total)',
-            ['id' => $id, 'number' => 'INV-' . $id, 'invoice_date' => sprintf('2026-%02d-%02d', intdiv($id, 28) + 1, $id % 28 + 1), 'status' => $status, 'total' => $total]
+            'INSERT INTO INVOICES (INVOICE_ID, VENDOR_ID, INVOICE_NUMBER, INVOICE_DATE, STATUS, TOTAL_AMOUNT, CREATED_BY, REQUIRED_APPROVAL_LEVELS)
+             VALUES (:id, 1, :number, :invoice_date, :status, :total, :created_by, :required)',
+            ['id' => $id, 'number' => 'INV-' . $id, 'invoice_date' => sprintf('2026-%02d-%02d', intdiv($id, 28) + 1, $id % 28 + 1),
+                'status' => $status, 'total' => $total, 'created_by' => $creator['id'] ?? null, 'required' => $total <= 1000 ? 1 : 2]
         );
         foreach ($glAccounts as $index => $glAccount) {
             $this->execute('INSERT INTO INVOICE_ITEMS (INVOICE_ID, LINE_NUMBER, GL_ACCOUNT_ID) VALUES (:id, :line, :gl)', ['id' => $id, 'line' => $index + 1, 'gl' => $glAccount]);
         }
-        if ($submittedBy !== null) { $this->log($id, 1, 'SUBMITTED', $submittedBy); }
+        if ($creator !== null) { $this->log($id, 1, 'SUBMITTED', $creator); }
     }
 
-    public function log(int $invoiceId, int $level, string $action, string $actedBy): void
+    /** Resubmits a rejected invoice the way the submit service does: back to level 0 with a new SUBMITTED row. */
+    public function resubmit(int $invoiceId, array $creator): void
     {
-        $this->execute('INSERT INTO APPROVAL_LOGS (APPROVAL_LOG_ID, INVOICE_ID, APPROVAL_LEVEL, ACTION_TYPE, ACTED_BY) VALUES (:id, :invoice, :level, :action, :by)',
-            ['id' => ++$this->sequence, 'invoice' => $invoiceId, 'level' => $level, 'action' => $action, 'by' => $actedBy]);
+        $this->execute("UPDATE INVOICES SET STATUS = 'PENDING_APPROVAL', CURRENT_APPROVAL_LEVEL = 0 WHERE INVOICE_ID = :id", ['id' => $invoiceId]);
+        $this->log($invoiceId, 1, 'SUBMITTED', $creator);
+    }
+
+    public function log(int $invoiceId, int $level, string $action, array $user): void
+    {
+        $this->execute('INSERT INTO APPROVAL_LOGS (APPROVAL_LOG_ID, INVOICE_ID, APPROVAL_LEVEL, ACTION_TYPE, MODIFIED_BY, MODIFIED_BY_USER_ID) VALUES (:id, :invoice, :level, :action, :by, :user_id)',
+            ['id' => ++$this->sequence, 'invoice' => $invoiceId, 'level' => $level, 'action' => $action, 'by' => $user['username'], 'user_id' => $user['id']]);
     }
 
     public function status(int $invoiceId): string
     {
         return $this->selectOne('SELECT STATUS FROM INVOICES WHERE INVOICE_ID = :id', ['id' => $invoiceId])['STATUS'];
+    }
+
+    public function level(int $invoiceId): int
+    {
+        return (int) $this->selectOne('SELECT CURRENT_APPROVAL_LEVEL FROM INVOICES WHERE INVOICE_ID = :id', ['id' => $invoiceId])['CURRENT_APPROVAL_LEVEL'];
     }
 
     public function logCount(int $invoiceId): int
@@ -95,19 +127,19 @@ function checkApproval(bool $value, string $message): void
 /** Runs an operation that must fail with the given exception class and leave the invoice unchanged. */
 function expectApprovalFailure(string $class, callable $operation, ApprovalTestDatabase $db, int $invoiceId, string $message): void
 {
-    $status = $db->status($invoiceId);
-    $logs = $db->logCount($invoiceId);
+    $before = [$db->status($invoiceId), $db->level($invoiceId), $db->logCount($invoiceId)];
     try { $operation(); } catch (ApprovalException $error) {
         checkApproval($error instanceof $class, $message . ' (got ' . get_class($error) . ': ' . $error->getMessage() . ')');
-        checkApproval($db->status($invoiceId) === $status && $db->logCount($invoiceId) === $logs, $message . ' (invoice was changed)');
+        checkApproval([$db->status($invoiceId), $db->level($invoiceId), $db->logCount($invoiceId)] === $before, $message . ' (invoice was changed)');
         return;
     }
     throw new RuntimeException($message . ' (no error raised)');
 }
 
-function approvalUser(string $username, array $levels, string $role = 'non-admin'): array
+/** An active user with Approvals: Read and Update plus the given approval level flags. */
+function approvalUser(int $id, string $username, array $levels, string $role = 'non-admin'): array
 {
     $permissions = ['approvals' => ['read' => true, 'update' => true]];
     foreach ($levels as $level) { $permissions['approval_level_' . $level] = ['update' => true]; }
-    return ['id' => crc32($username), 'username' => $username, 'active' => true, 'role' => $role, 'permissions' => $permissions];
+    return ['id' => $id, 'username' => $username, 'active' => true, 'role' => $role, 'permissions' => $permissions];
 }

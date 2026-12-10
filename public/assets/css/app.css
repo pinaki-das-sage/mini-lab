@@ -176,3 +176,8 @@ th, td { padding: .7rem; border-bottom: 1px solid #dfe5f0; }
 .link-button { border: 0; padding: 0; color: #fff; background: transparent; font: inherit; text-decoration: underline; cursor: pointer; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 [hidden] { display: none !important; }
+.detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .75rem 1.5rem; margin: 1rem 0; }
+.detail-grid dt { font-size: .8rem; font-weight: 700; color: #5a6477; }
+.detail-grid dd { margin: 0; }
+.invoice-detail details { margin: .5rem 0; }
+.invoice-detail summary { cursor: pointer; font-weight: 700; }

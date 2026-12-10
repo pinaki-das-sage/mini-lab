@@ -29,7 +29,7 @@ $admin = transitionUser(40, [], 'admin');
 
 $extracted = ['status' => 'EXTRACTED', 'approval_level' => 0, 'created_by' => 10];
 $pendingLevel0 = ['status' => 'PENDING_APPROVAL', 'approval_level' => 0, 'created_by' => 10];
-$pendingLevel1 = ['status' => 'PENDING_APPROVAL', 'approval_level' => 1, 'created_by' => 10];
+$pendingLevel1 = ['status' => 'PARTIALLY_APPROVED', 'approval_level' => 1, 'created_by' => 10];
 $rejected = ['status' => 'REJECTED', 'approval_level' => 0, 'created_by' => 10];
 
 checkTransition(array_keys(ApprovalTransitions::all()) === ['submit', 'level1_approve', 'level2_approve', 'level1_reject', 'level2_reject', 'resubmit'], 'Transition table must define all six transitions.');
@@ -45,7 +45,7 @@ checkTransition(ApprovalTransitions::find($extracted, ApprovalTransitions::APPRO
 checkTransition(ApprovalTransitions::requiredLevels(1000.00, 1000.00) === 1, 'A total equal to the threshold needs one level.');
 checkTransition(ApprovalTransitions::requiredLevels(1000.01, 1000.00) === 2, 'A total above the threshold needs two levels.');
 checkTransition(ApprovalTransitions::target(ApprovalTransitions::get('level1_approve'), 1) === ['status' => 'APPROVED', 'level' => 1], 'level1_approve must complete a one-level invoice.');
-checkTransition(ApprovalTransitions::target(ApprovalTransitions::get('level1_approve'), 2) === ['status' => 'PENDING_APPROVAL', 'level' => 1], 'level1_approve must leave a two-level invoice waiting for level 2.');
+checkTransition(ApprovalTransitions::target(ApprovalTransitions::get('level1_approve'), 2) === ['status' => 'PARTIALLY_APPROVED', 'level' => 1], 'level1_approve must leave a two-level invoice waiting for level 2.');
 checkTransition(ApprovalTransitions::target(ApprovalTransitions::get('level2_approve'), 2) === ['status' => 'APPROVED', 'level' => 2], 'level2_approve must complete approval.');
 checkTransition(ApprovalTransitions::target(ApprovalTransitions::get('level2_reject'), 2) === ['status' => 'REJECTED', 'level' => 0], 'level2_reject must reset the level to 0.');
 checkTransition(ApprovalTransitions::get('level1_reject')['reason_required'] && ApprovalTransitions::get('level2_reject')['reason_required'], 'Rejections must require a reason.');
