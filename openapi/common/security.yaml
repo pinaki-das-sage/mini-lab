@@ -1,0 +1,10 @@
+sessionCookie:
+  type: apiKey
+  in: cookie
+  name: PHPSESSID
+  description: PHP session cookie. The exact name follows the PHP session.name setting.
+csrfToken:
+  type: apiKey
+  in: header
+  name: X-CSRF-Token
+  description: Session CSRF token returned by POST or GET /session. Send it with the session cookie when required.

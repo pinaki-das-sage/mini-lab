@@ -1,0 +1,53 @@
+openapi: 3.1.0
+info:
+  title: IntelliFlow Hub API
+  version: 0.1.0
+  description: |
+    Session, user administration, and Master Data operations are implemented.
+    Other domain operations marked `x-status: planned` are draft contracts for team
+    review and are not yet available. Server-side authorization uses the permission
+    in `x-required-permission` where present.
+servers:
+  - url: /api/index.php
+    description: For deployments under a URL prefix, prepend the configured APP_BASE_PATH.
+paths:
+  /session:
+    $ref: './common/starter-api.yaml#/session'
+  /objects:
+    $ref: './common/starter-api.yaml#/objects'
+  /users:
+    $ref: './common/starter-api.yaml#/users'
+  /users/{userId}:
+    $ref: './common/starter-api.yaml#/user'
+  /master_data/vendors:
+    $ref: './master_data/master-data.yaml#/vendors'
+  /master_data/vendors/{vendorId}:
+    $ref: './master_data/master-data.yaml#/vendor'
+  /master_data/vendors/{vendorId}/update:
+    $ref: './master_data/master-data.yaml#/vendorUpdate'
+  /master_data/vendors/{vendorId}/deactivate:
+    $ref: './master_data/master-data.yaml#/vendorDeactivate'
+  /master_data/gl_accounts:
+    $ref: './master_data/master-data.yaml#/glAccounts'
+  /master_data/gl_accounts/{glAccountId}:
+    $ref: './master_data/master-data.yaml#/glAccount'
+  /master_data/gl_accounts/{glAccountId}/update:
+    $ref: './master_data/master-data.yaml#/glAccountUpdate'
+  /master_data/gl_accounts/{glAccountId}/deactivate:
+    $ref: './master_data/master-data.yaml#/glAccountDeactivate'
+  /ingestion/uploads:
+    $ref: './ingestion/upload.yaml#/upload'
+  /ingestion/uploads/{uploadId}/extraction:
+    $ref: './ingestion/extraction.yaml#/extraction'
+  /approvals/invoices/{invoiceId}/decision:
+    $ref: './approvals/approvals.yaml#/decision'
+  /export/dashboard:
+    $ref: './export/dashboards.yaml#/dashboard'
+  /export/invoices/{invoiceId}/intacct-preview:
+    $ref: './export/intacct-preview.yaml#/preview'
+components:
+  securitySchemes:
+    sessionCookie:
+      $ref: './common/security.yaml#/sessionCookie'
+    csrfToken:
+      $ref: './common/security.yaml#/csrfToken'

@@ -1,0 +1,48 @@
+Error:
+  type: object
+  required: [error]
+  properties:
+    error: {type: string}
+
+Unauthorized:
+  description: Sign-in is required or the supplied credentials are invalid.
+  content:
+    application/json:
+      schema:
+        $ref: '#/Error'
+Forbidden:
+  description: The signed-in user lacks the required permission.
+  content:
+    application/json:
+      schema:
+        $ref: '#/Error'
+ForbiddenOrCsrf:
+  description: The signed-in user lacks permission or the CSRF token is invalid or missing.
+  content:
+    application/json:
+      schema:
+        $ref: '#/Error'
+InvalidCsrf:
+  description: The CSRF token is invalid or missing.
+  content:
+    application/json:
+      schema:
+        $ref: '#/Error'
+InvalidRequest:
+  description: The request failed validation.
+  content:
+    application/json:
+      schema:
+        $ref: '#/Error'
+NotFound:
+  description: The requested record was not found.
+  content:
+    application/json:
+      schema:
+        $ref: '#/Error'
+ServerError:
+  description: The application encountered an unexpected error.
+  content:
+    application/json:
+      schema:
+        $ref: '#/Error'

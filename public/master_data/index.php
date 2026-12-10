@@ -1,6 +1,6 @@
 <?php
 /**
- * Purpose: Renders the Master Data team starter page with the shared Smarty template.
+ * Purpose: Renders the permission-aware Master Data management interface.
  *
  * @author    Pinaki Das <pinaki.das@sage.com>
  * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
@@ -8,11 +8,21 @@
 declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/app/common/view/web.php';
 $user = intelliFlowRequireUser();
-intelliFlowRender('module.tpl', [
+intelliFlowRender('master_data/master_data.tpl', [
     'user' => $user,
     'title' => 'Master Data',
-    'team' => 'Team 1',
-    'heading' => 'Master Data',
-    'description' => 'Start with vendors and GL accounts. The baseline schema keeps local IDs separate from Intacct mapping IDs.',
-    'exercise' => 'Build a read-only vendor list, then add a search using bound parameters.',
+    'permissions' => [
+        'vendors' => [
+            'read' => intelliFlowCan($user, 'vendors', 'read'),
+            'create' => intelliFlowCan($user, 'vendors', 'create'),
+            'update' => intelliFlowCan($user, 'vendors', 'update'),
+            'delete' => intelliFlowCan($user, 'vendors', 'delete'),
+        ],
+        'gl_accounts' => [
+            'read' => intelliFlowCan($user, 'gl_accounts', 'read'),
+            'create' => intelliFlowCan($user, 'gl_accounts', 'create'),
+            'update' => intelliFlowCan($user, 'gl_accounts', 'update'),
+            'delete' => intelliFlowCan($user, 'gl_accounts', 'delete'),
+        ],
+    ],
 ]);

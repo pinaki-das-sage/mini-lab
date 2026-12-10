@@ -1,0 +1,455 @@
+vendors:
+  get:
+    tags: [Master Data]
+    operationId: listVendors
+    summary: List vendor reference records
+    x-status: implemented
+    x-required-permission: vendors.read
+    security:
+      - sessionCookie: []
+    parameters:
+      - name: search
+        in: query
+        description: Match a vendor code or name.
+        schema: {type: string, maxLength: 100}
+      - name: status
+        in: query
+        description: Filter by normalized vendor status.
+        schema: {type: string, enum: [ACTIVE, INACTIVE, ON_HOLD]}
+    responses:
+      '200':
+        description: Vendor records matching the optional search and status.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, data]
+              properties:
+                success: {type: boolean, const: true}
+                data:
+                  type: array
+                  items:
+                    $ref: '#/Vendor'
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/Forbidden'
+      '422':
+        $ref: '../common/errors.yaml#/InvalidRequest'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
+  post:
+    tags: [Master Data]
+    operationId: createVendor
+    summary: Create a vendor
+    description: Create permission permits any valid initial status, including INACTIVE.
+    x-status: implemented
+    x-required-permission: vendors.create
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/CreateVendorRequest'}
+    responses:
+      '201':
+        description: Vendor created. The record is returned only with vendors.read; otherwise an acknowledgement is returned.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success]
+              oneOf:
+                - required: [data]
+                - required: [message]
+              properties:
+                success: {type: boolean, const: true}
+                data: {$ref: '#/Vendor'}
+                message: {type: string}
+      '400': {$ref: '#/BadRequest'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
+      '409': {$ref: '#/Conflict'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+vendor:
+  get:
+    tags: [Master Data]
+    operationId: getVendor
+    summary: Retrieve a vendor reference record
+    x-status: implemented
+    x-required-permission: vendors.read
+    security:
+      - sessionCookie: []
+    parameters:
+      - name: vendorId
+        in: path
+        required: true
+        schema: {type: integer, minimum: 1}
+    responses:
+      '200':
+        description: The vendor record.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, data]
+              properties:
+                success: {type: boolean, const: true}
+                data: {$ref: '#/Vendor'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+glAccounts:
+  get:
+    tags: [Master Data]
+    operationId: listGLAccounts
+    summary: List GL-account reference records
+    x-status: implemented
+    x-required-permission: gl_accounts.read
+    security:
+      - sessionCookie: []
+    parameters:
+      - name: search
+        in: query
+        description: Match an account number or name.
+        schema: {type: string, maxLength: 100}
+      - name: active
+        in: query
+        description: Filter by active state.
+        schema: {type: string, enum: ['Y', 'N']}
+    responses:
+      '200':
+        description: GL-account records matching the optional filters.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, data]
+              properties:
+                success: {type: boolean, const: true}
+                data:
+                  type: array
+                  items:
+                    $ref: '#/GLAccount'
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+  post:
+    tags: [Master Data]
+    operationId: createGLAccount
+    summary: Create a GL account
+    description: Create permission permits any valid initial active state, including N.
+    x-status: implemented
+    x-required-permission: gl_accounts.create
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/CreateGLAccountRequest'}
+    responses:
+      '201':
+        description: GL account created. The record is returned only with gl_accounts.read; otherwise an acknowledgement is returned.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success]
+              oneOf:
+                - required: [data]
+                - required: [message]
+              properties:
+                success: {type: boolean, const: true}
+                data: {$ref: '#/GLAccount'}
+                message: {type: string}
+      '400': {$ref: '#/BadRequest'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
+      '409': {$ref: '#/Conflict'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+glAccount:
+  get:
+    tags: [Master Data]
+    operationId: getGLAccount
+    summary: Retrieve a GL-account reference record
+    x-status: implemented
+    x-required-permission: gl_accounts.read
+    security:
+      - sessionCookie: []
+    parameters:
+      - name: glAccountId
+        in: path
+        required: true
+        schema: {type: integer, minimum: 1}
+    responses:
+      '200':
+        description: The GL-account record.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, data]
+              properties:
+                success: {type: boolean, const: true}
+                data: {$ref: '#/GLAccount'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+vendorUpdate:
+  post:
+    tags: [Master Data]
+    operationId: updateVendor
+    summary: Update supplied vendor fields
+    description: Applies a partial update; omitted fields remain unchanged. Setting status to INACTIVE requires vendors.delete.
+    x-status: implemented
+    x-required-permission: vendors.update
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    parameters:
+      - name: vendorId
+        in: path
+        required: true
+        schema: {type: integer, minimum: 1}
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/UpdateVendorRequest'}
+    responses:
+      '200':
+        description: Vendor updated. The record is returned only with vendors.read; otherwise an acknowledgement is returned.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success]
+              oneOf:
+                - required: [data]
+                - required: [message]
+              properties:
+                success: {type: boolean, const: true}
+                data: {$ref: '#/Vendor'}
+                message: {type: string}
+      '400': {$ref: '#/BadRequest'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
+      '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '409': {$ref: '#/Conflict'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+vendorDeactivate:
+  post:
+    tags: [Master Data]
+    operationId: deactivateVendor
+    summary: Soft-deactivate a vendor
+    description: Sets status to INACTIVE without removing the record or its invoice references. Repeated deactivation is successful.
+    x-status: implemented
+    x-required-permission: vendors.delete
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    parameters:
+      - name: vendorId
+        in: path
+        required: true
+        schema: {type: integer, minimum: 1}
+    responses:
+      '200': {$ref: '#/Deactivated'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
+      '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+glAccountUpdate:
+  post:
+    tags: [Master Data]
+    operationId: updateGLAccount
+    summary: Update supplied GL-account fields
+    description: Applies a partial update; omitted fields remain unchanged. Setting is_active to N requires gl_accounts.delete.
+    x-status: implemented
+    x-required-permission: gl_accounts.update
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    parameters:
+      - name: glAccountId
+        in: path
+        required: true
+        schema: {type: integer, minimum: 1}
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/UpdateGLAccountRequest'}
+    responses:
+      '200':
+        description: GL account updated. The record is returned only with gl_accounts.read; otherwise an acknowledgement is returned.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success]
+              oneOf:
+                - required: [data]
+                - required: [message]
+              properties:
+                success: {type: boolean, const: true}
+                data: {$ref: '#/GLAccount'}
+                message: {type: string}
+      '400': {$ref: '#/BadRequest'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
+      '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '409': {$ref: '#/Conflict'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+glAccountDeactivate:
+  post:
+    tags: [Master Data]
+    operationId: deactivateGLAccount
+    summary: Soft-deactivate a GL account
+    description: Sets is_active to N without removing the record or its invoice-item references. Repeated deactivation is successful.
+    x-status: implemented
+    x-required-permission: gl_accounts.delete
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    parameters:
+      - name: glAccountId
+        in: path
+        required: true
+        schema: {type: integer, minimum: 1}
+    responses:
+      '200': {$ref: '#/Deactivated'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
+      '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+BadRequest:
+  description: The request body is not valid JSON.
+  content:
+    application/json:
+      schema: {$ref: '../common/errors.yaml#/Error'}
+Conflict:
+  description: The business identifier conflicts with an existing record.
+  content:
+    application/json:
+      schema: {$ref: '../common/errors.yaml#/Error'}
+Deactivated:
+  description: The record is inactive; it remains available for historical references.
+  content:
+    application/json:
+      schema:
+        type: object
+        required: [success, message]
+        properties:
+          success: {type: boolean, const: true}
+          message: {type: string}
+Vendor:
+  type: object
+  required: [id, code, name, status, source]
+  properties:
+    id: {type: integer, minimum: 1}
+    code: {type: string, maxLength: 30}
+    name: {type: string, maxLength: 200}
+    legal_name: {type: [string, 'null'], maxLength: 200}
+    email_address: {type: [string, 'null'], format: email, maxLength: 254}
+    phone_number: {type: [string, 'null'], maxLength: 50}
+    payment_term_code: {type: string, enum: [DUE_ON_RECEIPT, NET15, NET30, NET45, NET60]}
+    currency_code: {type: string, minLength: 3, maxLength: 3}
+    intacct_vendor_id: {type: [string, 'null']}
+    status: {type: string, enum: [ACTIVE, INACTIVE, ON_HOLD]}
+    source: {type: string, enum: [MOCK]}
+CreateVendorRequest:
+  type: object
+  additionalProperties: false
+  required: [vendor_code, vendor_name]
+  examples:
+    - vendor_code: SWAGGER-V001
+      vendor_name: Swagger Test Vendor
+      email_address: swagger@example.com
+      phone_number: '9876543210'
+      payment_term_code: NET30
+      currency_code: USD
+      status: ACTIVE
+  properties:
+    vendor_code: {type: string, minLength: 1, maxLength: 30}
+    vendor_name: {type: string, minLength: 1, maxLength: 200}
+    legal_name: {type: [string, 'null'], maxLength: 200}
+    email_address: {type: [string, 'null'], format: email, maxLength: 254}
+    phone_number: {type: [string, 'null'], maxLength: 50}
+    tax_id: {type: [string, 'null'], maxLength: 50}
+    payment_term_code: {type: string, enum: [DUE_ON_RECEIPT, NET15, NET30, NET45, NET60]}
+    currency_code: {type: string, pattern: '^[A-Za-z]{3}$'}
+    status: {type: string, enum: [ACTIVE, INACTIVE, ON_HOLD]}
+UpdateVendorRequest:
+  type: object
+  additionalProperties: false
+  minProperties: 1
+  examples:
+    - vendor_code: VEND-TEST-101
+      vendor_name: IntelliFlow Test Technologies Updated
+      legal_name: IntelliFlow Test Technologies Pvt Ltd
+      email_address: finance@testvendor.com
+      phone_number: '9876543210'
+      payment_term_code: NET45
+      currency_code: USD
+      status: ACTIVE
+  properties:
+    vendor_code: {type: string, minLength: 1, maxLength: 30}
+    vendor_name: {type: string, minLength: 1, maxLength: 200}
+    legal_name: {type: [string, 'null'], maxLength: 200}
+    email_address: {type: [string, 'null'], format: email, maxLength: 254}
+    phone_number: {type: [string, 'null'], maxLength: 50}
+    tax_id: {type: [string, 'null'], maxLength: 50}
+    payment_term_code: {type: string, enum: [DUE_ON_RECEIPT, NET15, NET30, NET45, NET60]}
+    currency_code: {type: string, pattern: '^[A-Za-z]{3}$'}
+    status: {type: string, enum: [ACTIVE, INACTIVE, ON_HOLD]}
+CreateGLAccountRequest:
+  type: object
+  additionalProperties: false
+  required: [account_number, account_name, account_type]
+  examples:
+    - account_number: SWAGGER-6100
+      account_name: Swagger Test Expense
+      account_type: EXPENSE
+      is_active: 'Y'
+  properties:
+    account_number: {type: string, minLength: 1, maxLength: 30}
+    account_name: {type: string, minLength: 1, maxLength: 200}
+    account_type: {type: string, enum: [ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE]}
+    is_active: {type: string, enum: ['Y', 'N']}
+UpdateGLAccountRequest:
+  type: object
+  additionalProperties: false
+  minProperties: 1
+  examples:
+    - account_number: GL-TEST-6101
+      account_name: IntelliFlow Office Expenses Updated
+      account_type: EXPENSE
+      is_active: 'Y'
+  properties:
+    account_number: {type: string, minLength: 1, maxLength: 30}
+    account_name: {type: string, minLength: 1, maxLength: 200}
+    account_type: {type: string, enum: [ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE]}
+    is_active: {type: string, enum: ['Y', 'N']}
+GLAccount:
+  type: object
+  required: [id, number, name, account_type, active, source]
+  properties:
+    id: {type: integer, minimum: 1}
+    number: {type: string, maxLength: 30}
+    name: {type: string, maxLength: 200}
+    account_type: {type: string, enum: [ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE]}
+    intacct_gl_account_id: {type: [string, 'null']}
+    active: {type: boolean}
+    source: {type: string, enum: [MOCK]}

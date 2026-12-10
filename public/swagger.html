@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IntelliFlow Hub API Documentation</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui.css" integrity="sha384-wxLW6kwyHktdDGr6Pv1zgm/VGJh99lfUbzSn6HNHBENZlCN7W602k9VkGdxuFvPn" crossorigin="anonymous">
+  <style>
+    body { margin: 0; }
+    .guide { max-width: 1460px; margin: 1rem auto; padding: 0 1.25rem; font: 14px/1.5 sans-serif; }
+    #diagnostics { color: #8a1c1c; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="guide">
+      <h1>IntelliFlow Hub API Documentation</h1>
+      <p>Sign in to IntelliFlow Hub in this browser before trying authenticated operations. Master Data changes are sent only when you click <strong>Execute</strong>.</p>
+      <details>
+        <summary>Manual Oracle smoke-test guide</summary>
+        <ol>
+          <li>Sign in through the application, then use vendor and GL-account collection and detail GET operations.</li>
+          <li>Create a test record with a unique business identifier, then GET it by the returned ID.</li>
+          <li>Update selected fields using the action-specific POST operation, then GET the record to verify the changes.</li>
+          <li>Deactivate only disposable test records, then GET them and verify their inactive status.</li>
+          <li>Optionally try duplicate identifiers, invalid payloads, and nonexistent IDs to inspect 409, 422, and 404 responses.</li>
+        </ol>
+        <p>Requests run against the configured application API. Confirm Oracle behavior only against the deployed Oracle-backed application; Swagger UI itself does not verify the database.</p>
+      </details>
+      <p id="diagnostics" role="status" aria-live="polite">Loading the OpenAPI specification…</p>
+    </div>
+    <div id="swagger-ui"></div>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-bundle.js" integrity="sha384-wmyclcVGX/WhUkdkATwhaK1X1JtiNrr2EoYJ+diV3vj4v6OC5yCeSu+yW13SYJep" crossorigin="anonymous"></script>
+  <script>
+    (() => {
+      const diagnostics = document.getElementById('diagnostics');
+      const apiSessionUrl = new URL('./api/index.php/session', window.location.href);
+      const specificationUrl = new URL('./openapi/index.php/openapi.yaml', window.location.href);
+      const uiObserver = new MutationObserver(() => {
+        if (document.querySelector('#swagger-ui .errors-wrapper')) {
+          diagnostics.textContent = 'Swagger UI reported an OpenAPI loading or validation error. Inspect the error details below and verify the OpenAPI route and referenced documents.';
+        }
+      });
+      uiObserver.observe(document.getElementById('swagger-ui'), { childList: true, subtree: true });
+
+      async function csrfToken() {
+        let response;
+        try {
+          response = await fetch(apiSessionUrl, {
+            credentials: 'same-origin',
+            headers: { Accept: 'application/json' }
+          });
+        } catch (error) {
+          diagnostics.textContent = 'Could not reach the IntelliFlow session endpoint. Check the application base path and network connection.';
+          throw error;
+        }
+        if (response.status === 401) {
+          diagnostics.textContent = 'Sign in to IntelliFlow Hub in this browser before executing a Master Data POST request.';
+          throw new Error('Authenticated session required to obtain the CSRF token.');
+        }
+        if (!response.ok) {
+          diagnostics.textContent = `Could not obtain the session CSRF token (HTTP ${response.status}).`;
+          throw new Error(`Session endpoint returned HTTP ${response.status}.`);
+        }
+        const session = await response.json();
+        if (typeof session.csrf_token !== 'string' || session.csrf_token.length === 0) {
+          diagnostics.textContent = 'The session response did not contain a CSRF token.';
+          throw new Error('Session CSRF token is missing.');
+        }
+        return session.csrf_token;
+      }
+
+      if (typeof window.SwaggerUIBundle !== 'function') {
+        diagnostics.textContent = 'Swagger UI could not be loaded. Check access to the Swagger UI CDN and reload this page.';
+        return;
+      }
+
+      async function requestInterceptor(request) {
+        request.credentials = 'same-origin';
+        const method = (request.method || 'GET').toUpperCase();
+        const target = new URL(request.url, window.location.href);
+        const isMasterDataPost = /(?:^|\/)api\/index\.php\/master_data\/(?:vendors|gl_accounts)(?:\/\d+\/(?:update|deactivate))?\/?$/.test(target.pathname);
+        if (method === 'POST' && isMasterDataPost) {
+          request.headers = request.headers || {};
+          request.headers['X-CSRF-Token'] = await csrfToken();
+        }
+        return request;
+      }
+
+      window.SwaggerUIBundle({
+        url: specificationUrl.toString(),
+        dom_id: '#swagger-ui',
+        deepLinking: true,
+        docExpansion: 'list',
+        withCredentials: true,
+        requestInterceptor,
+        responseInterceptor: response => {
+          if (response.status === 401) {
+            diagnostics.textContent = 'The API returned 401. Sign in through IntelliFlow Hub and retry.';
+          } else if (response.status === 403) {
+            diagnostics.textContent = 'The API returned 403. Check the user permission and, for POST requests, session CSRF token.';
+          } else if (response.status === 404) {
+            diagnostics.textContent = 'The API returned 404. Check the resource ID and configured application base path.';
+          } else if (response.status >= 500) {
+            diagnostics.textContent = `The API returned HTTP ${response.status}. Check server logs and application or Oracle connectivity.`;
+          }
+          return response;
+        },
+        onComplete: () => {
+          diagnostics.textContent = `OpenAPI loaded. API server: ${new URL('./api/index.php', window.location.href).pathname}`;
+        },
+        onFailure: error => {
+          diagnostics.textContent = 'OpenAPI could not be loaded. Check the application base path, OpenAPI references, and network connection.';
+          console.error('Swagger UI initialization failed:', error);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
