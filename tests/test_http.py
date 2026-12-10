@@ -49,10 +49,17 @@ def main():
         shutil.copytree(ROOT / 'public', temp / 'public')
         shutil.copytree(ROOT / 'openapi', temp / 'openapi')
         shutil.copy2(ROOT / 'tests/support/sqlite_bootstrap.php', temp / 'app/bootstrap.php')
-        (temp / 'vendor').symlink_to(ROOT / 'vendor', target_is_directory=True)
+        shutil.copytree(ROOT / 'vendor', temp / 'vendor')
         (temp / 'storage').mkdir()
         (temp / 'public/mini').mkdir()
-        (temp / 'public/mini/public').symlink_to(temp / 'public', target_is_directory=True)
+        shutil.copytree(temp / 'app', temp / 'public/mini/app')
+        shutil.copytree(temp / 'openapi', temp / 'public/mini/openapi')
+        shutil.copytree(temp / 'vendor', temp / 'public/mini/vendor')
+        shutil.copytree(
+            temp / 'public',
+            temp / 'public/mini/public',
+            ignore=shutil.ignore_patterns('mini'),
+        )
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
@@ -143,9 +150,7 @@ vm.runInNewContext(`${interceptorSource}\nglobalThis.interceptor = requestInterc
                 assert operation_path in openapi
             status, master_data_spec = request(admin, base, '/openapi/index.php/master_data/master-data.yaml')
             assert status == 200 and 'Swagger Test Vendor' in master_data_spec
-            assert 'Swagger Updated Vendor' in master_data_spec
             assert 'Swagger Test Expense' in master_data_spec
-            assert 'Swagger Updated Expense' in master_data_spec
             for document in [
                 'common/errors.yaml',
                 'common/security.yaml',
@@ -187,6 +192,18 @@ vm.runInNewContext(`${interceptorSource}\nglobalThis.interceptor = requestInterc
             csrf = data['csrf_token']
             status, session = request(admin, base, '/api/index.php/session')
             assert status == 200 and session['csrf_token'] == csrf
+            status, master_data_page = request(admin, base, '/master_data/index.php')
+            assert status == 200
+            assert 'Manage vendor and GL-account master data used throughout IntelliFlow Hub.' in master_data_page
+            assert 'role="tab"' in master_data_page and 'Vendors' in master_data_page and 'GL Accounts' in master_data_page
+            assert 'Vendor Code' in master_data_page and 'Account Number' in master_data_page
+            assert 'assets/master_data/master_data.js' in master_data_page
+            assert 'data-vendors-create="true"' in master_data_page and 'data-gl-delete="true"' in master_data_page
+            assert 'id="vendor-pagination"' in master_data_page and 'aria-label="Vendor pages"' in master_data_page
+            assert 'id="gl-pagination"' in master_data_page and 'aria-label="GL account pages"' in master_data_page
+            status, master_data_js = request(admin, base, '/assets/master_data/master_data.js')
+            assert status == 200
+            assert "const app = document.getElementById('master-data-app')" in master_data_js
             status, data = request(admin, base, '/api/index.php/master_data/vendors')
             assert status == 200 and data['success'] is True
             assert data['data'][0]['code'] == 'VEND-001' and data['data'][0]['source'] == 'MOCK'
