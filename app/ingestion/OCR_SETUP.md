@@ -68,7 +68,7 @@ Set up once from an SSH session on the server (needs internet through the proxy)
 cd ~/public_html/mini-lab
 export https_proxy=http://proxy-p308.nlb.intacct.com:3128
 bash tools/setup_reader.sh          # downloads Python 3.12 if missing, installs the libraries, runs the self-check
-php scripts/migrate.php --without-seed   # adds the SERVER_* columns (migration 007)
+php scripts/migrate.php --without-seed   # adds the SERVER_* columns (database/011-ingestion-server-reading)
 ```
 
 `bash tools/setup_reader.sh --fresh` rebuilds `tools/python` from scratch. The admin's Ingestion page shows "Server reading: available" when PHP can find the reader. Optional settings in `.env`: `INTELLIFLOW_READER_PYTHON`, `INTELLIFLOW_READER_SCRIPT`, `INTELLIFLOW_READER_TIMEOUT` (seconds, default 90), `INTELLIFLOW_READER_LOCK`.
