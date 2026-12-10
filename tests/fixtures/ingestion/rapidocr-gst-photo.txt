@@ -1,0 +1,14 @@
+BLUE RIVER HARDWARE PVTLTD
+12 Industrial Estate,Pune 411001 GSTIN:27ABCDE1234F1Z5
+TAX INVOICE
+InvoiceNo:BRH/2026/0912 InvoiceDate:14/11/2026
+Blll To:Example BuyerPvt Ltd,Mumbal DueDate:14/12/2026
+Description Qty Rate Amount
+Steel hinges(packof10) 3 450.00 1,350.00
+Wood screws50mm 10 85.00 850.00
+Door handle set 2 1,200.00 2,400.00
+TaxableValue 4,600.00
+CGST@9% 414.00
+SGST@9% 414.00
+Grand Total (INR) 5,428.00
+Thank you for your business.Payment within 30 days.

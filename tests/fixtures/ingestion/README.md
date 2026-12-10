@@ -51,3 +51,5 @@ php tests/ingestion_accuracy.php --min=90   # exits with an error below 90% (use
 Aim for a spread rather than many of one kind: digital PDFs from different tools, scanned PDFs, phone photos (straight, tilted, dim), Indian GST invoices (CGST + SGST and IGST), invoices in USD and EUR, receipts with only a total, values printed under their labels, and day/month vs month/day dates. Name files by kind, for example `photo-tilted-gst-01`.
 
 The current samples: six were written while building the parser, and four (`stacked-labels-*`, `month-names-rs`, `customer-first-layout`, `ocr-degraded-coastal`) were added afterwards as unseen layouts. Scores on new, independent samples are the honest measure.
+
+`rapidocr-gst-photo` is the server reader's (RapidOCR) real output for the GST phone photo from the server trial. It keeps the OCR slips the parser has to tolerate: words without spaces (`PVTLTD`) and `Blll To` for "Bill To".

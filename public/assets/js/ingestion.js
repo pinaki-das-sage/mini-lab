@@ -1,7 +1,8 @@
 /**
  * Purpose: Team 2 upload page: uploads a document, reads its text in the browser (pdf.js for PDFs with a
  * text layer, Tesseract.js OCR for photos and scanned PDFs), sends only the raw text to the server,
- * and shows the server's draft extraction.
+ * and shows the server's draft extraction. When the browser's reading is unclear (or fails), it asks the server
+ * for a second reading with its Python reader (RapidOCR); the server keeps whichever reading is better.
  *
  * @author    Team 2 (Ingestion)
  * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
@@ -34,6 +35,10 @@
     const message = document.getElementById('ingestion-message');
     const result = document.getElementById('result');
     const readButton = document.getElementById('result-read');
+    const serverButton = document.getElementById('result-server-read');
+    const serverReadAvailable = app.dataset.serverRead === '1';
+    const SERVER_BUSY_RETRIES = 3;
+    const SERVER_BUSY_WAIT_MS = 5000;
     let pdfjsPromise = null;
     let ocrWorkerPromise = null;
     let ocrProgress = () => {};
@@ -56,7 +61,11 @@
 
     function resetSteps() {
         steps.hidden = false;
-        steps.querySelectorAll('li').forEach((item) => item.classList.remove('is-active', 'is-done', 'is-skipped'));
+        steps.querySelectorAll('li').forEach((item) => {
+            item.classList.remove('is-active', 'is-done', 'is-skipped');
+            if (item.dataset.label) item.textContent = item.dataset.label;
+        });
+        steps.querySelector('[data-step="server"]').hidden = true;
     }
 
     function formatBytes(bytes) {
@@ -426,6 +435,9 @@
         // Only the uploader's page has the steps panel; non-uploaders cannot submit text anyway.
         readButton.hidden = !(form && upload.status === 'UPLOADED');
         readButton.onclick = () => retryRead(upload);
+        const serverDone = upload.server_reading && !upload.server_reading.error;
+        serverButton.hidden = !(form && serverReadAvailable && ['UPLOADED', 'EXTRACTED'].includes(upload.status) && !serverDone);
+        serverButton.onclick = () => manualServerRead(upload);
 
         const extraction = upload.extraction;
         document.getElementById('result-extractor').textContent = extraction
@@ -493,12 +505,28 @@
     }
 
     /** e.g. "Read by pdf.js in 0.42 s · 1,234 characters". */
+    /** e.g. "Browser: OCR (Tesseract.js) in 3.20 s · 48% confidence" and "Server: OCR (RapidOCR) in 1.10 s · 93% · used". */
     function readInfo(upload) {
-        if (!upload.raw_text) return '';
-        const tool = upload.text_source === 'ocr' ? 'OCR (Tesseract.js)' : 'pdf.js';
-        const time = upload.read_ms == null ? 'reading time not recorded' : `in ${formatDuration(upload.read_ms)}`;
-        const confidence = upload.ocr_confidence == null ? '' : ` · ${Math.round(upload.ocr_confidence)}% confidence`;
-        return `Read by ${tool} ${time}${confidence} · ${upload.raw_text.length.toLocaleString()} characters`;
+        const lines = [];
+        if (upload.text_source) {
+            const tool = upload.text_source === 'ocr' ? 'OCR (Tesseract.js)' : 'pdf.js';
+            const time = upload.read_ms == null ? 'reading time not recorded' : `in ${formatDuration(upload.read_ms)}`;
+            const confidence = upload.ocr_confidence == null ? '' : ` · ${Math.round(upload.ocr_confidence)}% confidence`;
+            lines.push(`Browser: ${tool} ${time}${confidence}${upload.reading_choice === 'browser' && upload.server_reading && !upload.server_reading.error ? ' · used' : ''}`);
+        }
+        const reading = upload.server_reading;
+        if (reading) {
+            if (reading.error) {
+                lines.push(`Server: re-read failed (${reading.error})`);
+            } else {
+                const tool = reading.source === 'ocr' ? 'OCR (RapidOCR)' : 'PDF text';
+                const time = reading.read_ms == null ? '' : ` in ${formatDuration(reading.read_ms)}`;
+                const confidence = reading.confidence == null ? '' : ` · ${Math.round(reading.confidence)}% confidence`;
+                lines.push(`Server: ${tool}${time}${confidence} · ${reading.used ? 'used' : 'not used (browser reading was better)'}`);
+            }
+        }
+        if (upload.raw_text) lines.push(`${upload.raw_text.length.toLocaleString()} characters shown`);
+        return lines.join('\n');
     }
 
     async function loadUploads() {
@@ -548,32 +576,48 @@
     /**
      * Gets the document's text in the browser and sends only the text to the server for extraction:
      * PDF text layer with pdf.js first; OCR for photos and for PDFs without a text layer (scans).
+     * If the browser cannot read it, or the result looks unclear, the server is asked for a second reading.
      */
     async function readAndExtract(upload, blob, notes) {
         setStep('read', 'active');
         let read = null;
         let source = 'pdf_text';
-        if (upload.mime_type === 'application/pdf') {
-            read = await readPdfText(blob);
-            if (read.text.replace(/\s/g, '').length < MIN_TEXT_CHARACTERS) {
-                notes.push('This PDF has no text layer (probably a scan), so it was read with OCR.');
-                read = null;
+        let browserFailure = null;
+        try {
+            if (upload.mime_type === 'application/pdf') {
+                read = await readPdfText(blob);
+                if (read.text.replace(/\s/g, '').length < MIN_TEXT_CHARACTERS) {
+                    notes.push('This PDF has no text layer (probably a scan), so it was read with OCR.');
+                    read = null;
+                }
             }
+            if (read === null) {
+                source = 'ocr';
+                read = upload.mime_type === 'application/pdf' ? await ocrPdf(blob) : await ocrImage(blob);
+                if (read.text.replace(/\s/g, '').length < MIN_TEXT_CHARACTERS) {
+                    browserFailure = 'OCR in the browser found almost no text.';
+                }
+            }
+        } catch (error) {
+            browserFailure = error.message;
         }
-        if (read === null) {
-            source = 'ocr';
-            read = upload.mime_type === 'application/pdf' ? await ocrPdf(blob) : await ocrImage(blob);
-            if (read.text.replace(/\s/g, '').length < MIN_TEXT_CHARACTERS) {
-                setStep('read', 'skipped');
-                setStep('extract', 'skipped');
-                notes.push('OCR found almost no text. Try a sharper, well-lit, straight photo or scan.');
-                return upload;
+        if (browserFailure !== null) {
+            setStep('read', 'skipped');
+            setStep('extract', 'skipped');
+            if (serverReadAvailable) {
+                notes.push(`${browserFailure} Reading it on the server instead.`);
+                return serverRead(upload, notes);
             }
+            if (read === null) throw new Error(browserFailure);
+            notes.push('OCR found almost no text. Try a sharper, well-lit, straight photo or scan.');
+            return upload;
+        }
+        if (source === 'ocr') {
             const turned = (read.rotations || []).filter((degrees) => degrees);
             if (turned.length) {
                 notes.push(`The ${read.rotations.length > 1 ? `${turned.length} page(s) were` : 'page was'} sideways or upside down, so ${turned.length > 1 ? 'they were' : 'it was'} rotated ${[...new Set(turned)].join('°/')}° before reading.`);
             }
-            if (read.confidence !== null && read.confidence < LOW_OCR_CONFIDENCE) {
+            if (read.confidence !== null && read.confidence < LOW_OCR_CONFIDENCE && !serverReadAvailable) {
                 notes.push(`OCR confidence is low (${Math.round(read.confidence)}%), so check every value carefully.`);
             }
         }
@@ -589,7 +633,69 @@
             body: JSON.stringify({ text: limited.text, source, confidence, read_ms: read.ms }),
         })).upload;
         setStep('extract', extracted.status === 'EXTRACTED' ? 'done' : 'skipped');
+        if (extracted.needs_server_read && serverReadAvailable) {
+            notes.push(`The browser reading looks unclear (${extracted.unclear_reasons.join(' ')}).`);
+            return serverRead(extracted, notes);
+        }
         return extracted;
+    }
+
+    /**
+     * Asks the server to re-read the stored original with its Python reader. The server keeps whichever reading is
+     * better. Waits and retries a few times if the server is busy with another document.
+     */
+    async function serverRead(upload, notes) {
+        const step = steps.querySelector('[data-step="server"]');
+        step.hidden = false;
+        setStep('server', 'active', 'Server re-read (can take a few seconds)');
+        for (let attempt = 0; ; attempt += 1) {
+            const response = await fetch(`${api}/uploads/${upload.id}/server-read`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { Accept: 'application/json', 'X-CSRF-Token': app.dataset.csrf },
+            });
+            const data = await response.json().catch(() => null);
+            if (response.status === 503 && data && data.retry && attempt < SERVER_BUSY_RETRIES) {
+                setStep('server', 'active', `Server re-read (server busy, retrying ${attempt + 1}/${SERVER_BUSY_RETRIES})`);
+                await new Promise((resolve) => setTimeout(resolve, SERVER_BUSY_WAIT_MS));
+                continue;
+            }
+            if (!response.ok) {
+                setStep('server', 'skipped');
+                notes.push(`Server re-read was not possible: ${(data && data.error) || `HTTP ${response.status}`}`);
+                return upload;
+            }
+            const updated = data.upload;
+            const reading = updated.server_reading;
+            if (!reading || reading.error) {
+                setStep('server', 'skipped');
+                notes.push(`Server re-read failed: ${reading ? reading.error : 'no result'}`);
+            } else {
+                setStep('server', 'done');
+                notes.push(reading.used
+                    ? `The server re-read it and its result is used${reading.confidence == null ? '' : ` (${Math.round(reading.confidence)}% confidence)`}.`
+                    : 'The server re-read it, but the browser reading was better, so it was kept.');
+            }
+            return updated;
+        }
+    }
+
+    async function manualServerRead(upload) {
+        showMessage('');
+        resetSteps();
+        ['upload', 'read', 'extract'].forEach((name) => setStep(name, 'done'));
+        serverButton.disabled = true;
+        try {
+            const notes = [];
+            const updated = await serverRead(upload, notes);
+            renderUpload(updated);
+            showMessage(notes.join(' '), updated.server_reading && !updated.server_reading.error ? 'success' : 'error');
+        } catch (error) {
+            showMessage(error.message, 'error');
+        } finally {
+            serverButton.disabled = false;
+            loadUploads();
+        }
     }
 
     /** Retries reading a stored upload (e.g. after the reader failed to load), using the stored original. */

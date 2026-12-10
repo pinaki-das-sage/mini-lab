@@ -18,9 +18,13 @@ PDF with text layer: pdf.js reads text
 image / scanned PDF: Tesseract.js OCR in the browser
 raw text ─────── POST /api/uploads/{id}/text ─▶ extractor turns text into contract JSON,
                                                 validator lists issues, row becomes EXTRACTED
+unclear reading ─ POST /api/uploads/{id}/server-read ─▶ Python reader (RapidOCR) re-reads the stored original,
+                                                same extractor, keeps whichever reading is better
 review screen ◀─ contract JSON + issues
 confirmed values ─ POST /api/uploads/{id}/confirm (week 3) ─▶ INVOICES + INVOICE_ITEMS, PENDING_REVIEW
 ```
+
+Clear documents are read in the browser only. A reading is **unclear** when the extraction failed, OCR confidence is under 60%, fewer than 20 characters were found, two or more of vendor / invoice number / invoice date / total are missing, or the totals do not add up (`ReadingQuality::unclearReasons`). The page then asks the server for a second reading automatically; the server also reads the stored original when the browser could not read it at all. The server never replaces a reading blindly: the one with more values found, then fewer errors, then clearly (over 5 points) higher confidence is used (`ReadingQuality::serverIsBetter`); both are kept.
 
 The browser only ever sends **raw text**. Field values are always produced and validated on the server, so a modified browser cannot submit "trusted" fields.
 
@@ -73,6 +77,7 @@ Base URL: `{APP_BASE_PATH}/ingestion/index.php/api`. Session cookie required (sa
 | `POST /uploads` | `invoices` create | multipart form, field `file` (PDF, PNG or JPEG, max `INTELLIFLOW_UPLOAD_MAX_BYTES`, default 10 MB) | `201 {"upload": Upload, "duplicate_of": id or null}` |
 | `GET /uploads/{id}` | `invoices` read, own upload or admin | — | `{"upload": Upload}` including `raw_text` |
 | `POST /uploads/{id}/text` | `invoices` create, own upload or admin | JSON `{"text": "...", "source": "pdf_text" or "ocr", "confidence": 0–100 or null, "read_ms": whole ms 0–600000 or null}`; text max 30,000 bytes | `{"upload": Upload}` with `status` `EXTRACTED` and `extraction` |
+| `POST /uploads/{id}/server-read` | `invoices` create, own upload or admin; status `UPLOADED` or `EXTRACTED` | no body | `{"upload": Upload}` with `server_reading`. A failed reading is `200` with `server_reading.error` set. `503 {"error", "retry": true}` with `Retry-After: 5` when the server is busy with another document (one at a time); `503 {"error", "retry": false}` when the reader is not set up. Takes 1–10 s. |
 | `GET /uploads/{id}/document` | `invoices` read, own upload or admin | — | The original file, shown inline. Team 3 can link to this for approvers. |
 | `POST /uploads/{id}/confirm` | — | **Week 3**, not built yet | — |
 
@@ -84,9 +89,14 @@ Base URL: `{APP_BASE_PATH}/ingestion/index.php/api`. Session cookie required (sa
   "size_bytes": 48211, "sha256": "…", "status": "EXTRACTED",
   "text_source": "pdf_text", "ocr_confidence": null, "read_ms": 86,
   "extraction": { …contract… }, "error": null, "invoice_id": null,
-  "uploaded_by": 3, "created_at": "…", "raw_text": "…only on GET /uploads/{id}…"
+  "uploaded_by": 3, "created_at": "…", "raw_text": "…only on GET /uploads/{id}…",
+  "reading_choice": "browser",
+  "server_reading": { "source": "ocr", "confidence": 93.2, "read_ms": 1840, "error": null, "read_at": "…", "used": false },
+  "unclear_reasons": ["OCR confidence is low (41%)."], "needs_server_read": false
 }
 ```
+
+`extraction` and `raw_text` are always those of the reading in use (`reading_choice` `browser` or `server`); the browser's own `text_source`, `ocr_confidence` and `read_ms` stay on record either way. `server_reading` is `null` until the server has read the document. `unclear_reasons` and `needs_server_read` (unclear and not yet read on the server) come with `raw_text`.
 
 `read_ms` is how long the browser took to read the text (pdf.js parsing, or OCR in week 2), excluding the one-time download of the library. It is measured by the browser, so it is shown for information only.
 

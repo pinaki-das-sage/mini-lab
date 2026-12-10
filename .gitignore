@@ -21,3 +21,9 @@
 .DS_Store
 .idea/
 .vscode/
+
+# Team 2 server-side reader: portable Python and libraries (~600 MB), recreated with tools/setup_reader.sh
+/tools/python/
+/tools/pyenv/
+/tools/trial-samples/
+/tools/python.tar.gz

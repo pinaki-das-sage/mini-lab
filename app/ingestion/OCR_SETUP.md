@@ -57,3 +57,20 @@ If the files are missing, the page says "The OCR engine could not be loaded … 
 - Only English is set up. Another language (for example Hindi, `hin`) needs its `.traineddata` file in `lang/` and a code change in `ingestion.js` (`createWorker('eng+hin', …)`).
 - Reading time shown on the page covers page rendering and recognition only, not the one-time download of the engine.
 - Sideways and upside-down pages (common with landscape photos) are handled in `ingestion.js`: Tesseract's LSTM engine cannot detect page rotation, so when the first pass is below 60% confidence, small copies are tried at 90°, 270° and 180° and the most confident one is read again at full size. Upright pages cost nothing extra; a rotated page takes roughly two to three times as long. The page tells the user when it rotated a page.
+
+## Server reading (second try for unclear documents)
+
+Unclear readings get a second try on the server with a small Python app, `tools/reader/reader.py` (RapidOCR on ONNX Runtime for OCR, pypdfium2 for PDFs; all open source, Apache/BSD/MIT). The web server cannot use the system Python, so the app runs on a **portable Python** kept inside the project at `tools/python/` (about 600 MB, ignored by git). Nothing is installed on the server itself and no service is started: PHP runs the reader for each document and waits for its answer.
+
+Set up once from an SSH session on the server (needs internet through the proxy):
+
+```bash
+cd ~/public_html/mini-lab
+export https_proxy=http://proxy-p308.nlb.intacct.com:3128
+bash tools/setup_reader.sh          # downloads Python 3.12 if missing, installs the libraries, runs the self-check
+php scripts/migrate.php --without-seed   # adds the SERVER_* columns (migration 007)
+```
+
+`bash tools/setup_reader.sh --fresh` rebuilds `tools/python` from scratch. The admin's Ingestion page shows "Server reading: available" when PHP can find the reader. Optional settings in `.env`: `INTELLIFLOW_READER_PYTHON`, `INTELLIFLOW_READER_SCRIPT`, `INTELLIFLOW_READER_TIMEOUT` (seconds, default 90), `INTELLIFLOW_READER_LOCK`.
+
+Check it by hand: `tools/python/bin/python3 tools/reader/reader.py --self-check`, or `tools/python/bin/python3 tools/reader/reader.py some-invoice.png`, which prints one line of JSON. Without `tools/python` everything else still works; unclear readings are simply not re-read.

@@ -22,7 +22,7 @@ final class RuleBasedInvoiceExtractor implements InvoiceExtractor
     private const MONTHS = ['jan' => 1, 'feb' => 2, 'mar' => 3, 'apr' => 4, 'may' => 5, 'jun' => 6,
         'jul' => 7, 'aug' => 8, 'sep' => 9, 'oct' => 10, 'nov' => 11, 'dec' => 12];
     private const CURRENCY_CODES = ['INR', 'USD', 'EUR', 'GBP', 'AUD', 'CAD', 'SGD', 'AED', 'JPY', 'CHF', 'CNY', 'NZD', 'ZAR'];
-    private const COMPANY_SUFFIX = '/\b(?:ltd|limited|llc|llp|inc|incorporated|corp|corporation|pvt|private|gmbh|plc|pte|co\.|company|enterprises|traders|industries|solutions|services|technologies|stationers|supplies)\b/iu';
+    private const COMPANY_SUFFIX = '/(?:(?:pvt|private)\.?\s*(?:ltd|limited)\b|\b(?:ltd|limited|llc|llp|inc|incorporated|corp|corporation|pvt|private|gmbh|plc|pte|co\.|company|enterprises|traders|industries|solutions|services|technologies|stationers|supplies)\b)/iu';
 
     /** @var list<array{field:string, severity:string, message:string}> */
     private array $issues = [];
@@ -129,7 +129,7 @@ final class RuleBasedInvoiceExtractor implements InvoiceExtractor
         // The block ends after 3 lines or at the first line that starts another section.
         $sectionStart = '/\b(?:invoice|inv|bill\s*no|receipt|date|due|gstin|tax|vat|total|ship(?:ped)?\s*to|from|seller|supplier|vendor|description|item)\b/iu';
         foreach ($lines as $index => $line) {
-            if (!preg_match('/\b(?:bill(?:ed)?\s*to|ship(?:ped)?\s*to|sold\s*to|customer|buyer|consignee)\b/iu', $line)) {
+            if (!preg_match('/\b(?:b[il1|]{3}(?:ed)?\s*to|ship(?:ped)?\s*to|sold\s*to|customer|buyer|consignee)\b/iu', $line)) {
                 continue;
             }
             $customerLines[$index] = true;
@@ -143,6 +143,9 @@ final class RuleBasedInvoiceExtractor implements InvoiceExtractor
             }
             // "Registered Office: Acme Retail Limited, 3rd floor, …" → "Acme Retail Limited".
             $name = trim((string) preg_replace('/^(?:registered\s*office|regd\.?\s*office|from|seller|supplier|vendor|sold\s*by)\s*[:\-]\s*/iu', '', $line));
+            // OCR often drops the space: "HARDWARE PVTLTD" → "HARDWARE PVT LTD".
+            $name = (string) preg_replace('/(?<=\p{L})(pvt|private)\.?(ltd|limited)\b/iu', ' $1 $2', $name);
+            $name = (string) preg_replace('/\b(pvt|private)\.?(ltd|limited)\b/iu', '$1 $2', $name);
             $name = trim(preg_split('/\s*(?:,|\s-\s|\bGSTIN\b|\bTax\s*ID\b|\bPhone\b|\bTel\b)/iu', $name)[0]);
             if (mb_strlen($name) >= 3 && mb_strlen($name) <= 120 && !preg_match('/^\W*(?:tax\s*)?invoice\b/iu', $name)) {
                 $this->warn('vendor.name', 'Vendor name was taken from a company-name line; check it.');

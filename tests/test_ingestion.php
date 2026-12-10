@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/app/ingestion/service.php';
 require_once dirname(__DIR__) . '/app/ingestion/rules_extractor.php';
+require_once dirname(__DIR__) . '/app/ingestion/server_reader.php';
 
 $checks = 0;
 function check(bool $condition, string $message): void
@@ -52,14 +53,14 @@ final class IngestionTestDatabase
             STORED_FILENAME TEXT NOT NULL UNIQUE, MIME_TYPE TEXT NOT NULL, FILE_SIZE_BYTES INTEGER NOT NULL, FILE_SHA256 TEXT NOT NULL,
             STATUS TEXT NOT NULL DEFAULT \'UPLOADED\' CHECK (STATUS IN (\'UPLOADED\', \'EXTRACTED\', \'CONFIRMED\', \'DISCARDED\')),
             TEXT_SOURCE TEXT, RAW_TEXT TEXT, OCR_CONFIDENCE REAL, READ_DURATION_MS INTEGER, EXTRACTION_JSON TEXT CHECK (EXTRACTION_JSON IS NULL OR json_valid(EXTRACTION_JSON)),
-            ERROR_MESSAGE TEXT, INVOICE_ID INTEGER, CREATED_AT TEXT DEFAULT CURRENT_TIMESTAMP, UPDATED_AT TEXT DEFAULT CURRENT_TIMESTAMP)');
+            ERROR_MESSAGE TEXT, SERVER_SOURCE TEXT, SERVER_TEXT TEXT, SERVER_CONFIDENCE REAL, SERVER_READ_MS INTEGER, SERVER_EXTRACTION_JSON TEXT, SERVER_ERROR TEXT, SERVER_READ_AT TEXT, READING_CHOICE TEXT NOT NULL DEFAULT \'browser\', INVOICE_ID INTEGER, CREATED_AT TEXT DEFAULT CURRENT_TIMESTAMP, UPDATED_AT TEXT DEFAULT CURRENT_TIMESTAMP)');
     }
 
     private function sql(string $sql): string
     {
         $sql = (string) preg_replace('/^\s*BEGIN\s+(.*);\s*END;\s*$/s', '$1', $sql);
         $sql = (string) preg_replace('/FETCH FIRST (\d+) ROWS ONLY/', 'LIMIT $1', $sql);
-        $sql = str_replace("TO_CHAR(CREATED_AT, 'YYYY-MM-DD HH24:MI:SS')", 'CREATED_AT', $sql);
+        $sql = (string) preg_replace("/TO_CHAR\\((\\w+), 'YYYY-MM-DD HH24:MI:SS'\\)/", '$1', $sql);
         $sql = str_replace(['SYSTIMESTAMP', ' FOR UPDATE'], ['CURRENT_TIMESTAMP', ''], $sql);
         if (str_contains($sql, 'INVOICE_UPLOADS_SEQ.NEXTVAL')) {
             $sql = str_replace('INVOICE_UPLOADS_SEQ.NEXTVAL', (string) ++$this->sequence, $sql);
@@ -255,5 +256,106 @@ expectException(RuntimeException::class, fn () => $service->document(5000, $uplo
 $document = $service->document($upload['id'], $uploader);
 check($document['mime_type'] === 'application/pdf' && file_get_contents($document['path']) === file_get_contents($pdf), 'The original document can be retrieved by its owner.');
 expectException(IngestionNotFoundException::class, fn () => $service->document($upload['id'], $reader), 'Other users cannot open the document.');
+
+// ---- Server reading (second try for unclear documents) -------------------------
+
+$rulesParse = static fn (string $text) => IngestionContract::normalize((new RuleBasedInvoiceExtractor('DMY'))->extract($text));
+$clearText = "Blue River Hardware Pvt Ltd\nInvoice No: BRH-1\nInvoice Date: 14/11/2026\nSubtotal 100.00\nTax 18.00\nTotal 118.00 INR";
+$clear = $rulesParse($clearText);
+check(ReadingQuality::unclearReasons($clear, 92.0, $clearText, 'ocr') === [], 'A complete, confident reading is clear.');
+check(ReadingQuality::unclearReasons($clear, null, $clearText, 'pdf_text') === [], 'A PDF text layer has no confidence and is not unclear for that.');
+check(count(ReadingQuality::unclearReasons($clear, 41.0, $clearText, 'ocr')) === 1, 'OCR confidence under 60% is unclear.');
+check(ReadingQuality::unclearReasons(null, 95.0, $clearText, 'ocr') !== [], 'A failed extraction is unclear.');
+$sparse = $rulesParse('Thank you 12.00');
+check(in_array('Very little text was found.', ReadingQuality::unclearReasons($sparse, 90.0, 'Thank you 12.00', 'ocr'), true), 'Almost no text is unclear.');
+check(preg_grep('/Key values are missing/', ReadingQuality::unclearReasons($rulesParse("Some shop\n" . str_repeat('words ', 10) . "\nTotal 5.00"), 90.0, str_repeat('words ', 10), 'ocr')) !== [], 'Two or more key values missing is unclear.');
+$wrongSum = $rulesParse("Acme Ltd\nInvoice No: A-1\nInvoice Date: 01/12/2026\nSubtotal 100.00\nTax 18.00\nTotal 200.00");
+check(in_array('The totals do not add up.', ReadingQuality::unclearReasons($wrongSum, 90.0, str_repeat('x', 40), 'ocr'), true), 'Totals that do not add up are unclear.');
+check(ReadingQuality::serverIsBetter($sparse, 40.0, $clear, 90.0), 'A server reading with more values wins.');
+check(!ReadingQuality::serverIsBetter($clear, 90.0, $sparse, 99.0), 'A server reading with fewer values loses, whatever its confidence.');
+check(!ReadingQuality::serverIsBetter($clear, 88.0, $clear, 91.0) && ReadingQuality::serverIsBetter($clear, 70.0, $clear, 90.0), 'On a tie the server needs clearly (over 5 points) higher confidence.');
+check(ReadingQuality::serverIsBetter(null, null, $sparse, 50.0) && !ReadingQuality::serverIsBetter($clear, 90.0, null, null), 'No browser extraction: server wins; no server extraction: browser stays.');
+
+// The real reader needs the portable Python; a small PHP script stands in for it here, driven by a mode file.
+$fakeReader = $work . '/fake_reader.php';
+$readerMode = $work . '/reader-mode';
+file_put_contents($fakeReader, <<<'PHP'
+<?php
+$mode = trim((string) @file_get_contents(__DIR__ . '/reader-mode'));
+$force = in_array('--force-ocr', $argv, true);
+file_put_contents(__DIR__ . '/reader-args', json_encode(array_slice($argv, 1)));
+$good = "Blue River Hardware Pvt Ltd\nInvoice No: BRH-1\nInvoice Date: 14/11/2026\nSubtotal 100.00\nTax 18.00\nTotal 118.00 INR";
+switch ($mode) {
+    case 'slow': sleep(5); break;
+    case 'garbage': fwrite(STDERR, "Traceback: boom\n"); echo "not json\n"; exit(3);
+    case 'error': echo json_encode(['ok' => false, 'error' => 'Unsupported file.']), "\n"; exit(2);
+    case 'invalid': echo json_encode(['ok' => true, 'text' => 'x', 'source' => 'fax', 'confidence' => 50]), "\n"; break;
+    case 'empty': echo json_encode(['ok' => true, 'text' => 'a b', 'source' => 'ocr', 'confidence' => 30, 'pages' => 1, 'engine' => 'fake', 'warnings' => []]), "\n"; break;
+    case 'poor': echo json_encode(['ok' => true, 'text' => "Thank you for shopping with us today\nTotal 5.00", 'source' => 'ocr', 'confidence' => 95.5, 'pages' => 1, 'engine' => 'fake', 'warnings' => []]), "\n"; break;
+    default: echo "progress noise\n", json_encode(['ok' => true, 'text' => $good, 'source' => 'ocr', 'confidence' => 93.25, 'pages' => 1, 'engine' => 'fake', 'warnings' => ['w']]), "\n";
+}
+PHP);
+$lockFile = $work . '/reader.lock';
+$serverReader = new ServerReader(PHP_BINARY, $fakeReader, 2, 1, $lockFile);
+check($serverReader->isAvailable() && !(new ServerReader($work . '/missing-python', $fakeReader))->isAvailable(), 'The reader is available only when the Python and script exist.');
+expectException(ServerReaderUnavailableException::class, fn () => (new ServerReader($work . '/missing-python', $fakeReader))->read($png), 'A missing reader says it is not set up.');
+file_put_contents($readerMode, 'good');
+$readResult = $serverReader->read($png, true);
+check($readResult['source'] === 'ocr' && $readResult['confidence'] === 93.25 && str_contains($readResult['text'], 'BRH-1'), 'The last JSON line of the reader output is the result.');
+check($readResult['read_ms'] >= 0 && $readResult['engine'] === 'fake' && $readResult['warnings'] === ['w'], 'Reading time, engine and warnings come back.');
+check(json_decode(file_get_contents($work . '/reader-args'), true) === [$png, '--force-ocr'], 'The file and --force-ocr are passed as separate arguments (no shell).');
+foreach (['garbage' => 'stopped unexpectedly', 'error' => 'Unsupported file', 'invalid' => 'invalid result', 'slow' => 'longer than 2 seconds'] as $mode => $expected) {
+    file_put_contents($readerMode, $mode);
+    try {
+        $serverReader->read($png);
+        check(false, "Reader mode {$mode} should fail.");
+    } catch (ServerReaderFailedException $exception) {
+        check(str_contains($exception->getMessage(), $expected), "Reader failure '{$mode}' is reported: " . $exception->getMessage());
+    }
+}
+$held = fopen($lockFile, 'c');
+flock($held, LOCK_EX);
+file_put_contents($readerMode, 'good');
+expectException(ServerReaderBusyException::class, fn () => $serverReader->read($png), 'A second reading waits for the first, then reports busy.');
+flock($held, LOCK_UN);
+fclose($held);
+
+$serverService = new InvoiceUploadService($db, $storage, 2048, new RuleBasedInvoiceExtractor('DMY'), $serverReader);
+check($serverService->serverReadAvailable() && !$service->serverReadAvailable(), 'Server reading is offered only when a reader is configured.');
+$unclearUpload = $serverService->store($png, 'blurry.png', $uploader, false)['upload'];
+$blurry = $serverService->submitText($unclearUpload['id'], $uploader, ['text' => "8lue R1ver\nlnvoice ... 1l8.0O\nthank you for your business", 'source' => 'ocr', 'confidence' => 38.0]);
+check($blurry['needs_server_read'] === true && $blurry['unclear_reasons'] !== [] && $blurry['server_reading'] === null, 'A blurry browser reading asks for a server reading.');
+check($blurry['reading_choice'] === 'browser', 'Until the server reads it, the browser reading is used.');
+expectException(IngestionForbiddenException::class, fn () => $serverService->serverRead($unclearUpload['id'], $reader), 'Server reading needs invoices create.');
+expectException(IngestionNotFoundException::class, fn () => $serverService->serverRead($unclearUpload['id'], ['id' => 99] + $uploader), 'Another uploader cannot ask for a server reading.');
+expectException(ServerReaderUnavailableException::class, fn () => $service->serverRead($unclearUpload['id'], $uploader), 'Without a reader, server reading is unavailable.');
+file_put_contents($readerMode, 'good');
+$better = $serverService->serverRead($unclearUpload['id'], $uploader);
+check($better['reading_choice'] === 'server' && $better['server_reading']['used'] === true && $better['status'] === 'EXTRACTED', 'A better server reading is used.');
+check($better['extraction']['invoice_number'] === 'BRH-1' && str_contains($better['raw_text'], 'Blue River'), 'The page shows the server text and values once they are used.');
+check($better['server_reading']['confidence'] === 93.25 && $better['server_reading']['source'] === 'ocr' && $better['server_reading']['error'] === null, 'Server confidence and source are stored.');
+check($better['needs_server_read'] === false && $better['ocr_confidence'] === 38.0, 'After a server reading it is not asked for again; the browser values stay on record.');
+check(!(json_decode(file_get_contents($work . '/reader-args'), true)[1] ?? false), 'A photo is not forced into OCR mode (it always is OCR).');
+
+$clearUpload = $serverService->store($pdf, 'clear.pdf', $uploader, false)['upload'];
+$serverService->submitText($clearUpload['id'], $uploader, ['text' => $clearText, 'source' => 'pdf_text']);
+file_put_contents($readerMode, 'poor');
+$kept = $serverService->serverRead($clearUpload['id'], $uploader);
+check($kept['reading_choice'] === 'browser' && $kept['server_reading']['used'] === false && $kept['extraction']['invoice_number'] === 'BRH-1', 'A worse server reading is stored but the browser reading is kept.');
+check(json_decode(file_get_contents($work . '/reader-args'), true)[1] === '--force-ocr', 'A PDF whose text layer was read in the browser is OCRed on the server.');
+$resubmitted = $serverService->submitText($clearUpload['id'], $uploader, ['text' => $clearText, 'source' => 'pdf_text']);
+check($resubmitted['reading_choice'] === 'browser', 'Submitting text again recomputes which reading is used.');
+
+$failUpload = $serverService->store($png, 'fail.png', $uploader, false)['upload'];
+file_put_contents($readerMode, 'error');
+$failedRead = $serverService->serverRead($failUpload['id'], $uploader);
+check($failedRead['status'] === 'UPLOADED' && $failedRead['reading_choice'] === 'browser' && str_contains((string) $failedRead['server_reading']['error'], 'Unsupported file'), 'A failed server reading is recorded and the upload is unchanged.');
+file_put_contents($readerMode, 'empty');
+$emptyRead = $serverService->serverRead($failUpload['id'], $uploader);
+check($emptyRead['server_reading']['error'] === 'The server reading found almost no text.' && $emptyRead['reading_choice'] === 'browser', 'Almost no server text is an error, not a reading.');
+file_put_contents($readerMode, 'good');
+$retried = $serverService->serverRead($failUpload['id'], $uploader);
+check($retried['reading_choice'] === 'server' && $retried['server_reading']['error'] === null && $retried['status'] === 'EXTRACTED', 'With no browser reading at all, a good server reading is used.');
+check(!$db->pdo->inTransaction(), 'Server reading leaves no open transaction.');
 
 echo "Ingestion contract and upload service: {$checks} checks passed (SQLite stand-in; Oracle not exercised).\n";

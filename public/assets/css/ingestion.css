@@ -35,7 +35,7 @@
 .result-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .result h2 { overflow-wrap: anywhere; }
 #upload-rows td:nth-child(2) { overflow-wrap: anywhere; }
-.read-info { margin: 0 0 .5rem; font-weight: 600; }
+.read-info { margin: 0 0 .5rem; font-weight: 600; white-space: pre-line; }
 
 /* Original document shown inside the result card, with a tab for the text read from it. */
 .tabs { display: flex; gap: .25rem; margin-bottom: .75rem; border-bottom: 1px solid #dfe5f0; }
@@ -46,3 +46,4 @@
 .preview canvas, .preview img { display: block; width: 100%; height: auto; background: #fff; box-shadow: 0 1px 3px rgba(23, 32, 51, .18); }
 .preview img { width: auto; max-width: 100%; }
 .preview__status { margin: 0; align-self: center; }
+.server-status { margin: .75rem 0 0; }

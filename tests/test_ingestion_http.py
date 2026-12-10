@@ -115,6 +115,8 @@ window.Tesseract = {
           if (row >= canvas.width * 0.5) horizontalLine = true;
         }
         if (!ink) return { data: { text: '', blocks: [] } };
+        if (window.__ocrForceLow) return { data: { text: 'Acme 0ffice\nlnv0ice 0CR-77\nT0tal l08.0O', blocks: [
+          { paragraphs: [{ lines: [{ words: [{ text: 'Acme', confidence: 30 }, { text: '0ffice', confidence: 25 }] }] }] }] } };
         if (!horizontalLine) return { data: { text: 'Il1 |:', blocks: [{ paragraphs: [{ lines: [{ words: [{ text: 'Il1', confidence: 20 }] }] }] }] } };
         return { data: { text: 'ACME OFFICE SUPPLIES LTD\nInvoice Number: OCR-77\nTotal: 108.00', blocks: [
           { paragraphs: [{ lines: [{ words: [{ text: 'ACME', confidence: 90 }, { text: 'INVOICE', confidence: 92 }] }] }] }] } };
@@ -123,6 +125,16 @@ window.Tesseract = {
     };
   },
 };
+'''
+
+# Stands in for tools/reader/reader.py (the real one needs the portable Python and RapidOCR). Run with PHP;
+# behaviour is chosen by the file reader-mode next to it: good (default), error, kept.
+FAKE_READER = r'''<?php
+$mode = trim((string) @file_get_contents(__DIR__ . '/reader-mode')) ?: 'good';
+if ($mode === 'error') { echo json_encode(['ok' => false, 'error' => 'Could not open the image.']), "\n"; exit(2); }
+$text = "SERVER READ SUPPLIES LTD\nInvoice Number: SRV-9\nInvoice Date: 01/12/2026\nSubtotal: 100.00\nTax: 8.00\nTotal: 108.00 USD";
+echo json_encode(['ok' => true, 'text' => $text, 'source' => 'ocr', 'confidence' => 94.5, 'pages' => 1,
+                  'engine' => 'fake', 'warnings' => [], 'forced' => in_array('--force-ocr', $argv, true)]), "\n";
 '''
 
 
@@ -204,6 +216,21 @@ def api_checks(base, temp):
     status, data, _ = request(uploader, api + '/uploads')
     assert status == 200 and [u['id'] for u in data['uploads']] == [upload_id + 1, upload_id], data
 
+    # Second reading on the server: the browser's exact PDF text stays, as the server's OCR is not better.
+    status, data, _ = request(uploader, f'{api}/uploads/{upload_id}/server-read', 'POST')
+    assert status == 403 and 'CSRF' in data['error'], (status, data)
+    status, data, _ = request(uploader, f'{api}/uploads/{upload_id}/server-read', 'POST', csrf=csrf)
+    reading = data['upload']['server_reading']
+    assert status == 200 and reading['used'] is False and reading['source'] == 'ocr' and reading['confidence'] == 94.5 and reading['error'] is None, (status, data)
+    assert data['upload']['reading_choice'] == 'browser' and data['upload']['extraction']['invoice_number'] == 'INV-2026-001', data
+    assert reading['read_ms'] >= 0 and reading['read_at'], reading
+    status, data, _ = request(uploader, f'{api}/uploads/{upload_id}/server-read', 'GET')
+    assert status == 405, (status, data)
+    status, data, _ = request(uploader, f'{api}/uploads/999999/server-read', 'POST', csrf=csrf)
+    assert status == 404, (status, data)
+    status, data, _ = request(viewer, f'{api}/uploads/{upload_id}/server-read', 'POST', csrf=viewer_csrf)
+    assert status == 403, (status, data)
+
     status, _, _ = request(viewer, api + '/uploads')
     assert status == 403, status
     status, _, _ = request(viewer, api + '/uploads', 'POST', csrf=viewer_csrf, files={'file': ('a.pdf', pdf, 'application/pdf')})
@@ -262,7 +289,8 @@ def browser_checks(base, temp):
         fields = page.text_content('#result-fields')
         assert 'ACME OFFICE SUPPLIES LTD' in fields and 'INV-2026-001' in fields and '108.00' in fields, fields
         info = page.text_content('#result-read-info')
-        assert __import__('re').fullmatch(r'Read by pdf\.js in \d+(\.\d\d)? m?s · [\d,]+ characters', info), info
+        assert __import__('re').fullmatch(r'Browser: pdf\.js in \d+(\.\d\d)? m?s\n[\d,]+ characters shown', info), info
+        assert page.is_hidden('[data-step=server]') and page.is_visible('#result-server-read'), 'A clear reading is not re-read, but a reviewer may ask for it.'
         assert 'Extractor: rules' in page.text_content('#result-extractor')
         # The original is shown in the page (PDF viewer), with the text one tab away.
         page.wait_for_function('''(() => {
@@ -280,10 +308,14 @@ def browser_checks(base, temp):
         page.wait_for_function("document.querySelectorAll('#upload-rows tr').length >= 3")
         page.screenshot(path=str(Path(os.environ.get('INGESTION_SCREENSHOT_DIR', temp)) / 'ingestion-pdf.png'), full_page=True)
 
-        # Without the Tesseract.js files the photo is still stored, with a pointer to the setup guide.
+        # Without the Tesseract.js files the photo is still stored, with a pointer to the setup guide, and the server is
+        # asked to read it instead (here the server fails too, so the photo stays waiting for a reading).
         assert not fake_tesseract.exists()
+        (temp / 'reader-mode').write_text('error')
         page.set_input_files('#file-input', str(files / 'photo.png'))
-        page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('OCR_SETUP.md')", timeout=20000)
+        page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('Server re-read failed')", timeout=20000)
+        assert 'OCR_SETUP.md' in page.text_content('#ingestion-message')
+        (temp / 'reader-mode').write_text('good')
         errors.clear()  # The browser logs the 404 for the missing engine file; that is the case under test.
 
         # With the engine in place, the stored photo can be read with "Read text now".
@@ -295,7 +327,8 @@ def browser_checks(base, temp):
         page.click('#result-read')
         page.wait_for_function("document.getElementById('result-text').textContent.includes('OCR-77')", timeout=20000)
         info = page.text_content('#result-read-info')
-        assert __import__('re').fullmatch(r'Read by OCR \(Tesseract\.js\) in \d+(\.\d\d)? m?s · 91% confidence · [\d,]+ characters', info), info
+        # The earlier failed server attempt is still listed under the browser's reading.
+        assert __import__('re').fullmatch(r'Browser: OCR \(Tesseract\.js\) in \d+(\.\d\d)? m?s · 91% confidence\nServer: re-read failed \(.*Could not open the image\.\)\n[\d,]+ characters shown', info), info
         page.wait_for_function("(() => { const img = document.querySelector('#result-preview img'); return img && img.complete && img.naturalWidth === 40; })()")
         ocr = page.evaluate('window.__ocr')
         assert ocr['lang'] == 'eng' and ocr['oem'] == 1 and ocr['options']['gzip'] is False and ocr['output'] == {'text': True, 'blocks': True}, ocr
@@ -316,9 +349,33 @@ def browser_checks(base, temp):
         assert 'OCR-77' in page.text_content('#result-text') and '91% confidence' in page.text_content('#result-read-info')
         assert page.evaluate('window.__ocr.sizes.slice(-2)') == [[30, 40], [30, 40]], page.evaluate('window.__ocr.sizes')
 
-        # A blank scan gives no text: the upload stays stored and the user is told why.
+        # A blank scan gives no text in the browser, so the server reads the stored original instead.
         page.set_input_files('#file-input', str(files / 'blank-scan.pdf'))
-        page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('almost no text')", timeout=20000)
+        page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('Reading it on the server instead')", timeout=20000)
+        page.wait_for_function("document.querySelector('[data-step=server]').classList.contains('is-done')", timeout=20000)
+        assert 'SRV-9' in page.text_content('#result-text') and 'result is used' in page.text_content('#ingestion-message')
+        assert 'Server: OCR (RapidOCR)' in page.text_content('#result-read-info') and page.is_hidden('#result-server-read')
+
+        # A low-confidence browser reading is unclear: the server re-reads it automatically and its better result is used.
+        page.evaluate('window.__ocrForceLow = true')
+        page.set_input_files('#file-input', str(files / 'photo.png'))
+        page.wait_for_function("document.querySelector('[data-step=server]').classList.contains('is-done')", timeout=20000)
+        message = page.text_content('#ingestion-message')
+        assert 'looks unclear' in message and 'confidence is low' in message and 'result is used' in message, message
+        info = page.text_content('#result-read-info')
+        assert 'Browser: OCR (Tesseract.js)' in info and '27% confidence' in info and 'Server: OCR (RapidOCR)' in info and '95% confidence · used' in info, info
+        assert 'SRV-9' in page.text_content('#result-fields'), page.text_content('#result-fields')
+
+        # If the server cannot read it either, the browser result stays and the reviewer can try again later.
+        (temp / 'reader-mode').write_text('error')
+        page.set_input_files('#file-input', str(files / 'photo.png'))
+        page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('Server re-read failed')", timeout=20000)
+        assert page.is_visible('#result-server-read') and '0CR-77' in page.text_content('#result-text')
+        (temp / 'reader-mode').write_text('good')
+        page.click('#result-server-read')
+        page.wait_for_function("document.getElementById('result-text').textContent.includes('SRV-9')", timeout=20000)
+        assert page.is_hidden('#result-server-read') and 'EXTRACTED' in page.text_content('#upload-rows tr:first-child')
+        page.evaluate('window.__ocrForceLow = false')
         page.screenshot(path=str(Path(os.environ.get('INGESTION_SCREENSHOT_DIR', temp)) / 'ingestion-ocr.png'), full_page=True)
         page.click('#upload-rows tr:last-child button')
         page.wait_for_function("document.getElementById('result-title').textContent.includes('Acme INV-2026-001.pdf')")
@@ -338,7 +395,18 @@ def browser_checks(base, temp):
         assert page.is_hidden('#result-read') and 'EXTRACTED' in page.text_content('#upload-rows tr:first-child')
         assert __import__('re').match(r'\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$', page.text_content('#upload-rows tr:first-child td:nth-child(6)')), 'Dates are YYYY-MM-DD HH:MM:SS.'
         page.screenshot(path=str(Path(os.environ.get('INGESTION_SCREENSHOT_DIR', temp)) / 'ingestion-retry.png'), full_page=True)
+        errors = [error for error in errors if 'status of 503' not in error]
         assert not errors, errors
+
+        # Admins see whether server reading is set up.
+        admin_page = browser.new_page()
+        admin_page.goto(base + '/login/index.php')
+        admin_page.fill('input[name=username]', 'admin')
+        admin_page.fill('input[name=password]', 'admin')
+        admin_page.click('button[type=submit]')
+        admin_page.goto(base + '/ingestion/index.php')
+        assert 'Server reading: available' in admin_page.text_content('.server-status')
+        assert page.query_selector('.server-status') is None, 'Non-admins do not see the server status line.'
         browser.close()
     print('  Browser checks passed (pdf.js read the generated invoice PDF).')
 
@@ -362,6 +430,10 @@ def main():
         env = os.environ.copy()
         env['INTELLIFLOW_TEST_SQLITE'] = str(temp / 'test.sqlite')
         env['APP_BASE_PATH'] = ''
+        (temp / 'fake_reader.php').write_text(FAKE_READER)
+        env['INTELLIFLOW_READER_PYTHON'] = shutil.which(PHP) or PHP
+        env['INTELLIFLOW_READER_SCRIPT'] = str(temp / 'fake_reader.php')
+        env['INTELLIFLOW_READER_LOCK'] = str(temp / 'reader.lock')
         log = open(temp / 'server.log', 'w')
         server = subprocess.Popen([PHP, '-d', 'upload_max_filesize=2M', '-d', 'post_max_size=8M', '-S', f'127.0.0.1:{port}', '-t', str(temp / 'public')],
                                   env=env, stdout=log, stderr=log)

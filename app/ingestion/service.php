@@ -10,6 +10,7 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/common/auth/permissions.php';
 require_once __DIR__ . '/contract.php';
 require_once __DIR__ . '/extractor.php';
+require_once __DIR__ . '/server_reader.php';
 
 /** A problem the user can fix; the message is safe to show. */
 final class IngestionValidationException extends RuntimeException {}
@@ -33,19 +34,29 @@ final class InvoiceUploadService
 
     private const COLUMNS = 'UPLOAD_ID, COMPANY_ID, UPLOADED_BY, ORIGINAL_FILENAME, STORED_FILENAME, MIME_TYPE, '
         . 'FILE_SIZE_BYTES, FILE_SHA256, STATUS, TEXT_SOURCE, OCR_CONFIDENCE, READ_DURATION_MS, EXTRACTION_JSON, ERROR_MESSAGE, '
+        . 'SERVER_SOURCE, SERVER_CONFIDENCE, SERVER_READ_MS, SERVER_EXTRACTION_JSON, SERVER_ERROR, READING_CHOICE, '
+        . "TO_CHAR(SERVER_READ_AT, 'YYYY-MM-DD HH24:MI:SS') AS SERVER_READ_AT, "
         . "INVOICE_ID, TO_CHAR(CREATED_AT, 'YYYY-MM-DD HH24:MI:SS') AS CREATED_AT";
 
     private $db;
     private string $storageDir;
     private int $maxBytes;
     private InvoiceExtractor $extractor;
+    private ?ServerReader $serverReader;
 
-    public function __construct($db, string $storageDir, int $maxBytes, InvoiceExtractor $extractor)
+    public function __construct($db, string $storageDir, int $maxBytes, InvoiceExtractor $extractor, ?ServerReader $serverReader = null)
     {
         $this->db = $db;
         $this->storageDir = rtrim($storageDir, '/\\');
         $this->maxBytes = $maxBytes;
         $this->extractor = $extractor;
+        $this->serverReader = $serverReader;
+    }
+
+    /** True when the portable Python reader is installed and this web server can start it. */
+    public function serverReadAvailable(): bool
+    {
+        return $this->serverReader !== null && $this->serverReader->isAvailable();
     }
 
     public function maxBytes(): int
@@ -126,7 +137,7 @@ final class InvoiceUploadService
     public function get(int $id, array $user, bool $withText = false): array
     {
         $this->requirePermission($user, 'read');
-        $columns = self::COLUMNS . ($withText ? ', RAW_TEXT' : '');
+        $columns = self::COLUMNS . ($withText ? ', RAW_TEXT, SERVER_TEXT' : '');
         $row = $this->db->selectOne('SELECT ' . $columns . ' FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id', ['id' => $id]);
         $this->requireVisible($row, $user);
 
@@ -169,30 +180,131 @@ final class InvoiceUploadService
 
         $this->db->beginTransaction();
         try {
-            $row = $this->db->selectOne('SELECT UPLOAD_ID, UPLOADED_BY, STATUS FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id FOR UPDATE', ['id' => $id]);
+            $row = $this->db->selectOne('SELECT UPLOAD_ID, UPLOADED_BY, STATUS, SERVER_EXTRACTION_JSON, SERVER_CONFIDENCE, SERVER_SOURCE '
+                . 'FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id FOR UPDATE', ['id' => $id]);
             $this->requireVisible($row, $user);
             if (!in_array($row['STATUS'], ['UPLOADED', 'EXTRACTED'], true)) {
                 throw new IngestionValidationException('This upload is ' . strtolower($row['STATUS']) . ' and can no longer change.');
             }
 
             [$extractionJson, $error] = $this->runExtractor($text, $confidence);
+            // A new browser reading is compared again with any earlier server reading.
+            $serverExtraction = self::decodeJson($row['SERVER_EXTRACTION_JSON']);
+            $choice = ReadingQuality::serverIsBetter(
+                self::decodeJson($extractionJson),
+                $source === 'ocr' && $confidence !== null ? (float) $confidence : null,
+                $serverExtraction,
+                $row['SERVER_SOURCE'] === 'ocr' && $row['SERVER_CONFIDENCE'] !== null ? (float) $row['SERVER_CONFIDENCE'] : null
+            ) ? 'server' : 'browser';
             // Integer hundredths avoid locale-dependent decimal separators in the bind.
             $this->db->execute(<<<'SQL'
 BEGIN
     UPDATE INVOICE_UPLOADS
        SET STATUS = :status, TEXT_SOURCE = :source, RAW_TEXT = :raw_text,
            OCR_CONFIDENCE = :confidence_hundredths / 100.0, READ_DURATION_MS = :read_ms, EXTRACTION_JSON = :extraction,
-           ERROR_MESSAGE = :error_message, UPDATED_AT = SYSTIMESTAMP
+           ERROR_MESSAGE = :error_message, READING_CHOICE = :choice, UPDATED_AT = SYSTIMESTAMP
      WHERE UPLOAD_ID = :id;
 END;
 SQL, [
-                'status' => $error === null ? 'EXTRACTED' : 'UPLOADED',
+                'status' => $error === null || $choice === 'server' ? 'EXTRACTED' : 'UPLOADED',
+                'choice' => $choice,
                 'source' => $source,
                 'raw_text' => $text,
                 'confidence_hundredths' => $confidence === null ? null : (int) round($confidence * 100),
                 'read_ms' => $readMs,
                 'extraction' => $extractionJson,
                 'error_message' => $error,
+                'id' => $id,
+            ]);
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            $this->db->rollback();
+            throw $exception;
+        }
+
+        return $this->get($id, $user, true);
+    }
+
+    /**
+     * Second reading on the server for an unclear upload: the Python reader reads the stored original (RapidOCR, or the
+     * PDF text layer), the same extractor turns the text into values, and the better of the browser and server readings
+     * is chosen. Both readings are kept.
+     *
+     * @throws ServerReaderUnavailableException When the reader is not installed (API: 503).
+     * @throws ServerReaderBusyException When another server reading is still running (API: 503, retry).
+     */
+    public function serverRead(int $id, array $user): array
+    {
+        $this->requirePermission($user, 'create');
+        $row = $this->db->selectOne('SELECT UPLOAD_ID, UPLOADED_BY, STATUS, MIME_TYPE, STORED_FILENAME, TEXT_SOURCE FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id', ['id' => $id]);
+        $this->requireVisible($row, $user);
+        if (!in_array($row['STATUS'], ['UPLOADED', 'EXTRACTED'], true)) {
+            throw new IngestionValidationException('This upload is ' . strtolower($row['STATUS']) . ' and can no longer change.');
+        }
+        if ($this->serverReader === null) {
+            throw new ServerReaderUnavailableException('Server reading is not set up on this server.');
+        }
+        // The browser already read this PDF's text layer: a second look only helps if the server OCRs the page images.
+        $forceOcr = $row['MIME_TYPE'] === 'application/pdf' && $row['TEXT_SOURCE'] === 'pdf_text';
+
+        // Runs outside any transaction: it can take seconds and must not hold row locks.
+        $reading = null;
+        $error = null;
+        try {
+            $reading = $this->serverReader->read($this->storagePath($row['STORED_FILENAME']), $forceOcr);
+        } catch (ServerReaderFailedException $exception) {
+            $error = $exception->getMessage();
+        }
+
+        $text = null;
+        $extractionJson = null;
+        if ($reading !== null) {
+            $text = trim((string) preg_replace('/[^\P{Cc}\n\t]/u', '', str_replace(["\r\n", "\r"], "\n", $reading['text'])));
+            if (strlen($text) > self::MAX_TEXT_BYTES) {
+                $text = mb_strcut($text, 0, self::MAX_TEXT_BYTES, 'UTF-8');
+            }
+            if (preg_match_all('/\S/u', $text) < ReadingQuality::MIN_LETTERS) {
+                $error = 'The server reading found almost no text.';
+            } else {
+                [$extractionJson, $error] = $this->runExtractor($text, $reading['confidence']);
+            }
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $current = $this->db->selectOne('SELECT UPLOAD_ID, UPLOADED_BY, STATUS, EXTRACTION_JSON, OCR_CONFIDENCE, TEXT_SOURCE, ERROR_MESSAGE '
+                . 'FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id FOR UPDATE', ['id' => $id]);
+            $this->requireVisible($current, $user);
+            if (!in_array($current['STATUS'], ['UPLOADED', 'EXTRACTED'], true)) {
+                throw new IngestionValidationException('This upload changed while it was being read and can no longer change.');
+            }
+            $serverExtraction = $error === null ? self::decodeJson($extractionJson) : null;
+            $useServer = ReadingQuality::serverIsBetter(
+                self::decodeJson($current['EXTRACTION_JSON']),
+                $current['TEXT_SOURCE'] === 'ocr' && $current['OCR_CONFIDENCE'] !== null ? (float) $current['OCR_CONFIDENCE'] : null,
+                $serverExtraction,
+                $reading !== null && $reading['source'] === 'ocr' ? $reading['confidence'] : null
+            );
+            $this->db->execute(<<<'SQL'
+BEGIN
+    UPDATE INVOICE_UPLOADS
+       SET SERVER_SOURCE = :source, SERVER_TEXT = :server_text, SERVER_CONFIDENCE = :confidence_hundredths / 100.0,
+           SERVER_READ_MS = :read_ms, SERVER_EXTRACTION_JSON = :extraction, SERVER_ERROR = :error_message,
+           SERVER_READ_AT = SYSTIMESTAMP, READING_CHOICE = :choice, STATUS = :status, ERROR_MESSAGE = :browser_error,
+           UPDATED_AT = SYSTIMESTAMP
+     WHERE UPLOAD_ID = :id;
+END;
+SQL, [
+                'source' => $reading['source'] ?? null,
+                'server_text' => $text,
+                'confidence_hundredths' => isset($reading['confidence']) ? (int) round($reading['confidence'] * 100) : null,
+                'read_ms' => $reading['read_ms'] ?? null,
+                'extraction' => $error === null ? $extractionJson : null,
+                'error_message' => $error === null ? null : mb_substr($error, 0, 500),
+                'choice' => $useServer ? 'server' : 'browser',
+                'status' => $useServer ? 'EXTRACTED' : $current['STATUS'],
+                // A browser extraction error no longer applies once the server's reading is used.
+                'browser_error' => $useServer ? null : $current['ERROR_MESSAGE'],
                 'id' => $id,
             ]);
             $this->db->commit();
@@ -256,12 +368,16 @@ SQL, [
         return $row === null ? null : (int) $row['UPLOAD_ID'];
     }
 
+    private static function decodeJson($json): ?array
+    {
+        return $json === null || $json === '' ? null : json_decode((string) $json, true, 64, JSON_THROW_ON_ERROR);
+    }
+
     private function mapRow(array $row): array
     {
-        $extraction = null;
-        if ($row['EXTRACTION_JSON'] !== null && $row['EXTRACTION_JSON'] !== '') {
-            $extraction = json_decode((string) $row['EXTRACTION_JSON'], true, 64, JSON_THROW_ON_ERROR);
-        }
+        $browserExtraction = self::decodeJson($row['EXTRACTION_JSON']);
+        $serverExtraction = self::decodeJson($row['SERVER_EXTRACTION_JSON']);
+        $useServer = $row['READING_CHOICE'] === 'server' && $serverExtraction !== null;
         $upload = [
             'id' => (int) $row['UPLOAD_ID'],
             'original_filename' => $row['ORIGINAL_FILENAME'],
@@ -269,17 +385,33 @@ SQL, [
             'size_bytes' => (int) $row['FILE_SIZE_BYTES'],
             'sha256' => trim((string) $row['FILE_SHA256']),
             'status' => $row['STATUS'],
+            // The browser's reading. When the server reading is used, "extraction" and "raw_text" come from it instead.
             'text_source' => $row['TEXT_SOURCE'],
             'ocr_confidence' => $row['OCR_CONFIDENCE'] === null ? null : (float) $row['OCR_CONFIDENCE'],
             'read_ms' => $row['READ_DURATION_MS'] === null ? null : (int) $row['READ_DURATION_MS'],
-            'extraction' => $extraction,
+            'reading_choice' => $useServer ? 'server' : 'browser',
+            'server_reading' => $row['SERVER_READ_AT'] === null ? null : [
+                'source' => $row['SERVER_SOURCE'],
+                'confidence' => $row['SERVER_CONFIDENCE'] === null ? null : (float) $row['SERVER_CONFIDENCE'],
+                'read_ms' => $row['SERVER_READ_MS'] === null ? null : (int) $row['SERVER_READ_MS'],
+                'error' => $row['SERVER_ERROR'],
+                'read_at' => $row['SERVER_READ_AT'],
+                'used' => $useServer,
+            ],
+            'extraction' => $useServer ? $serverExtraction : $browserExtraction,
             'error' => $row['ERROR_MESSAGE'],
             'invoice_id' => $row['INVOICE_ID'] === null ? null : (int) $row['INVOICE_ID'],
             'uploaded_by' => $row['UPLOADED_BY'] === null ? null : (int) $row['UPLOADED_BY'],
             'created_at' => $row['CREATED_AT'],
         ];
         if (array_key_exists('RAW_TEXT', $row)) {
-            $upload['raw_text'] = $row['RAW_TEXT'];
+            $upload['raw_text'] = $useServer ? $row['SERVER_TEXT'] : $row['RAW_TEXT'];
+            // Unclear browser readings get another try on the server, once (unless that try failed).
+            $reasons = in_array($row['STATUS'], ['UPLOADED', 'EXTRACTED'], true) && $row['RAW_TEXT'] !== null
+                ? ReadingQuality::unclearReasons($browserExtraction, $upload['ocr_confidence'], (string) $row['RAW_TEXT'], $row['TEXT_SOURCE'])
+                : [];
+            $upload['unclear_reasons'] = $reasons;
+            $upload['needs_server_read'] = $reasons !== [] && $row['SERVER_READ_AT'] === null;
         }
 
         return $upload;

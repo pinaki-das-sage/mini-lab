@@ -19,7 +19,8 @@ function intelliFlowIngestionService(): InvoiceUploadService
         intelliFlowDatabase(),
         dirname(__DIR__, 2) . '/storage/uploads',
         intelliFlowUploadMaxBytes(),
-        intelliFlowInvoiceExtractor()
+        intelliFlowInvoiceExtractor(),
+        ServerReader::fromEnvironment(dirname(__DIR__, 2))
     );
 }
 
@@ -155,7 +156,7 @@ function intelliFlowIngestionApi(string $path): void
             }
             ingestionReply(405, ['error' => 'Method not allowed.']);
         }
-        if (preg_match('#^uploads/([1-9][0-9]{0,11})(?:/(text|document))?$#D', $path, $match)) {
+        if (preg_match('#^uploads/([1-9][0-9]{0,11})(?:/(text|document|server-read))?$#D', $path, $match)) {
             $id = (int) $match[1];
             $action = $match[2] ?? '';
             if ($action === '' && $method === 'GET') {
@@ -163,6 +164,9 @@ function intelliFlowIngestionApi(string $path): void
             }
             if ($action === 'text' && $method === 'POST') {
                 ingestionReply(200, ['upload' => $service->submitText($id, $user, ingestionJsonBody())]);
+            }
+            if ($action === 'server-read' && $method === 'POST') {
+                ingestionReply(200, ['upload' => $service->serverRead($id, $user)]);
             }
             if ($action === 'document' && $method === 'GET') {
                 ingestionSendDocument($service->document($id, $user));
@@ -176,6 +180,11 @@ function intelliFlowIngestionApi(string $path): void
         ingestionReply(403, ['error' => $exception->getMessage()]);
     } catch (IngestionNotFoundException $exception) {
         ingestionReply(404, ['error' => $exception->getMessage()]);
+    } catch (ServerReaderBusyException $exception) {
+        header('Retry-After: 5');
+        ingestionReply(503, ['error' => $exception->getMessage(), 'retry' => true]);
+    } catch (ServerReaderUnavailableException $exception) {
+        ingestionReply(503, ['error' => $exception->getMessage(), 'retry' => false]);
     } catch (Throwable $exception) {
         error_log('Ingestion API request failed: ' . $exception->getMessage());
         ingestionReply(500, ['error' => 'Request failed. Check the server log.']);

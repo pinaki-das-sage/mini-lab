@@ -10,6 +10,7 @@ Purpose: Team 2 upload page: sends a document, reads PDF text in the browser and
   data-api="{$base_path|escape}/ingestion/index.php/api"
   data-csrf="{$csrf|escape}"
   data-max-bytes="{$max_bytes|escape}"
+  data-server-read="{if $server_read_available}1{else}0{/if}"
   data-pdfjs="{$base_path|escape}/assets/vendor/pdfjs/pdf.min.js"
   data-pdfjs-worker="{$base_path|escape}/assets/vendor/pdfjs/pdf.worker.min.js"
   data-tesseract="{$base_path|escape}/assets/vendor/tesseract/tesseract.min.js"
@@ -17,7 +18,7 @@ Purpose: Team 2 upload page: sends a document, reads PDF text in the browser and
   data-tesseract-core="{$base_path|escape}/assets/vendor/tesseract/core"
   data-tesseract-lang="{$base_path|escape}/assets/vendor/tesseract/lang">
   <div class="page-heading"><div><p class="eyebrow">Team 2</p><h1>Ingestion</h1>
-  <p>Upload an invoice PDF or photo. Text is read in your browser (pdf.js, or OCR for photos and scans), then the server turns it into draft values for review.</p></div></div>
+  <p>Upload an invoice PDF or photo. Text is read in your browser (pdf.js, or OCR for photos and scans), then the server turns it into draft values for review. Unclear photos and scans get a second reading on the server.</p></div></div>
 
   {if $can_upload}
   <form id="upload-form" class="card upload-card" novalidate>
@@ -31,16 +32,18 @@ Purpose: Team 2 upload page: sends a document, reads PDF text in the browser and
       <li data-step="upload">Upload file</li>
       <li data-step="read">Read text</li>
       <li data-step="extract">Extract values</li>
+      <li data-step="server" hidden>Server re-read</li>
     </ol>
   </form>
   {else}
   <div class="notice">You can view uploads, but uploading needs the invoices create permission.</div>
   {/if}
+  {if $user.role === 'admin'}<p class="hint server-status">Server reading: {if $server_read_available}available (unclear bills get a second reading with RapidOCR){else}not set up. Run tools/setup_reader.sh on the server{/if}</p>{/if}
 
   <div id="ingestion-message" class="notice" role="status" hidden></div>
 
   <section id="result" class="card result" hidden>
-    <div class="page-heading"><h2 id="result-title">Result</h2><div class="result-actions"><button id="result-read" class="button button--small" type="button" hidden>Read text now</button></div></div>
+    <div class="page-heading"><h2 id="result-title">Result</h2><div class="result-actions"><button id="result-read" class="button button--small" type="button" hidden>Read text now</button><button id="result-server-read" class="button button--secondary button--small" type="button" hidden>Try again on the server</button></div></div>
     <div class="result-grid">
       <div><h3>Extracted values</h3><p id="result-extractor" class="hint"></p><div class="table-wrap"><table><tbody id="result-fields"></tbody></table></div>
         <h3>Line items</h3><div class="table-wrap"><table><thead><tr><th>#</th><th>Description</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody id="result-lines"></tbody></table></div>

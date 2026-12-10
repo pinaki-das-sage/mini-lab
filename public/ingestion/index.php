@@ -30,4 +30,5 @@ intelliFlowRender('ingestion.tpl', [
     'can_upload' => intelliFlowCan($user, 'invoices', 'create'),
     'max_bytes' => intelliFlowUploadMaxBytes(),
     'max_size_label' => InvoiceUploadService::formatBytes(intelliFlowUploadMaxBytes()),
+    'server_read_available' => intelliFlowIngestionService()->serverReadAvailable(),
 ]);
