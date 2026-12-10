@@ -13,4 +13,4 @@ if (!intelliFlowCan($user, 'users', 'read')) {
     intelliFlowRender('error.tpl', ['title' => 'Access denied', 'user' => $user, 'message' => 'Only administrators can manage users.']);
     exit;
 }
-intelliFlowRender('users.tpl', ['title' => 'Users', 'user' => $user, 'objects' => intelliFlowObjects(), 'actions' => intelliFlowActions()]);
+intelliFlowRender('users.tpl', ['title' => 'Users', 'user' => $user, 'objects' => intelliFlowObjects(), 'actions' => intelliFlowActions(), 'approval_objects' => array_fill_keys(intelliFlowApprovalLevelObjects(), true), 'approval_action' => intelliFlowApprovalLevelAction()]);

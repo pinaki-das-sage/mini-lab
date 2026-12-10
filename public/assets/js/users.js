@@ -34,7 +34,10 @@
     }
 
     function updatePermissionVisibility() {
-        document.getElementById('permission-editor').hidden = role.value === 'admin';
+        const isAdmin = role.value === 'admin';
+        document.querySelectorAll('#permission-editor tbody tr').forEach((row) => {
+            row.hidden = isAdmin && !row.hasAttribute('data-admin-grantable');
+        });
     }
 
     function editUser(user = null) {
@@ -101,8 +104,23 @@
     document.getElementById('new-user').addEventListener('click', () => editUser());
     document.getElementById('cancel-user').addEventListener('click', () => { editor.hidden = true; });
     role.addEventListener('change', updatePermissionVisibility);
+    // A user may approve at only one level; the server enforces the same rule.
+    const levelBoxes = form.querySelectorAll('tr[data-admin-grantable] [data-object]');
+    levelBoxes.forEach((checkbox) => {
+        checkbox.addEventListener('change', () => {
+            if (checkbox.checked && Array.from(levelBoxes).some((other) => other !== checkbox && other.checked)) {
+                checkbox.checked = false;
+                window.alert('A user can be an approver for only one approval level.');
+            }
+        });
+    });
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
+        const approvalsRead = form.querySelector('[data-object="approvals"][data-action="read"]');
+        if (role.value !== 'admin' && Array.from(levelBoxes).some((box) => box.checked) && approvalsRead && !approvalsRead.checked) {
+            window.alert('Approval level users also need Approvals: Read.');
+            return;
+        }
         const permissions = {};
         form.querySelectorAll('[data-object]').forEach((checkbox) => {
             if (!permissions[checkbox.dataset.object]) permissions[checkbox.dataset.object] = {};
