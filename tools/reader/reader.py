@@ -111,7 +111,14 @@ class Reader:
         self.engine = engine
 
     def _ocr(self, picture, max_side=MAX_SIDE):
-        result = self.engine(to_bgr(picture, max_side))[0]
+        # RapidOCR's angle classifier turns each upside-down text box the right way round. That hides an upside-down
+        # page: every line reads well, but in reverse order ("706.82 Amount Paid", last line first). Without it an
+        # upside-down page reads badly, so the rotation trials below pick the right way up.
+        bgr = to_bgr(picture, max_side)
+        try:
+            result = self.engine(bgr, use_cls=False)[0]
+        except TypeError:  # an engine without the option
+            result = self.engine(bgr)[0]
         return join_lines(result)
 
     def ocr_picture(self, picture):

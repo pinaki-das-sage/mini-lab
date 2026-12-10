@@ -154,6 +154,11 @@ check(issueFor($parse("Northwind\nInvoice No 5\nSubtotal 10.00\nTotal 12.00"), '
 $noise = $parse("Phone 022-67673800\nPIN 400002\nThank you");
 check($noise['lines'] === [] && $noise['total'] === null, 'Phone numbers and postcodes are not read as lines or totals.');
 check(issueFor($parse("Total 108.00"), 'lines', 'warning'), 'No recognized line items is flagged for the reviewer.');
+$receipt = $parse("Payment Receipt\nThank you for choosing Demo services\nTransactionReference:PT0000D20W75\nPayment Date & Time : 27 Nov, 2026 09:57 PM\nAmount Paid (2) : 706.82\nRegistered Office:\nDemo Retail Limited, 3rd floor, Mumbai 400002");
+check($receipt['total'] === '706.82' && $receipt['currency'] === 'INR', 'A rupee sign read by OCR as "(2)" is not taken as the amount.');
+check($receipt['vendor']['name'] === 'Demo Retail Limited', 'A "Thank you for choosing … services" greeting is not the vendor.');
+check($receipt['invoice_number'] === 'PT0000D20W75' && issueFor($receipt, 'invoice_number', 'warning'), 'A receipt without an invoice number uses its transaction reference, with a warning.');
+check($parse("Acme Ltd\nInvoice No: A-1\nItems (2): 2 pens\nTotal 10.00")['total'] === '10.00', 'Other bracketed digits are left alone.');
 $output = [];
 exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/ingestion_accuracy.php') . ' --min=95', $output, $exitCode);
 check($exitCode === 0, "Parser stays at 95% or better on the sample set:\n" . implode("\n", $output));

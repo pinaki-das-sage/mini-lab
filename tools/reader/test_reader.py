@@ -43,9 +43,10 @@ class FakeEngine:
     def __init__(self):
         self.calls = []
 
-    def __call__(self, bgr):
+    def __call__(self, bgr, **options):
         height, width = bgr.shape[:2]
         self.calls.append((width, height))
+        self.options = options
         dark = bgr[:, :, 0] < 100
         if not dark.any():
             return None, 0.0
@@ -130,6 +131,15 @@ class ReaderTest(unittest.TestCase):
         self.assertIn("Total 108.00", result["text"])
         last_width, last_height = self.engine.calls[-1]
         self.assertEqual((last_width, last_height), (400, 300), "final read is on the rotated, full-size page")
+
+    def test_angle_classifier_is_off_so_upside_down_pages_read_badly_and_get_turned(self):
+        self.reader.read(self.save("photo.png", banded_page()))
+        self.assertEqual(self.engine.options, {"use_cls": False})
+
+    def test_engine_without_the_classifier_option_still_works(self):
+        plain = reader.Reader(lambda bgr: FakeEngine()(bgr))
+        result = plain.read(self.save("photo.png", banded_page()))
+        self.assertIn("Total 108.00", result["text"])
 
     def test_blank_photo_returns_no_text(self):
         result = self.reader.read(self.save("blank.png", Image.new("RGB", (200, 200), "white")))

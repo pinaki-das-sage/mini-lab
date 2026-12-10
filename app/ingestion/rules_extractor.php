@@ -38,6 +38,8 @@ final class RuleBasedInvoiceExtractor implements InvoiceExtractor
     public function extract(string $text): array
     {
         $this->issues = [];
+        // OCR often reads the rupee sign in "Amount Paid (₹):" as "(2)", "(3)" or "(z)"; the digit must not become the total.
+        $text = (string) preg_replace('/((?:amount|total|paid|payable|due)[^\n:()]{0,15}?)\s*\(\s*(?:₹|[23z7%?])\s*\)(?=\s*[:\-]?\s*\d|\s*[:\-]\s*$)/imu', '$1 (₹)', $text);
         $lines = self::lines($text);
 
         $result = [
@@ -137,8 +139,10 @@ final class RuleBasedInvoiceExtractor implements InvoiceExtractor
                 $customerLines[$next] = true;
             }
         }
+        // "Thank you for choosing … services" is a greeting, not a company name.
+        $greeting = '/^\W*(?:thank\s*(?:you|s)|thanks)\b/iu';
         foreach ($lines as $index => $line) {
-            if (isset($customerLines[$index]) || !preg_match(self::COMPANY_SUFFIX, $line)) {
+            if (isset($customerLines[$index]) || !preg_match(self::COMPANY_SUFFIX, $line) || preg_match($greeting, $line)) {
                 continue;
             }
             // "Registered Office: Acme Retail Limited, 3rd floor, …" → "Acme Retail Limited".
@@ -153,7 +157,7 @@ final class RuleBasedInvoiceExtractor implements InvoiceExtractor
             }
         }
         foreach (array_slice($lines, 0, 5) as $index => $line) {
-            if (isset($customerLines[$index]) || str_contains($line, ':') || preg_match('/\d{3,}/', $line)
+            if (isset($customerLines[$index]) || str_contains($line, ':') || preg_match('/\d{3,}/', $line) || preg_match($greeting, $line)
                 || preg_match('/^(?:(?:tax\s*)?invoice|bill|receipt|payment\s*receipt|estimate|quotation|original|duplicate|page\b)/iu', $line)
                 || preg_match_all('/\p{L}/u', $line) < 3) {
                 continue;
@@ -198,6 +202,14 @@ final class RuleBasedInvoiceExtractor implements InvoiceExtractor
         foreach ($lines as $index => $line) {
             if (isset($lines[$index + 1]) && preg_match('/' . $label . '\s*[:#\-.]?\s*$/iu', $line)
                 && preg_match('/^' . $value . '$/iu', $lines[$index + 1], $match) && preg_match('/\d/', $match[1])) {
+                return rtrim($match[1], '.-/_');
+            }
+        }
+        // Payment receipts have no invoice number, only a transaction reference.
+        $reference = '/\b(?:transaction\s*(?:reference|ref\.?|id|no\.?)|txn\s*(?:id|ref\.?|no\.?)|reference\s*(?:no\.?|number)|ref\.?\s*no\.?)\s*[:#\-.]?\s*' . $value . '/iu';
+        foreach ($lines as $line) {
+            if (preg_match($reference, $line, $match) && preg_match('/\d/', $match[1])) {
+                $this->warn('invoice_number', 'No invoice number; the transaction reference was used. Check it.');
                 return rtrim($match[1], '.-/_');
             }
         }

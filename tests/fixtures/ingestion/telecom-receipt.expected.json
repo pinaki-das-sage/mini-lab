@@ -1,7 +1,7 @@
 {
   "vendor.name": "Example Telecom Retail Limited",
   "vendor.tax_id": null,
-  "invoice_number": null,
+  "invoice_number": "TXN0000TEST1",
   "invoice_date": "2026-10-26",
   "due_date": null,
   "currency": "INR",
