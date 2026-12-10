@@ -271,6 +271,11 @@ check(in_array('Very little text was found.', ReadingQuality::unclearReasons($sp
 check(preg_grep('/Key values are missing/', ReadingQuality::unclearReasons($rulesParse("Some shop\n" . str_repeat('words ', 10) . "\nTotal 5.00"), 90.0, str_repeat('words ', 10), 'ocr')) !== [], 'Two or more key values missing is unclear.');
 $wrongSum = $rulesParse("Acme Ltd\nInvoice No: A-1\nInvoice Date: 01/12/2026\nSubtotal 100.00\nTax 18.00\nTotal 200.00");
 check(in_array('The totals do not add up.', ReadingQuality::unclearReasons($wrongSum, 90.0, str_repeat('x', 40), 'ocr'), true), 'Totals that do not add up are unclear.');
+$blurryCoastal = "Coastal Print House Ltd\nInvoice No: CPH-3307\nInvoice Date: 1971172026\nFlyers AS colour 1000 1.20 1.20.00\n'Total INR 3,540.00";
+$coastal = $rulesParse($blurryCoastal);
+check($coastal['invoice_date'] === null, 'An amount such as 1.20.00 is not read as a date (20 Jan 2000).');
+check(preg_grep('/subtotal\/tax/', ReadingQuality::unclearReasons($coastal, 66.75, $blurryCoastal, 'ocr')) !== [], 'A total without subtotal and tax, plus a missing date, is unclear.');
+check(ReadingQuality::unclearReasons($rulesParse("Metro Cafe\nBill No: 7\nDate: 01/12/2026\nTotal 120.00"), 90.0, str_repeat('x', 40), 'ocr') === [], 'A receipt with only a total is still clear.');
 check(ReadingQuality::serverIsBetter($sparse, 40.0, $clear, 90.0), 'A server reading with more values wins.');
 check(!ReadingQuality::serverIsBetter($clear, 90.0, $sparse, 99.0), 'A server reading with fewer values loses, whatever its confidence.');
 check(!ReadingQuality::serverIsBetter($clear, 88.0, $clear, 91.0) && ReadingQuality::serverIsBetter($clear, 70.0, $clear, 90.0), 'On a tie the server needs clearly (over 5 points) higher confidence.');

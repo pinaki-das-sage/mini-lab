@@ -189,7 +189,7 @@ final class ReadingQuality
 {
     public const LOW_CONFIDENCE = 60.0;
     public const MIN_LETTERS = 20;
-    /** Two or more of these missing makes a reading unclear. */
+    /** Two or more of these missing makes a reading unclear (a total without subtotal and tax counts as one missing). */
     public const KEY_FIELDS = ['vendor.name', 'invoice_number', 'invoice_date', 'total'];
     /** Counted when comparing readings. */
     private const SCORED_FIELDS = ['vendor.name', 'invoice_number', 'invoice_date', 'currency', 'subtotal', 'tax', 'total'];
@@ -214,6 +214,10 @@ final class ReadingQuality
             $reasons[] = 'Very little text was found.';
         }
         $missing = array_values(array_filter(self::KEY_FIELDS, static fn (string $field) => self::value($extraction, $field) === null));
+        // A total with neither subtotal nor tax cannot be checked; with one more key value missing the reading is unclear.
+        if (self::value($extraction, 'total') !== null && self::value($extraction, 'subtotal') === null && self::value($extraction, 'tax') === null) {
+            $missing[] = 'subtotal/tax';
+        }
         if (count($missing) >= 2) {
             $reasons[] = 'Key values are missing: ' . implode(', ', array_map(static fn (string $field) => str_replace(['vendor.name', '_'], ['vendor', ' '], $field), $missing)) . '.';
         }

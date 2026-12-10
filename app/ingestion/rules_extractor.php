@@ -251,7 +251,10 @@ final class RuleBasedInvoiceExtractor implements InvoiceExtractor
         if (preg_match('/\b(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})\b/u', $text, $m, PREG_OFFSET_CAPTURE)) {
             $candidates[] = [$m[0][1], (int) $m[1][0], (int) $m[2][0], (int) $m[3][0], false];
         }
-        if (preg_match('/\b(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4}|\d{2})\b/u', $text, $m, PREG_OFFSET_CAPTURE)) {
+        // A 2-digit year only with / or -: "1.20.00" is an amount (OCR often drops spaces between numbers), not 20 Jan 2000.
+        if (preg_match('/\b(\d{1,2})([-\/.])(\d{1,2})\2(\d{4}|\d{2}(?![.,]?\d))\b/u', $text, $m, PREG_OFFSET_CAPTURE)
+            && !($m[2][0] === '.' && strlen($m[4][0]) === 2)) {
+            $m = [$m[0], $m[1], $m[3], $m[4]];
             [$first, $second, $year] = [(int) $m[1][0], (int) $m[2][0], (int) $m[3][0]];
             $year += $year < 100 ? 2000 : 0;
             $ambiguous = $first <= 12 && $second <= 12 && $first !== $second;

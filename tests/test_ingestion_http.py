@@ -118,7 +118,7 @@ window.Tesseract = {
         if (window.__ocrForceLow) return { data: { text: 'Acme 0ffice\nlnv0ice 0CR-77\nT0tal l08.0O', blocks: [
           { paragraphs: [{ lines: [{ words: [{ text: 'Acme', confidence: 30 }, { text: '0ffice', confidence: 25 }] }] }] }] } };
         if (!horizontalLine) return { data: { text: 'Il1 |:', blocks: [{ paragraphs: [{ lines: [{ words: [{ text: 'Il1', confidence: 20 }] }] }] }] } };
-        return { data: { text: 'ACME OFFICE SUPPLIES LTD\nInvoice Number: OCR-77\nTotal: 108.00', blocks: [
+        return { data: { text: 'ACME OFFICE SUPPLIES LTD\nInvoice Number: OCR-77\nInvoice Date: 01/12/2026\nSubtotal: 100.00\nTax: 8.00\nTotal: 108.00', blocks: [
           { paragraphs: [{ lines: [{ words: [{ text: 'ACME', confidence: 90 }, { text: 'INVOICE', confidence: 92 }] }] }] }] } };
       },
       terminate: async () => {},
