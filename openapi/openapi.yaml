@@ -26,6 +26,8 @@ paths:
     $ref: './ingestion/upload.yaml#/upload'
   /ingestion/uploads/{uploadId}/extraction:
     $ref: './ingestion/extraction.yaml#/extraction'
+  /approvals/queue:
+    $ref: './approvals/approvals.yaml#/queue'
   /approvals/invoices/{invoiceId}/decision:
     $ref: './approvals/approvals.yaml#/decision'
   /export/dashboard:

@@ -1,3 +1,56 @@
+queue:
+  get:
+    tags: [Approvals]
+    operationId: listApprovalQueue
+    summary: List invoices waiting for a decision at an approval level
+    description: >-
+      Returns PENDING_APPROVAL invoices at the requested level, oldest first. Level 1 lists invoices
+      with no approval in the current cycle; level 2 lists invoices already approved at level 1.
+      Invoices the caller submitted, or approved at level 1, are listed with a blockedReason.
+    x-status: implemented
+    x-required-permission: approvals.read and approval_level_1.update or approval_level_2.update for the requested level
+    security:
+      - sessionCookie: []
+    parameters:
+      - name: level
+        in: query
+        required: true
+        schema: {type: integer, enum: [1, 2]}
+    responses:
+      '200':
+        description: Invoices waiting at the requested level.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [level, invoices]
+              properties:
+                level: {type: integer, enum: [1, 2]}
+                invoices:
+                  type: array
+                  items:
+                    type: object
+                    required: [invoiceId, invoiceNumber, vendorName, invoiceDate, dueDate, currencyCode, totalAmount, requiredLevels, submittedBy, level1ApprovedBy, blockedReason]
+                    properties:
+                      invoiceId: {type: integer, minimum: 1}
+                      invoiceNumber: {type: string}
+                      vendorName: {type: string}
+                      invoiceDate: {type: string, format: date}
+                      dueDate: {type: [string, 'null'], format: date}
+                      currencyCode: {type: string, minLength: 3, maxLength: 3}
+                      totalAmount: {type: number}
+                      requiredLevels: {type: integer, enum: [1, 2]}
+                      submittedBy: {type: [string, 'null']}
+                      level1ApprovedBy: {type: [string, 'null']}
+                      blockedReason: {type: [string, 'null']}
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/Forbidden'
+      '422':
+        $ref: '../common/errors.yaml#/InvalidRequest'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
 decision:
   parameters:
     - name: invoiceId
@@ -9,7 +62,7 @@ decision:
     operationId: decideInvoiceApproval
     summary: Record an approval decision
     description: Write the decision, any resulting status change, and the audit entry in one Oracle transaction.
-    x-status: planned
+    x-status: implemented
     x-required-permission: approvals.update
     security:
       - sessionCookie: []
@@ -36,7 +89,7 @@ decision:
                 invoiceId: {type: integer, minimum: 1}
                 status:
                   type: string
-                  enum: [PENDING_APPROVAL, APPROVED, REJECTED]
+                  enum: [PENDING_APPROVAL, PARTIALLY_APPROVED, APPROVED, REJECTED]
                 approvalLogId: {type: integer, minimum: 1}
       '401':
         $ref: '../common/errors.yaml#/Unauthorized'
