@@ -36,7 +36,7 @@ decision:
                 invoiceId: {type: integer, minimum: 1}
                 status:
                   type: string
-                  enum: [PENDING_APPROVAL, APPROVED, REJECTED]
+                  enum: [PENDING_APPROVAL, PARTIALLY_APPROVED, APPROVED, REJECTED]
                 approvalLogId: {type: integer, minimum: 1}
       '401':
         $ref: '../common/errors.yaml#/Unauthorized'

@@ -26,20 +26,20 @@ final class ApprovalTransitions
         $submit = ['action' => self::SUBMIT, 'to_status' => 'PENDING_APPROVAL', 'to_level' => 0,
             'permission' => ['invoices', 'update'], 'creator_only' => true, 'reason_required' => false,
             'sets_required_levels' => true, 'log_action' => 'SUBMITTED', 'log_level' => 1];
-        $approve = ['action' => self::APPROVE, 'from_status' => 'PENDING_APPROVAL', 'creator_only' => false,
+        $approve = ['action' => self::APPROVE, 'creator_only' => false,
             'reason_required' => false, 'sets_required_levels' => false, 'log_action' => 'APPROVED'];
-        $reject = ['action' => self::REJECT, 'from_status' => 'PENDING_APPROVAL', 'to_status' => 'REJECTED', 'to_level' => 0,
+        $reject = ['action' => self::REJECT, 'to_status' => 'REJECTED', 'to_level' => 0,
             'creator_only' => false, 'reason_required' => true,
             'sets_required_levels' => false, 'log_action' => 'REJECTED'];
 
         return [
             'submit' => $submit + ['from_status' => 'EXTRACTED', 'from_level' => 0],
-            'level1_approve' => $approve + ['from_level' => 0, 'to_status' => 'PENDING_APPROVAL', 'to_level' => 1,
+            'level1_approve' => $approve + ['from_status' => 'PENDING_APPROVAL', 'from_level' => 0, 'to_status' => 'PARTIALLY_APPROVED', 'to_level' => 1,
                 'permission' => [$levels[1], $flag], 'log_level' => 1],
-            'level2_approve' => $approve + ['from_level' => 1, 'to_status' => 'APPROVED', 'to_level' => 2,
+            'level2_approve' => $approve + ['from_status' => 'PARTIALLY_APPROVED', 'from_level' => 1, 'to_status' => 'APPROVED', 'to_level' => 2,
                 'permission' => [$levels[2], $flag], 'log_level' => 2],
-            'level1_reject' => $reject + ['from_level' => 0, 'permission' => [$levels[1], $flag], 'log_level' => 1],
-            'level2_reject' => $reject + ['from_level' => 1, 'permission' => [$levels[2], $flag], 'log_level' => 2],
+            'level1_reject' => $reject + ['from_status' => 'PENDING_APPROVAL', 'from_level' => 0, 'permission' => [$levels[1], $flag], 'log_level' => 1],
+            'level2_reject' => $reject + ['from_status' => 'PARTIALLY_APPROVED', 'from_level' => 1, 'permission' => [$levels[2], $flag], 'log_level' => 2],
             'resubmit' => $submit + ['from_status' => 'REJECTED', 'from_level' => 0],
         ];
     }

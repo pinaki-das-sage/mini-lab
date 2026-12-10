@@ -119,4 +119,28 @@ expectUserValidation(fn () => $service->update($approver['id'], ['username' => '
 checkUserTest(intelliFlowCanApproveAtLevel($service->getUser($approver['id']), 1) && !intelliFlowCanApproveAtLevel($service->getUser($approver['id']), 2), 'Rejected update changed approval levels.');
 expectUserValidation(fn () => $service->create(['username' => 'approver.noread', 'display_name' => 'No read', 'password' => 'example', 'role' => 'non-admin', 'permissions' => ['approval_level_2' => ['update' => true]]]));
 
+// ORA-02292 on delete becomes a validation message.
+final class HistoryUserDatabase
+{
+    public function __construct(private UserTestDatabase $inner) {}
+    public function execute(string $sql, array $params = []): int
+    {
+        if (str_starts_with($sql, 'DELETE FROM APP_USERS ')) { throw new RuntimeException('Executing Oracle SQL failed (Oracle error 2292): ORA-02292: child record found', 2292); }
+        return $this->inner->execute($sql, $params);
+    }
+    public function select(string $sql, array $params = []): array { return $this->inner->select($sql, $params); }
+    public function selectOne(string $sql, array $params = []): ?array { return $this->inner->selectOne($sql, $params); }
+    public function beginTransaction(): void { $this->inner->beginTransaction(); }
+    public function commit(): void { $this->inner->commit(); }
+    public function rollback(): void { $this->inner->rollback(); }
+}
+$withHistory = $service->create(['username' => 'has.history', 'display_name' => 'Has history', 'password' => 'example', 'role' => 'non-admin']);
+try {
+    (new UserService(new HistoryUserDatabase($db)))->delete($withHistory['id']);
+    throw new RuntimeException('Expected the history refusal.');
+} catch (UserValidationException $expected) {
+    checkUserTest($expected->getMessage() === 'This user has history; deactivate instead.', 'Wrong message for a user with history.');
+}
+checkUserTest($service->getUser($withHistory['id'])['username'] === 'has.history', 'User with history was removed.');
+
 echo "User CRUD, authentication and permission checks passed (SQLite adapter; Oracle not exercised).\n";
