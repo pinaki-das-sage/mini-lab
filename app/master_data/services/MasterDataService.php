@@ -22,7 +22,7 @@ final class MasterDataService
     {
         $search = $search === null ? null : trim($search);
         $status = $status === null ? null : strtoupper(trim($status));
-        if ($search !== null && strlen($search) > 100) {
+        if ($search !== null && $this->characterLength($search) > 100) {
             throw new MasterDataValidationException('Vendor search must be 100 characters or fewer.');
         }
         if ($status !== null && !in_array($status, ['ACTIVE', 'INACTIVE', 'ON_HOLD'], true)) {
@@ -116,7 +116,7 @@ final class MasterDataService
     {
         $search = $search === null ? null : trim($search);
         $active = $active === null ? null : strtoupper(trim($active));
-        if ($search !== null && strlen($search) > 100) {
+        if ($search !== null && $this->characterLength($search) > 100) {
             throw new MasterDataValidationException('GL-account search must be 100 characters or fewer.');
         }
         if ($active !== null && !in_array($active, ['Y', 'N'], true)) {

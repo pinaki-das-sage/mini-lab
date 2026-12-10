@@ -14,7 +14,7 @@ Purpose: Provides vendor and GL-account master-data management.
   </div>
 
   <section id="vendors-panel" class="master-panel" role="tabpanel" aria-labelledby="vendors-tab">
-  {if !$permissions.vendors.read}<div class="card"><h2>Vendors</h2><p>You do not have permission to view vendors.</p></div>
+  {if !$permissions.vendors.read}<div class="card"><h2>Vendors</h2><p>You do not have permission to view vendors.</p>{if $permissions.vendors.create}<button id="vendor-create" class="button" type="button">Create Vendor</button>{/if}</div>
   {else}
     <div class="master-toolbar card">
       <form id="vendor-filters" class="filter-form">
@@ -30,8 +30,10 @@ Purpose: Provides vendor and GL-account master-data management.
     <nav id="vendor-pagination" class="master-pagination" aria-label="Vendor pages" hidden>
       <span class="pagination-summary" aria-live="polite"></span><div class="pagination-buttons"></div>
     </nav>
-    <section id="vendor-editor" class="card editor" hidden>
-      <h2 id="vendor-editor-title">Create Vendor</h2>
+  {/if}
+  {if $permissions.vendors.create || ($permissions.vendors.read && $permissions.vendors.update)}
+    <dialog id="vendor-editor" class="editor-dialog" aria-labelledby="vendor-editor-title">
+      <div class="dialog-heading"><h2 id="vendor-editor-title">Create Vendor</h2><button id="vendor-close" class="button button--secondary" type="button" aria-label="Close vendor form">&times;</button></div>
       <form id="vendor-form" class="form-stack" novalidate>
         <div class="form-grid">
           <div class="field-group"><label for="vendor-code">Vendor Code <span aria-hidden="true">*</span></label><input id="vendor-code" name="vendor_code" maxlength="30" required></div>
@@ -47,12 +49,12 @@ Purpose: Provides vendor and GL-account master-data management.
         <p id="vendor-form-error" class="notice notice--error" role="alert" hidden></p>
         <div class="form-actions"><button class="button" type="submit">Save Vendor</button><button id="vendor-cancel" class="button button--secondary" type="button">Cancel</button></div>
       </form>
-    </section>
+    </dialog>
   {/if}
   </section>
 
   <section id="gl-panel" class="master-panel" role="tabpanel" aria-labelledby="gl-tab" hidden>
-  {if !$permissions.gl_accounts.read}<div class="card"><h2>GL Accounts</h2><p>You do not have permission to view GL accounts.</p></div>
+  {if !$permissions.gl_accounts.read}<div class="card"><h2>GL Accounts</h2><p>You do not have permission to view GL accounts.</p>{if $permissions.gl_accounts.create}<button id="gl-create" class="button" type="button">Create GL Account</button>{/if}</div>
   {else}
     <div class="master-toolbar card"><form id="gl-filters" class="filter-form">
       <div class="filter-group filter-group--search"><label for="gl-search">Search GL accounts</label><input id="gl-search" type="search" maxlength="100" placeholder="Account number or name"></div>
@@ -66,7 +68,9 @@ Purpose: Provides vendor and GL-account master-data management.
     <nav id="gl-pagination" class="master-pagination" aria-label="GL account pages" hidden>
       <span class="pagination-summary" aria-live="polite"></span><div class="pagination-buttons"></div>
     </nav>
-    <section id="gl-editor" class="card editor" hidden><h2 id="gl-editor-title">Create GL Account</h2><form id="gl-form" class="form-stack" novalidate>
+  {/if}
+  {if $permissions.gl_accounts.create || ($permissions.gl_accounts.read && $permissions.gl_accounts.update)}
+    <dialog id="gl-editor" class="editor-dialog" aria-labelledby="gl-editor-title"><div class="dialog-heading"><h2 id="gl-editor-title">Create GL Account</h2><button id="gl-close" class="button button--secondary" type="button" aria-label="Close GL account form">&times;</button></div><form id="gl-form" class="form-stack" novalidate>
       <div class="form-grid">
         <div class="field-group"><label for="gl-number">Account Number <span aria-hidden="true">*</span></label><input id="gl-number" name="account_number" maxlength="30" required></div>
         <div class="field-group"><label for="gl-name">Account Name <span aria-hidden="true">*</span></label><input id="gl-name" name="account_name" maxlength="200" required></div>
@@ -75,10 +79,10 @@ Purpose: Provides vendor and GL-account master-data management.
       </div>
       <p id="gl-form-error" class="notice notice--error" role="alert" hidden></p>
       <div class="form-actions"><button class="button" type="submit">Save GL Account</button><button id="gl-cancel" class="button button--secondary" type="button">Cancel</button></div>
-    </form></section>
+    </form></dialog>
   {/if}
   </section>
-  <dialog id="record-dialog" class="record-dialog"><div class="dialog-heading"><h2 id="record-dialog-title">Record details</h2><button id="record-dialog-close" class="button button--secondary" type="button">Close</button></div><dl id="record-details" class="details-list"></dl></dialog>
+  <dialog id="record-dialog" class="record-dialog" aria-labelledby="record-dialog-title"><div class="dialog-heading"><h2 id="record-dialog-title">Record details</h2><button id="record-dialog-close" class="button button--secondary" type="button">Close</button></div><dl id="record-details" class="details-list"></dl></dialog>
 </section>
 {/block}
 {block name='scripts'}<script src="{$base_path|escape}/assets/master_data/master_data.js" defer></script>{/block}

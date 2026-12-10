@@ -276,7 +276,7 @@
         form.elements.tax_id.value = '';
         document.getElementById('vendor-tax-label').textContent = record ? 'Replace Tax ID (optional)' : 'Tax ID';
         document.getElementById('vendor-tax-hint').textContent = record ? 'Leave blank to keep the current value. The existing tax ID is never shown.' : 'Tax IDs are not shown after saving.';
-        document.getElementById('vendor-editor').hidden = false;
+        document.getElementById('vendor-editor').showModal();
         form.elements.vendor_code.focus();
     }
 
@@ -291,7 +291,7 @@
         form.elements.account_name.value = record?.name || '';
         form.elements.account_type.value = record?.account_type || 'ASSET';
         form.elements.is_active.value = record ? (record.active ? 'Y' : 'N') : 'Y';
-        document.getElementById('gl-editor').hidden = false;
+        document.getElementById('gl-editor').showModal();
         form.elements.account_number.focus();
     }
 
@@ -303,7 +303,7 @@
         errorNode.hidden = true;
         try {
             const result = await api(path, { method: 'POST', body: JSON.stringify(payload) });
-            form.closest('.editor').hidden = true;
+            form.closest('dialog').close();
             showMessage(success);
             await refresh(result.data || {});
         } catch (err) {
@@ -324,8 +324,6 @@
             document.getElementById('vendor-status').value = '';
             loadVendors();
         });
-        if (perms.vendors.create) document.getElementById('vendor-create').addEventListener('click', () => openVendor());
-        document.getElementById('vendor-cancel').addEventListener('click', () => { document.getElementById('vendor-editor').hidden = true; });
         document.getElementById('vendor-rows').addEventListener('click', async event => {
             const button = event.target.closest('button[data-action]');
             if (!button) return;
@@ -350,7 +348,23 @@
                 } catch (err) { button.disabled = false; showMessage(err.message, true); }
             }
         });
-        const vendorForm = document.getElementById('vendor-form');
+        loadVendors();
+    }
+
+    const vendorForm = document.getElementById('vendor-form');
+    if (vendorForm) {
+        const dialog = document.getElementById('vendor-editor');
+        if (perms.vendors.create) document.getElementById('vendor-create').addEventListener('click', () => openVendor());
+        ['vendor-cancel', 'vendor-close'].forEach(id => document.getElementById(id).addEventListener('click', () => {
+            if (vendorForm.dataset.submitting !== 'true') dialog.close();
+        }));
+        dialog.addEventListener('cancel', event => { if (vendorForm.dataset.submitting === 'true') event.preventDefault(); });
+        dialog.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && vendorForm.dataset.submitting !== 'true') {
+                event.preventDefault();
+                dialog.close();
+            }
+        });
         vendorForm.addEventListener('submit', async event => {
             event.preventDefault();
             if (!vendorForm.reportValidity()) return;
@@ -379,7 +393,7 @@
                 const tax = vendorForm.elements.tax_id.value.trim();
                 if (tax) payload.tax_id = tax;
                 if (!Object.keys(payload).length) {
-                    document.getElementById('vendor-editor').hidden = true;
+                    dialog.close();
                     showMessage('No vendor changes to save.');
                     return;
                 }
@@ -387,13 +401,13 @@
             } else {
                 if (vendorForm.elements.tax_id.value.trim()) values.tax_id = vendorForm.elements.tax_id.value.trim();
                 await submitForm(vendorForm, '/master_data/vendors', values, 'Vendor created.', async created => {
+                    if (!hasVendors) return;
                     document.getElementById('vendor-search').value = created.code || values.vendor_code;
                     document.getElementById('vendor-status').value = '';
                     await loadVendors();
                 }, document.getElementById('vendor-form-error'));
             }
         });
-        loadVendors();
     }
 
     if (hasGL) {
@@ -405,8 +419,6 @@
             document.getElementById('gl-active').value = '';
             loadGL();
         });
-        if (perms.gl.create) document.getElementById('gl-create').addEventListener('click', () => openGL());
-        document.getElementById('gl-cancel').addEventListener('click', () => { document.getElementById('gl-editor').hidden = true; });
         document.getElementById('gl-rows').addEventListener('click', async event => {
             const button = event.target.closest('button[data-action]');
             if (!button) return;
@@ -431,7 +443,22 @@
                 } catch (err) { button.disabled = false; showMessage(err.message, true); }
             }
         });
-        const glForm = document.getElementById('gl-form');
+    }
+
+    const glForm = document.getElementById('gl-form');
+    if (glForm) {
+        const dialog = document.getElementById('gl-editor');
+        if (perms.gl.create) document.getElementById('gl-create').addEventListener('click', () => openGL());
+        ['gl-cancel', 'gl-close'].forEach(id => document.getElementById(id).addEventListener('click', () => {
+            if (glForm.dataset.submitting !== 'true') dialog.close();
+        }));
+        dialog.addEventListener('cancel', event => { if (glForm.dataset.submitting === 'true') event.preventDefault(); });
+        dialog.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && glForm.dataset.submitting !== 'true') {
+                event.preventDefault();
+                dialog.close();
+            }
+        });
         glForm.addEventListener('submit', async event => {
             event.preventDefault();
             if (!glForm.reportValidity()) return;
@@ -448,13 +475,14 @@
                 const payload = {};
                 Object.keys(values).forEach(key => { if (values[key] !== previous[key]) payload[key] = values[key]; });
                 if (!Object.keys(payload).length) {
-                    document.getElementById('gl-editor').hidden = true;
+                    dialog.close();
                     showMessage('No GL-account changes to save.');
                     return;
                 }
                 await submitForm(glForm, '/master_data/gl_accounts/' + encodeURIComponent(id) + '/update', payload, 'GL account updated.', loadGL, document.getElementById('gl-form-error'));
             } else {
                 await submitForm(glForm, '/master_data/gl_accounts', values, 'GL account created.', async created => {
+                    if (!hasGL) return;
                     document.getElementById('gl-search').value = created.number || values.account_number;
                     document.getElementById('gl-active').value = '';
                     await loadGL();

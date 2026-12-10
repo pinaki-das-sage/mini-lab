@@ -87,6 +87,11 @@ def main():
             status, swagger_page = request(admin, base, '/swagger.html')
             assert status == 200 and 'IntelliFlow Hub API Documentation' in swagger_page
             assert 'swagger-ui-bundle.js' in swagger_page and 'requestInterceptor' in swagger_page
+            assert 'swagger-ui-dist@5.17.14/swagger-ui.css' in swagger_page
+            assert 'swagger-ui-dist@5.17.14/swagger-ui-bundle.js' in swagger_page
+            assert 'sha384-wxLW6kwyHktdDGr6Pv1zgm/VGJh99lfUbzSn6HNHBENZlCN7W602k9VkGdxuFvPn' in swagger_page
+            assert 'sha384-wmyclcVGX/WhUkdkATwhaK1X1JtiNrr2EoYJ+diV3vj4v6OC5yCeSu+yW13SYJep' in swagger_page
+            assert swagger_page.count('crossorigin="anonymous"') == 2
             assert 'responseInterceptor' in swagger_page and 'OpenAPI specification' in swagger_page
             assert 'credentials: \'same-origin\'' in swagger_page and 'X-CSRF-Token' in swagger_page
             assert 'withCredentials: true' in swagger_page
@@ -201,6 +206,8 @@ vm.runInNewContext(`${interceptorSource}\nglobalThis.interceptor = requestInterc
             assert 'data-vendors-create="true"' in master_data_page and 'data-gl-delete="true"' in master_data_page
             assert 'id="vendor-pagination"' in master_data_page and 'aria-label="Vendor pages"' in master_data_page
             assert 'id="gl-pagination"' in master_data_page and 'aria-label="GL account pages"' in master_data_page
+            assert 'id="record-dialog" class="record-dialog" aria-labelledby="record-dialog-title"' in master_data_page
+            assert '<dialog id="vendor-editor"' in master_data_page and '<dialog id="gl-editor"' in master_data_page
             status, master_data_js = request(admin, base, '/assets/master_data/master_data.js')
             assert status == 200
             assert "const app = document.getElementById('master-data-app')" in master_data_js
@@ -219,6 +226,27 @@ vm.runInNewContext(`${interceptorSource}\nglobalThis.interceptor = requestInterc
             assert status == 200 and data['data'][0]['number'] == 'GL-0001'
             status, data = request(admin, base, '/api/index.php/master_data/gl_accounts/1')
             assert status == 200 and data['data']['active'] is True
+            for collection in ('vendors', 'gl_accounts'):
+                for term, expected in [('a' * 100, 200), ('a' * 101, 422), ('é' * 100, 200), ('é' * 101, 422)]:
+                    query = urllib.parse.urlencode({'search': term})
+                    status, _ = request(admin, base, f'/api/index.php/master_data/{collection}?{query}')
+                    assert status == expected, (collection, term, status)
+                for suffix in ('abc', '1/unknown'):
+                    status, _ = request(admin, base, f'/api/index.php/master_data/{collection}/{suffix}')
+                    assert status == 404
+                for method, suffix in (('PUT', '1'), ('DELETE', '1'), ('PATCH', '1/update')):
+                    status, _ = request(admin, base, f'/api/index.php/master_data/{collection}/{suffix}', method, csrf=csrf)
+                    assert status == 405
+            status, _ = request(admin, base, '/api/index.php/master_data/vendors', 'POST',
+                                {'vendor_code': 'Z-UNICODE-V', 'vendor_name': 'Café Vendor'}, csrf)
+            assert status == 201
+            status, _ = request(admin, base, '/api/index.php/master_data/gl_accounts', 'POST',
+                                {'account_number': 'UNICODE-GL', 'account_name': 'Café Account', 'account_type': 'ASSET'}, csrf)
+            assert status == 201
+            query = urllib.parse.urlencode({'search': 'Café'})
+            for collection, name in (('vendors', 'Café Vendor'), ('gl_accounts', 'Café Account')):
+                status, data = request(admin, base, f'/api/index.php/master_data/{collection}?{query}')
+                assert status == 200 and [record['name'] for record in data['data']] == [name]
             vendor_input = {
                 'vendor_code': 'VEND-TEST-1',
                 'vendor_name': 'Test Vendor',
@@ -352,8 +380,47 @@ vm.runInNewContext(`${interceptorSource}\nglobalThis.interceptor = requestInterc
             assert status == 403
             status, _ = request(graduate, base, '/users/index.php')
             assert status == 403
-            payload['permissions'] = {'invoices': {'read': True}}
             payload.pop('password')
+            payload['permissions'] = {'vendors': {'create': True}, 'gl_accounts': {'create': True}}
+            status, _ = request(admin, base, f'/api/index.php/users/{user_id}', 'PUT', payload, csrf)
+            assert status == 200
+            status, create_page = request(graduate, base, '/master_data/index.php')
+            assert status == 200 and 'id="vendor-create"' in create_page and 'id="gl-create"' in create_page
+            assert 'id="vendor-rows"' not in create_page and 'id="gl-rows"' not in create_page
+            status, data = request(graduate, base, '/api/index.php/master_data/vendors', 'POST',
+                                   {'vendor_code': 'CREATE-ONLY', 'vendor_name': 'Create Only', 'status': 'INACTIVE'}, graduate_csrf)
+            assert status == 201 and data == {'success': True, 'message': 'Vendor created.'}
+            status, data = request(graduate, base, '/api/index.php/master_data/gl_accounts', 'POST',
+                                   {'account_number': 'CREATE-ONLY', 'account_name': 'Create Only', 'account_type': 'ASSET'}, graduate_csrf)
+            assert status == 201 and data == {'success': True, 'message': 'GL account created.'}
+            for collection in ('vendors', 'gl_accounts'):
+                for suffix in ('', '/1'):
+                    status, _ = request(graduate, base, f'/api/index.php/master_data/{collection}{suffix}')
+                    assert status == 403
+            payload['permissions'] = {'vendors': {'update': True}, 'gl_accounts': {'update': True}}
+            status, _ = request(admin, base, f'/api/index.php/users/{user_id}', 'PUT', payload, csrf)
+            assert status == 200
+            for collection, body, message in (
+                ('vendors', {'vendor_name': 'Update only'}, 'Vendor updated.'),
+                ('gl_accounts', {'account_name': 'Update only'}, 'GL account updated.'),
+            ):
+                status, data = request(graduate, base, f'/api/index.php/master_data/{collection}/1/update', 'POST', body, graduate_csrf)
+                assert status == 200 and data == {'success': True, 'message': message}
+            for collection, body in (('vendors', {'status': ' inactive '}), ('gl_accounts', {'is_active': ' n '})):
+                status, _ = request(graduate, base, f'/api/index.php/master_data/{collection}/1/update', 'POST', body, graduate_csrf)
+                assert status == 403
+            status, data = request(admin, base, '/api/index.php/master_data/vendors/1')
+            assert status == 200 and data['data']['status'] == 'ACTIVE'
+            status, data = request(admin, base, '/api/index.php/master_data/gl_accounts/1')
+            assert status == 200 and data['data']['active'] is True
+            payload['permissions'] = {'vendors': {'update': True, 'delete': True, 'read': True},
+                                      'gl_accounts': {'update': True, 'delete': True, 'read': True}}
+            status, _ = request(admin, base, f'/api/index.php/users/{user_id}', 'PUT', payload, csrf)
+            assert status == 200
+            for collection, body in (('vendors', {'status': ' inactive '}), ('gl_accounts', {'is_active': ' n '})):
+                status, data = request(graduate, base, f'/api/index.php/master_data/{collection}/1/update', 'POST', body, graduate_csrf)
+                assert status == 200 and data['success'] is True and 'data' in data
+            payload['permissions'] = {'invoices': {'read': True}}
             status, data = request(admin, base, f'/api/index.php/users/{user_id}', 'PUT', payload, csrf)
             assert status == 200 and data['user']['permissions']['invoices']['read'] is True and 'vendors' not in data['user']['permissions']
             status, data = request(graduate, base, '/api/index.php/session')

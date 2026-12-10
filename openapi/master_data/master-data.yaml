@@ -42,6 +42,7 @@ vendors:
     tags: [Master Data]
     operationId: createVendor
     summary: Create a vendor
+    description: Create permission permits any valid initial status, including INACTIVE.
     x-status: implemented
     x-required-permission: vendors.create
     security:
@@ -54,15 +55,19 @@ vendors:
           schema: {$ref: '#/CreateVendorRequest'}
     responses:
       '201':
-        description: Vendor created.
+        description: Vendor created. The record is returned only with vendors.read; otherwise an acknowledgement is returned.
         content:
           application/json:
             schema:
               type: object
-              required: [success, data]
+              required: [success]
+              oneOf:
+                - required: [data]
+                - required: [message]
               properties:
                 success: {type: boolean, const: true}
                 data: {$ref: '#/Vendor'}
+                message: {type: string}
       '400': {$ref: '#/BadRequest'}
       '401': {$ref: '../common/errors.yaml#/Unauthorized'}
       '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
@@ -138,6 +143,7 @@ glAccounts:
     tags: [Master Data]
     operationId: createGLAccount
     summary: Create a GL account
+    description: Create permission permits any valid initial active state, including N.
     x-status: implemented
     x-required-permission: gl_accounts.create
     security:
@@ -150,15 +156,19 @@ glAccounts:
           schema: {$ref: '#/CreateGLAccountRequest'}
     responses:
       '201':
-        description: GL account created.
+        description: GL account created. The record is returned only with gl_accounts.read; otherwise an acknowledgement is returned.
         content:
           application/json:
             schema:
               type: object
-              required: [success, data]
+              required: [success]
+              oneOf:
+                - required: [data]
+                - required: [message]
               properties:
                 success: {type: boolean, const: true}
                 data: {$ref: '#/GLAccount'}
+                message: {type: string}
       '400': {$ref: '#/BadRequest'}
       '401': {$ref: '../common/errors.yaml#/Unauthorized'}
       '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
@@ -199,7 +209,7 @@ vendorUpdate:
     tags: [Master Data]
     operationId: updateVendor
     summary: Update supplied vendor fields
-    description: Applies a partial update; omitted fields remain unchanged.
+    description: Applies a partial update; omitted fields remain unchanged. Setting status to INACTIVE requires vendors.delete.
     x-status: implemented
     x-required-permission: vendors.update
     security:
@@ -217,15 +227,19 @@ vendorUpdate:
           schema: {$ref: '#/UpdateVendorRequest'}
     responses:
       '200':
-        description: Vendor updated.
+        description: Vendor updated. The record is returned only with vendors.read; otherwise an acknowledgement is returned.
         content:
           application/json:
             schema:
               type: object
-              required: [success, data]
+              required: [success]
+              oneOf:
+                - required: [data]
+                - required: [message]
               properties:
                 success: {type: boolean, const: true}
                 data: {$ref: '#/Vendor'}
+                message: {type: string}
       '400': {$ref: '#/BadRequest'}
       '401': {$ref: '../common/errors.yaml#/Unauthorized'}
       '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
@@ -260,7 +274,7 @@ glAccountUpdate:
     tags: [Master Data]
     operationId: updateGLAccount
     summary: Update supplied GL-account fields
-    description: Applies a partial update; omitted fields remain unchanged.
+    description: Applies a partial update; omitted fields remain unchanged. Setting is_active to N requires gl_accounts.delete.
     x-status: implemented
     x-required-permission: gl_accounts.update
     security:
@@ -278,15 +292,19 @@ glAccountUpdate:
           schema: {$ref: '#/UpdateGLAccountRequest'}
     responses:
       '200':
-        description: GL account updated.
+        description: GL account updated. The record is returned only with gl_accounts.read; otherwise an acknowledgement is returned.
         content:
           application/json:
             schema:
               type: object
-              required: [success, data]
+              required: [success]
+              oneOf:
+                - required: [data]
+                - required: [message]
               properties:
                 success: {type: boolean, const: true}
                 data: {$ref: '#/GLAccount'}
+                message: {type: string}
       '400': {$ref: '#/BadRequest'}
       '401': {$ref: '../common/errors.yaml#/Unauthorized'}
       '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
