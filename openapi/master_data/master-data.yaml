@@ -1,0 +1,40 @@
+vendors:
+  get:
+    tags: [Master Data]
+    operationId: listVendors
+    summary: List vendor reference records
+    x-status: planned
+    x-required-permission: vendors.read
+    security:
+      - sessionCookie: []
+    parameters:
+      - name: search
+        in: query
+        description: Match a vendor code or name.
+        schema: {type: string}
+    responses:
+      '200':
+        description: Vendor records matching the optional search.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vendors]
+              properties:
+                vendors:
+                  type: array
+                  items:
+                    type: object
+                    required: [id, code, name]
+                    properties:
+                      id: {type: integer, minimum: 1}
+                      code: {type: string}
+                      name: {type: string}
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/Forbidden'
+      '422':
+        $ref: '../common/errors.yaml#/InvalidRequest'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'

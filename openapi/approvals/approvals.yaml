@@ -1,0 +1,60 @@
+decision:
+  parameters:
+    - name: invoiceId
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1}
+  post:
+    tags: [Approvals]
+    operationId: decideInvoiceApproval
+    summary: Record an approval decision
+    description: Write the decision, any resulting status change, and the audit entry in one Oracle transaction.
+    x-status: planned
+    x-required-permission: approvals.update
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [decision]
+            properties:
+              decision: {type: string, enum: [APPROVE, REJECT]}
+              comment: {type: string}
+    responses:
+      '200':
+        description: Recorded decision and resulting invoice status.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoiceId, status, approvalLogId]
+              properties:
+                invoiceId: {type: integer, minimum: 1}
+                status:
+                  type: string
+                  enum: [PENDING_APPROVAL, APPROVED, REJECTED]
+                approvalLogId: {type: integer, minimum: 1}
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/ForbiddenOrCsrf'
+      '422':
+        $ref: '../common/errors.yaml#/InvalidRequest'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
+      '404':
+        description: Invoice not found.
+        content:
+          application/json:
+            schema:
+              $ref: '../common/errors.yaml#/Error'
+      '409':
+        description: The current approval state does not allow the decision.
+        content:
+          application/json:
+            schema:
+              $ref: '../common/errors.yaml#/Error'

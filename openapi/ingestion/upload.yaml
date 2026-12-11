@@ -1,0 +1,55 @@
+upload:
+  post:
+    tags: [Ingestion]
+    operationId: uploadInvoice
+    summary: Upload an invoice source file
+    x-status: planned
+    x-required-permission: invoices.create
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            type: object
+            required: [file]
+            properties:
+              file:
+                description: PDF, JPEG, or PNG source file.
+                type: string
+                format: binary
+          encoding:
+            file:
+              contentType: 'application/pdf, image/jpeg, image/png'
+    responses:
+      '201':
+        description: Source staged for extraction and review.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [uploadId]
+              properties:
+                uploadId: {type: string}
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/ForbiddenOrCsrf'
+      '422':
+        $ref: '../common/errors.yaml#/InvalidRequest'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
+      '413':
+        description: Upload exceeds the configured size limit.
+        content:
+          application/json:
+            schema:
+              $ref: '../common/errors.yaml#/Error'
+      '415':
+        description: The supplied file type is unsupported.
+        content:
+          application/json:
+            schema:
+              $ref: '../common/errors.yaml#/Error'
