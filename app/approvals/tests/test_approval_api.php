@@ -30,6 +30,7 @@ $db->addInvoice(1, 500.00, $creator);
 $db->addInvoice(2, 1500.00, $creator);
 $db->addInvoice(3, 1500.00, $creator);
 $db->addInvoice(4, 1500.00, $creator);
+$db->addInvoice(5, 1500.00, $creator);
 $service->approve(4, $otherOne, 0);
 
 [$status, $reply] = callApprovalsApi($service, $levelOne, 'GET', 'approvals/queue', ['level' => '1']);
@@ -42,21 +43,19 @@ checkApproval(callApprovalsApi($service, $levelOne, 'POST', 'approvals/queue', [
 $decision = 'approvals/invoices/1/decision';
 checkApproval(callApprovalsApi($service, $levelOne, 'POST', $decision, [], ['decision' => 'APPROVE'], false)[0] === 403
     && $db->status(1) === 'PENDING_APPROVAL', 'A decision without a valid CSRF token must be refused.');
-checkApproval(callApprovalsApi($service, $readOnly, 'POST', $decision, [], ['decision' => 'APPROVE'])[0] === 403
-    && $db->status(1) === 'PENDING_APPROVAL', 'A decision without Approvals: Update must be refused.');
-checkApproval(callApprovalsApi($service, $bothLevels, 'POST', $decision, [], ['decision' => 'APPROVE'])[0] === 403
-    && $db->status(1) === 'PENDING_APPROVAL', 'A user holding both approval levels must be refused.');
+checkApproval(callApprovalsApi($service, $bothLevels, 'POST', 'approvals/invoices/5/decision', [], ['decision' => 'APPROVE'])[1]['status'] === 'PARTIALLY_APPROVED'
+    && callApprovalsApi($service, $bothLevels, 'POST', 'approvals/invoices/5/decision', [], ['decision' => 'APPROVE'])[1]['status'] === 'APPROVED', 'A user holding both levels must approve at level 1, then at level 2.');
 checkApproval(callApprovalsApi($service, $levelOne, 'GET', $decision)[0] === 405, 'Decisions must only accept POST.');
-[$status, $reply] = callApprovalsApi($service, $levelOne, 'POST', $decision, [], ['decision' => 'APPROVE']);
+[$status, $reply] = callApprovalsApi($service, $readOnly, 'POST', $decision, [], ['decision' => 'APPROVE']);
 checkApproval($status === 200 && $reply['status'] === 'APPROVED' && is_int($reply['approvalLogId'])
-    && array_keys($reply) === ['invoiceId', 'status', 'approvalLogId'], 'APPROVE must approve a one-level invoice and return the contract fields.');
+    && array_keys($reply) === ['invoiceId', 'status', 'approvalLogId'], 'The approval-level flag alone must approve a one-level invoice and return the contract fields.');
 checkApproval(callApprovalsApi($service, $levelOne, 'POST', $decision, [], ['decision' => 'APPROVE'])[0] === 409, 'A repeated decision must be reported as a conflict.');
 
 [$status, $reply] = callApprovalsApi($service, $levelOne, 'POST', 'approvals/invoices/2/decision', [], ['decision' => 'APPROVE']);
 checkApproval($status === 200 && $reply['status'] === 'PARTIALLY_APPROVED' && $db->status(2) === 'PARTIALLY_APPROVED',
     'Level 1 approval of a two-level invoice must leave it partially approved.');
-checkApproval(callApprovalsApi($service, $levelOne, 'POST', 'approvals/invoices/2/decision', [], ['decision' => 'APPROVE'])[0] === 409,
-    'A level 1 approver must get a conflict once the invoice has moved to level 2.');
+checkApproval(callApprovalsApi($service, $levelOne, 'POST', 'approvals/invoices/2/decision', [], ['decision' => 'APPROVE'])[0] === 403,
+    'A level 1 approver must be refused once the invoice has moved to level 2.');
 
 $decision = 'approvals/invoices/3/decision';
 [$status, $reply] = callApprovalsApi($service, $levelOne, 'POST', $decision, [], ['decision' => 'REJECT', 'comment' => ' ']);

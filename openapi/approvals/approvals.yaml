@@ -6,9 +6,10 @@ queue:
     description: >-
       Returns invoices waiting at the requested level, oldest first: level 1 lists PENDING_APPROVAL
       invoices, level 2 lists PARTIALLY_APPROVED invoices that need two levels. Legacy invoices
-      without an owner are excluded. Invoices the caller submitted, or approved at level 1, are listed with a blockedReason.
+      without an owner are excluded. Invoices the caller submitted are listed with a blockedReason; the same user may approve
+      both levels, so other rows have a null blockedReason.
     x-status: implemented
-    x-required-permission: approvals.read and approval_level_1.update or approval_level_2.update for the requested level
+    x-required-permission: approvals.read and approval_level_N.update for the requested level, or an admin role
     security:
       - sessionCookie: []
     parameters:
@@ -49,6 +50,12 @@ queue:
         $ref: '../common/errors.yaml#/Forbidden'
       '422':
         $ref: '../common/errors.yaml#/InvalidRequest'
+      '405':
+        description: The request used a method other than GET.
+        content:
+          application/json:
+            schema:
+              $ref: '../common/errors.yaml#/Error'
       '500':
         $ref: '../common/errors.yaml#/ServerError'
 decision:
@@ -63,7 +70,7 @@ decision:
     summary: Record an approval decision
     description: Write the decision, any resulting status change, and the audit entry in one Oracle transaction.
     x-status: implemented
-    x-required-permission: approvals.update
+    x-required-permission: approval_level_N.update for the invoice's waiting level, or an admin role. The level is taken from the invoice state, not the request.
     security:
       - sessionCookie: []
         csrfToken: []
@@ -76,7 +83,7 @@ decision:
             required: [decision]
             properties:
               decision: {type: string, enum: [APPROVE, REJECT]}
-              comment: {type: string}
+              comment: {type: string, maxLength: 1000, description: 'Required when decision is REJECT; blank text is refused.'}
     responses:
       '200':
         description: Recorded decision and resulting invoice status.
@@ -96,9 +103,27 @@ decision:
       '403':
         $ref: '../common/errors.yaml#/ForbiddenOrCsrf'
       '422':
-        $ref: '../common/errors.yaml#/InvalidRequest'
+        description: >-
+          The request is invalid: an unknown decision, a missing or too-long REJECT comment, or, for APPROVE,
+          GL coding errors on the invoice. GL errors are returned in errors, one message per problem line.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [error]
+              properties:
+                error: {type: string}
+                errors:
+                  type: array
+                  items: {type: string}
       '500':
         $ref: '../common/errors.yaml#/ServerError'
+      '405':
+        description: The request used a method other than POST.
+        content:
+          application/json:
+            schema:
+              $ref: '../common/errors.yaml#/Error'
       '404':
         description: Invoice not found.
         content:
@@ -106,7 +131,7 @@ decision:
             schema:
               $ref: '../common/errors.yaml#/Error'
       '409':
-        description: The current approval state does not allow the decision.
+        description: The invoice is not waiting for a decision, or its state changed before the decision was saved.
         content:
           application/json:
             schema:

@@ -12,7 +12,7 @@ Purpose: My invoices screen: the signed-in user's own invoices with status text 
   <tbody>
   {foreach $invoices as $invoice}
     <tr>
-      <td><a href="{$base_path|escape}/approvals/index.php?view=detail&amp;id={$invoice.id|escape:'url'}">{$invoice.invoice_number|escape}</a></td>
+      <td><form method="post" action="{$base_path|escape}/approvals/index.php"><input type="hidden" name="csrf" value="{$csrf|escape}"><input type="hidden" name="action" value="open_detail"><input type="hidden" name="invoice_id" value="{$invoice.id|escape}"><button type="submit" class="link-button link-button--text">{$invoice.invoice_number|escape}</button></form></td>
       <td>{$invoice.vendor_name|escape}</td>
       <td>{$invoice.total_amount|escape} {$invoice.currency_code|escape}</td>
       <td>{$invoice.status_text|escape}</td>

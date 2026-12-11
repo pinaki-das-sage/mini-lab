@@ -29,17 +29,15 @@ function intelliFlowApprovalsApi(ApprovalService $service, string $method, strin
         if (preg_match('#^approvals/invoices/([1-9][0-9]{0,11})/decision$#D', $path, $match)) {
             if ($method !== 'POST') { return [405, ['error' => 'Method not allowed.']]; }
             if (!$csrfValid) { return [403, ['error' => 'Invalid CSRF token.']]; }
-            if (!intelliFlowCan($user, 'approvals', 'update')) {
-                return [403, ['error' => 'You need Approvals: Update to approve or reject invoices.']];
-            }
-            $level = intelliFlowApprovalsUserLevel($user);
-            if ($level === null) {
-                return [403, ['error' => 'Your account needs exactly one approval level to approve or reject invoices.']];
-            }
             $body = $readBody();
             $comment = $body['comment'] ?? '';
             if (!is_string($comment)) { throw new ApprovalValidationException('The comment must be text.'); }
             $invoiceId = (int) $match[1];
+            // The invoice's state picks the level; the service refuses users who do not hold that level's flag.
+            $level = $service->waitingLevel($invoiceId);
+            if ($level === null) {
+                return [409, ['error' => 'This invoice is not waiting for a decision.']];
+            }
             $decision = $body['decision'] ?? null;
             if ($decision === 'APPROVE') {
                 $result = $service->approve($invoiceId, $user, $level - 1);
@@ -68,11 +66,4 @@ function intelliFlowApprovalsApiLevel($value): int
     if ($value === 1 || $value === '1') { return 1; }
     if ($value === 2 || $value === '2') { return 2; }
     throw new ApprovalValidationException('Provide the approval level: 1 or 2.');
-}
-
-/** A user holds at most one approval level, so decisions act at that level; null when the user holds none or both. */
-function intelliFlowApprovalsUserLevel(array $user): ?int
-{
-    $levels = array_values(array_filter([1, 2], fn (int $level) => intelliFlowCanApproveAtLevel($user, $level)));
-    return count($levels) === 1 ? $levels[0] : null;
 }

@@ -16,7 +16,7 @@ The approval levels live on the invoice, not only in the logs. This keeps queue 
 
 | Column | Type | Why |
 |---|---|---|
-| MODIFIED_BY_USER_ID | NUMBER(12) | Stores the real actor identity. Rules such as "level 2 approver is not the level 1 approver" compare user IDs, not text. Nullable for seed rows. |
+| MODIFIED_BY_USER_ID | NUMBER(12) | Stores the real actor identity. Approval audit compares user IDs, not text. Nullable for seed rows. |
 | MODIFIED_BY | Existing VARCHAR2, renamed from ACTED_BY | Preserves the username as it was at action time. |
 
 Both actor columns are filled from the server session, never from form or request input.
@@ -92,7 +92,7 @@ An invoice with an empty `CREATED_BY` is legacy and read-only. Only that column 
 
 ## 6. User types and stored permissions
 
-All three non-admin types are stored as `USER_ROLE = 'non-admin'`. Admin is stored as `USER_ROLE = 'admin'` and passes every general permission check, so it normally has no permission rows. The one exception is approval: an admin has no automatic approval rights and can approve only where `approval_level_1` or `approval_level_2` is explicitly assigned to that account.
+All three non-admin types are stored as `USER_ROLE = 'non-admin'`. Admin is stored as `USER_ROLE = 'admin'` and passes every general permission check, so it normally has no permission rows. Approval is the exception only for non-admins: an admin may approve at either level, while a non-admin can approve only where `approval_level_1` or `approval_level_2` is explicitly assigned to that account.
 
 | User type | invoices | approvals | approval_level_1 | approval_level_2 |
 |---|---|---|---|---|

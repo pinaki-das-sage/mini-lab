@@ -57,7 +57,7 @@ checkTransition(array_keys(ApprovalTransitions::availableFor($pendingLevel0, $le
 checkTransition(ApprovalTransitions::availableFor($pendingLevel1, $levelOne) === [], 'Level 1 approver must not act at level 1.');
 checkTransition(array_keys(ApprovalTransitions::availableFor($pendingLevel1, $levelTwo)) === ['level2_approve', 'level2_reject'], 'Level 2 approver must be able to approve or reject at level 1.');
 checkTransition(ApprovalTransitions::availableFor($pendingLevel0, $levelTwo) === [], 'Level 2 approver must not act before level 1.');
-checkTransition(ApprovalTransitions::availableFor($pendingLevel0, $admin) === [], 'Admin without an approval flag must not approve.');
+checkTransition(isset(ApprovalTransitions::availableFor($pendingLevel0, $admin)['level1_approve']), 'Admin must be able to approve at level 1 without an approval flag.');
 
 foreach ([fn () => ApprovalTransitions::get('unknown'), fn () => ApprovalTransitions::target(ApprovalTransitions::get('level1_approve'), 3), fn () => ApprovalTransitions::requiredLevels(-1, 100)] as $invalid) {
     try { $invalid(); } catch (InvalidArgumentException $expected) { $transitionChecks++; continue; }

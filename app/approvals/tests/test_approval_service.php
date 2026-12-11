@@ -15,10 +15,10 @@ $creator = approvalUser(10, 'creator', [1]);
 $levelOne = approvalUser(20, 'level.one', [1]);
 $otherOne = approvalUser(21, 'other.one', [1]);
 $levelTwo = approvalUser(30, 'level.two', [2]);
-$adminNoFlag = approvalUser(40, 'admin', [], 'admin');
+$admin = approvalUser(40, 'admin', [], 'admin');
 // The same person as $levelOne after an administrator moved them to level 2.
 $movedUser = approvalUser(20, 'level.one', [2]);
-foreach ([$creator, $levelOne, $otherOne, $levelTwo, $adminNoFlag] as $user) { $db->addUser($user); }
+foreach ([$creator, $levelOne, $otherOne, $levelTwo, $admin] as $user) { $db->addUser($user); }
 
 // One-level invoice: level 1 approval completes it and writes one APPROVED row with the session user's identity.
 $db->addInvoice(1, 1000.00, $creator);
@@ -36,15 +36,22 @@ checkApproval($result['status'] === 'PARTIALLY_APPROVED' && $result['approvalLev
     && $db->status(2) === 'PARTIALLY_APPROVED' && $db->level(2) === 1, 'Level 1 must leave a two-level invoice partially approved.');
 expectApprovalFailure(ApprovalStaleException::class, fn () => $service->approve(2, $levelOne, 0), $db, 2, 'A level 1 retry after the invoice moved must be stale.');
 expectApprovalFailure(ApprovalForbiddenException::class, fn () => $service->approve(2, $levelOne, 1), $db, 2, 'A level 1 approver must not act at level 2.');
-expectApprovalFailure(ApprovalForbiddenException::class, fn () => $service->approve(2, $movedUser, 1), $db, 2, 'The level 1 approver must not also approve at level 2.');
 $result = $service->approve(2, $levelTwo, 1);
 checkApproval($result['status'] === 'APPROVED' && $result['transition'] === 'level2_approve' && $db->level(2) === 2, 'Level 2 must complete approval.');
 
-// Level order, self-approval, admin without a flag and a missing user.
+// The same person may approve both levels, and an admin may approve at either level.
+$db->addInvoice(10, 1500.00, $creator);
+$bothLevels = approvalUser(20, 'level.one', [1, 2]);
+$service->approve(10, $bothLevels, 0);
+checkApproval($service->approve(10, $bothLevels, 1)['status'] === 'APPROVED', 'The same user must be able to approve both levels.');
+$db->addInvoice(11, 1500.00, $creator);
+$service->approve(11, $admin, 0);
+checkApproval($service->approve(11, $admin, 1)['status'] === 'APPROVED', 'An admin must be able to approve at both levels.');
+
+// Level order, self-approval and a missing user.
 $db->addInvoice(3, 1500.00, $creator);
 expectApprovalFailure(ApprovalForbiddenException::class, fn () => $service->approve(3, $levelTwo, 0), $db, 3, 'Level 2 must not approve before level 1.');
 expectApprovalFailure(ApprovalForbiddenException::class, fn () => $service->approve(3, $creator, 0), $db, 3, 'The creator must not approve their own invoice.');
-expectApprovalFailure(ApprovalForbiddenException::class, fn () => $service->approve(3, $adminNoFlag, 0), $db, 3, 'An admin without an approval flag must be refused.');
 expectApprovalFailure(ApprovalForbiddenException::class, fn () => $service->approve(3, ['username' => ''] + $levelOne, 0), $db, 3, 'A request without a user must be refused.');
 
 // Rejection needs a reason, resets the level, and logs the reason at the rejecting level.
@@ -91,8 +98,8 @@ checkApproval($levelOneQueue[1]['invoiceNumber'] === 'INV-9' && $levelOneQueue[1
 checkApproval($levelOneQueue[0]['blockedReason'] === 'You submitted this invoice.', 'The creator must see their own invoice as blocked.');
 $levelTwoQueue = $service->queue($levelTwo, 2);
 checkApproval(array_column($levelTwoQueue, 'invoiceId') === [8] && $levelTwoQueue[0]['level1ApprovedBy'] === 'level.one', 'The level 2 queue must list invoices approved at level 1.');
-checkApproval($service->queue($movedUser, 2)[0]['blockedReason'] === 'You approved level 1 of this invoice.', 'The level 1 approver must see the invoice as blocked at level 2.');
-foreach ([[ApprovalForbiddenException::class, $levelOne, 2], [ApprovalForbiddenException::class, $adminNoFlag, 1], [ApprovalValidationException::class, $levelOne, 3]] as [$class, $queueUser, $queueLevel]) {
+checkApproval($service->queue($movedUser, 2)[0]['blockedReason'] === null, 'A level 1 approver may approve level 2 of the same invoice.');
+foreach ([[ApprovalForbiddenException::class, $levelOne, 2], [ApprovalValidationException::class, $levelOne, 3]] as [$class, $queueUser, $queueLevel]) {
     try { $service->queue($queueUser, $queueLevel); throw new RuntimeException('Queue access was not refused.'); }
     catch (ApprovalException $error) { checkApproval($error instanceof $class, 'Queue refusal must raise ' . $class . '.'); }
 }
