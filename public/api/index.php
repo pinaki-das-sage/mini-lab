@@ -61,6 +61,10 @@ try {
         intelliFlowSignOut();
         apiReply(200, ['message' => 'Signed out.']);
     }
+    if ($path === 'export/vendor-spend') {
+        require_once dirname(__DIR__, 2) . '/app/export/api.php';
+        intelliFlowExportVendorSpendApi($user, $method);
+    }
     if (!intelliFlowCan($user, 'users', 'read')) { apiReply(403, ['error' => 'Only administrators can manage users.']); }
     if (in_array($method, ['POST', 'PUT', 'DELETE'], true) && !intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
         apiReply(403, ['error' => 'Invalid CSRF token.']);

@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -82,6 +83,9 @@ def main():
             assert status == 200 and mounted_login['user']['role'] == 'admin'
             status, _ = request(mounted, base, '/mini/public/api/index.php/users')
             assert status == 200
+            status, mounted_export = request(mounted, base, '/mini/public/export/index.php')
+            assert status == 200 and '/mini/public/assets/js/export.js' in mounted_export
+            assert 'data-feeder=' in mounted_export and 'export/vendor-spend' in mounted_export
             status, login_page = request(browser, base, '/login/index.php')
             login_token = re.search(r'name="csrf" value="([a-f0-9]+)"', login_page).group(1)
             body = urllib.parse.urlencode({'username': 'admin', 'password': 'admin', 'csrf': login_token}).encode()
@@ -94,9 +98,53 @@ def main():
                 assert '<h1>Sign in</h1>' in response.read().decode()
             status, data = request(admin, base, '/api/index.php/users')
             assert status == 401, (status, data)
+            status, data = request(admin, base, '/api/index.php/export/vendor-spend')
+            assert status == 401 and 'error' in data
             status, data = request(admin, base, '/api/index.php/session', 'POST', {'username': 'admin', 'password': 'admin'})
             assert status == 200 and data['user']['role'] == 'admin' and data['user']['permissions'] == {}
             csrf = data['csrf_token']
+            with sqlite3.connect(temp / 'test.sqlite') as db:
+                db.executescript('''
+                    CREATE TABLE VENDORS (VENDOR_ID INTEGER PRIMARY KEY, VENDOR_NAME TEXT NOT NULL);
+                    CREATE TABLE INVOICES (VENDOR_ID INTEGER NOT NULL, CURRENCY_CODE TEXT NOT NULL, TOTAL_AMOUNT NUMERIC NOT NULL, STATUS TEXT NOT NULL);
+                    INSERT INTO VENDORS VALUES (1, 'Same name'), (2, 'Same name'), (3, 'No invoices');
+                    INSERT INTO INVOICES VALUES
+                      (1, 'USD', 10.25, 'APPROVED'), (1, 'USD', 5.50, 'DRAFT'),
+                      (1, 'EUR', 1000, 'APPROVED'), (2, 'USD', 7, 'REJECTED');
+                ''')
+            status, data = request(admin, base, '/api/index.php/export/vendor-spend')
+            assert status == 200 and data == {'currency': 'USD', 'vendors': [
+                {'vendorId': '1', 'vendor': 'Same name', 'amount': 15.75},
+                {'vendorId': '2', 'vendor': 'Same name', 'amount': 7},
+            ]}, (status, data)
+            status, data = request(admin, base, '/api/index.php/export/vendor-spend?status=APPROVED')
+            assert status == 200 and data['vendors'] == [{'vendorId': '1', 'vendor': 'Same name', 'amount': 10.25}]
+            status, data = request(admin, base, '/api/index.php/export/vendor-spend?status=PENDING_APPROVAL')
+            assert status == 200 and data['vendors'] == []
+            status, _ = request(admin, base, '/api/index.php/export/vendor-spend?status=INVALID')
+            assert status == 422
+            status, _ = request(admin, base, '/api/index.php/export/vendor-spend?status[]=APPROVED')
+            assert status == 422
+            status, _ = request(admin, base, '/api/index.php/export/vendor-spend', 'POST')
+            assert status == 405
+            status, page = request(admin, base, '/export/index.php')
+            assert status == 200 and 'The spend overview.' in page and 'Primary navigation' in page
+            assert '/assets/js/export.js' in page and 'vendor-chart' in page and 'chart-library' in page
+            assert 'status-filter' in page and 'PENDING_APPROVAL' in page
+            assert 'data-chart="concentration"' not in page and '<details' in page
+            assert 'value="chartjs" selected' in page
+            for view in ['echarts']:
+                status, detail_page = request(admin, base, '/export/index.php?view=' + view)
+                assert status == 200 and f'data-view="{view}"' in detail_page
+                assert 'data-chart="concentration"' in detail_page
+                assert f'value="{view}" selected' in detail_page
+            status, overview_alias = request(admin, base, '/export/index.php?view=chartjs')
+            assert status == 200 and 'data-view="overview"' in overview_alias
+            assert 'value="chartjs" selected' in overview_alias
+            assert 'data-chart="concentration"' not in overview_alias
+            for query in ['view=unknown', 'view[]=echarts']:
+                status, _ = request(admin, base, '/export/index.php?' + query)
+                assert status == 404
             status, page = request(admin, base, '/users/index.php')
             assert status == 200 and 'Object permissions' in page and 'Users' in page
             payload = {'username': 'learner', 'display_name': 'Learner', 'password': 'testpass', 'role': 'non-admin', 'active': True, 'permissions': {'vendors': {'read': True}}}
@@ -109,12 +157,25 @@ def main():
             assert status == 200 and data['user']['role'] == 'non-admin'
             status, _ = request(graduate, base, '/api/index.php/users')
             assert status == 403
+            status, _ = request(graduate, base, '/api/index.php/export/vendor-spend')
+            assert status == 403
+            status, _ = request(graduate, base, '/export/index.php')
+            assert status == 403
+            payload['permissions'] = {'exports': {'read': True}}
+            payload.pop('password')
+            status, _ = request(admin, base, f'/api/index.php/users/{user_id}', 'PUT', payload, csrf)
+            assert status == 200
+            status, data = request(graduate, base, '/api/index.php/export/vendor-spend')
+            assert status == 200 and len(data['vendors']) == 2
+            status, _ = request(graduate, base, '/export/index.php')
+            assert status == 200
             status, _ = request(graduate, base, '/users/index.php')
             assert status == 403
             payload['permissions'] = {'invoices': {'read': True}}
-            payload.pop('password')
             status, data = request(admin, base, f'/api/index.php/users/{user_id}', 'PUT', payload, csrf)
             assert status == 200 and data['user']['permissions']['invoices']['read'] is True and 'vendors' not in data['user']['permissions']
+            status, _ = request(graduate, base, '/api/index.php/export/vendor-spend')
+            assert status == 403
             status, data = request(graduate, base, '/api/index.php/session')
             assert status == 200 and data['user']['permissions']['invoices']['read'] is True
             status, _ = request(admin, base, '/api/index.php/users/1', 'DELETE', csrf=csrf)
