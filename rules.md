@@ -1,33 +1,47 @@
 # Contributing to IntelliFlow Hub
 
-Keep changes simple and try to stay inside your team's folders.
+Read this file at the start of every repository task, including when you pick up work from another developer or chat. This is the shared source for team ownership and the development workflow.
 
-## Team folders
+## Start with one folder check
 
-- Team 1: `master_data`
-- Team 2: `ingestion`
-- Team 3: `approvals`
-- Team 4: `export`
+1. Check the current branch and working tree with `git status --short --branch`. Inspect and preserve existing edits. Continue existing work on its feature branch, or start separate work from the latest `origin/main-clone` as described under [Git](#git). Review the relevant folders on the working branch once against the [repository map](#repository-map), including files already added by other contributors.
+2. Before feature edits, fix clear placement issues in the area you are working on. Move files to the correct team folder, create missing folders as needed, and update affected PHP includes, Smarty paths, asset URLs, OpenAPI references, and tests. Preserve file contents and behavior. Coordinate any move that affects shared code, another team's files, or a published route. Leave working public entry points and existing migration paths in place.
+3. If the layout is already correct, continue immediately. Carry the initial check forward for the rest of the task, including follow-ups and handoffs. Revisit the layout only if the checkout or task scope changes.
 
-Code is generally kept in:
+## Continue with the task
 
-```text
-app/<team>/api/          PHP API code
-app/<team>/services/     Business logic
-app/<team>/tests/        Team tests
+Use the map below to open only the files needed for the task. Read the owning team's `app/<team>/TEAM_BRIEF.md` when you need domain context. Open the root README for setup, deployment, or troubleshooting details when the task needs them. Keep edits scoped to the requested behavior and target pull requests to `main-clone`.
 
-app/views/<team>/        Smarty pages
-public/assets/<team>/    JavaScript/CSS
-openapi/<team>/          OpenAPI files
-```
+For a chat that cannot open the repository, attach `rules.md` or paste its contents into the chat before asking it to start work.
 
-Team 2 also uses:
+## Repository map
+
+`<team>` is `master_data` (Team 1), `ingestion` (Team 2), `approvals` (Team 3), or `export` (Team 4). Use these paths to decide where files belong and where to trace a request.
 
 ```text
-app/ingestion/ai/
+app/<team>/{api,services,tests}/    Domain handlers, business logic, and tests
+app/<team>/TEAM_BRIEF.md            Domain scope and workflow
+app/ingestion/ai/                   Server-side AI code
+app/views/<team>/                   Team Smarty templates
+public/assets/<team>/               Team JavaScript and CSS
+public/<team>/index.php             Team page entry point
+openapi/<team>/                     Team API contracts
+openapi/openapi.yaml                Root OpenAPI document
+public/api/index.php                Shared JSON entry point
+app/bootstrap.php                   Shared startup and Oracle connection
+app/common/view/web.php             Smarty, sessions, and CSRF
+app/common/auth/permissions.php     Permission registry and checks
+app/common/db/class.db.php          OracleDatabase wrapper
+app/common/config/environment.php   Process environment and .env loader
+app/users/service.php               User administration
+app/views/layout.tpl                Shared Smarty layout
+database/                           Numbered migration folders
+migration.sh, scripts/migrate.php  Migration commands
+tests/                              Existing shared checks
+.env.example, composer.json         Settings template and PHP dependencies
 ```
 
-for server-side AI code.
+Update the affected line here when a shared path, entry point, or team folder convention changes. Keep individual feature files out of this map.
 
 ## Basic rules
 
@@ -138,12 +152,11 @@ main-clone
 
 There is no `develop` branch.
 
-Before starting:
+To start a new feature with a clean working tree, fetch the integration branch and create a branch from it. Replace `feature/team-short-task` with your feature branch name.
 
 ```sh
-git checkout main-clone
-git pull origin main-clone
-git checkout -b feature/<team>-<feature>
+git fetch origin
+git switch --no-track -c feature/team-short-task origin/main-clone
 ```
 
 Examples:
@@ -155,15 +168,11 @@ feature/approvals-review
 feature/export-dashboard
 ```
 
-Before merging, get the latest `main-clone`:
+Before opening or updating the PR, run these commands from your feature branch after saving your work:
 
 ```sh
 git fetch origin
-git checkout main-clone
-git pull origin main-clone
-
-git checkout <your-feature-branch>
-git merge main-clone
+git merge origin/main-clone
 ```
 
 Resolve conflicts in your feature branch, test it, push it, then create the PR:
@@ -188,6 +197,8 @@ python3 tests/test_http.py
 
 Also run any tests added for your feature.
 
+Check the affected workflow through its normal entry point when possible. In your handoff or PR, summarize what changed, which checks passed, and what you could not verify. Mention any shared-file or cross-team contract changes explicitly so the next developer can pick up the work.
+
 Before the PR, quickly check:
 
 - No `.env` or secrets committed
@@ -195,6 +206,6 @@ Before the PR, quickly check:
 - No unrelated formatting
 - OpenAPI updated if the API changed
 - New migration added if the database changed
-- Latest `main-clone` merged into your branch
+- Latest `origin/main-clone` merged into your branch
 
 Keep PRs small and preferably limited to one feature.
