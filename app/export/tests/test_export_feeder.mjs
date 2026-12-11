@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 globalThis.document = { baseURI: "https://example.test/mini/export/index.php" };
 globalThis.window = { location: { origin: "https://example.test" } };
-const { loadVendorSpend, registerDataLoader } = await import("../public/export/data-feeder.js");
+const { loadVendorSpend, registerDataLoader } = await import("../../../public/assets/export/data-feeder.js");
 const config = { loader: "rest", rest: { url: "../api/index.php/export/vendor-spend" } };
 
 const expected = [{ vendorId: "1", vendor: "Example", amount: 12.34 }];

@@ -36,3 +36,46 @@ dashboard:
         $ref: '../common/errors.yaml#/InvalidRequest'
       '500':
         $ref: '../common/errors.yaml#/ServerError'
+vendorSpend:
+  get:
+    tags: [Export]
+    operationId: getVendorSpend
+    summary: Read USD invoice totals by vendor
+    description: Sum invoice totals by vendor ID and name. The default includes all invoice statuses.
+    x-required-permission: exports.read
+    security:
+      - sessionCookie: []
+    parameters:
+      - name: status
+        in: query
+        description: Filter to one invoice status. An omitted or empty value includes all statuses.
+        schema:
+          type: string
+          enum: ['', DRAFT, EXTRACTED, PENDING_REVIEW, PENDING_APPROVAL, APPROVED, REJECTED, EXPORTED, EXPORT_FAILED]
+    responses:
+      '200':
+        description: USD totals for vendors with matching invoices. The array is empty if no invoices match.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currency, vendors]
+              properties:
+                currency: {type: string, const: USD}
+                vendors:
+                  type: array
+                  items:
+                    type: object
+                    required: [vendorId, vendor, amount]
+                    properties:
+                      vendorId: {type: string}
+                      vendor: {type: string}
+                      amount: {type: number, minimum: 0}
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/Forbidden'
+      '422':
+        $ref: '../common/errors.yaml#/InvalidRequest'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'

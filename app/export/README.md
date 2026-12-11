@@ -22,7 +22,7 @@ desired. It loads Chart.js 4.4.8 and Apache ECharts 5.6.0 from `https://cdn.jsde
 the browser's network policy and Content Security Policy must allow the CDN and module scripts.
 
 The flow is `export/export.tpl -> export.js -> data-feeder.js -> configured loader -> REST API -> Oracle`.
-The default loader and URL are in [data_config.php](./data_config.php); the page passes this
+The default loader and URL are in [data_config.php](./services/data_config.php); the page passes this
 configuration to the browser. The browser-side feeder and chart code must be publicly served;
 server-side query and API handling stay in `app/export`.
 The same-origin REST endpoint `GET /api/index.php/export/vendor-spend` requires a signed-in,
@@ -40,7 +40,7 @@ No exchange-rate conversion or delivery/export takes place. Empty results return
 loading, permission, and malformed-response errors are shown instead of fabricated data.
 
 To add another data source, implement an async loader in or imported by
-[data-feeder.js](../../public/export/data-feeder.js), register it with `registerDataLoader(name, loader)`, and select its
+[data-feeder.js](../../public/assets/export/data-feeder.js), register it with `registerDataLoader(name, loader)`, and select its
 key and options in `data_config.php`. The loader receives a second argument containing `status`
 (an empty string means all statuses) and must apply it before aggregating. It must return the same USD contract above, including a
 string vendor ID and a non-negative numeric amount. Keep credentials and database access on
@@ -58,26 +58,28 @@ Two separately addressable pages share the same API, feeder and chart consumer c
 
 Each page has a library selector. Switching it redraws every chart using the loaded data, without another API request.
 The page determines the layout and level of detail; the selector determines the renderer.
-[dashboard_config.php](./dashboard_config.php) sets the overview's default library and the available library names.
+[dashboard_config.php](./services/dashboard_config.php) sets the overview's default library and the available library names.
 The overview starts with Chart.js and the detailed studio starts with ECharts. The old `?view=chartjs` URL is an alias for the overview. Other vendors are grouped only in allocation charts;
 ranking and cumulative-share charts on detailed pages cover all selected vendors.
 The full table includes vendor ID, USD value, share and cumulative share; it remains available if a CDN fails.
 Cumulative share follows vendor rank, not invoice date.
 
 Register a new consumer with `registerChartAdapter(name, factory)` in or imported by
-[export-charts.js](../../public/assets/js/export-charts.js), then add its name to `dashboard_config.php` and load its script.
+[export-charts.js](../../public/assets/export/export-charts.js), then add its name to `dashboard_config.php` and load its script.
 The factory receives `(container, model, { kind, overview })`, supports `ranking`, `allocation` and `concentration`,
 and returns `destroy()` and `resize()`. Library-specific options stay inside that adapter.
-The shared [chart model](../../public/assets/js/export-chart-model.js) owns sorting, totals, grouping and percentages.
+The shared [chart model](../../public/assets/export/export-chart-model.js) owns sorting, totals, grouping and percentages.
 
 ## Offline checks
 
+Run these commands from the repository root. Use Node.js 22.7 or later for JavaScript module detection.
+
 ```bash
-node --experimental-default-type=module tests/test_export_model.mjs
-node --experimental-default-type=module tests/test_export_feeder.mjs
-node --experimental-default-type=module tests/test_export_charts.mjs
-php tests/test_export_query.php
-python3 tests/test_export_sql.py
+node app/export/tests/test_export_model.mjs
+node app/export/tests/test_export_feeder.mjs
+node app/export/tests/test_export_charts.mjs
+php app/export/tests/test_export_query.php
+python3 app/export/tests/test_export_sql.py
 python3 tests/test_http.py
 ```
 

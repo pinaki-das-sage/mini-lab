@@ -1,4 +1,4 @@
-import { loadVendorSpend } from "../../export/data-feeder.js";
+import { loadVendorSpend } from "./data-feeder.js";
 import { createSpendChart } from "./export-charts.js";
 import { buildSpendModel } from "./export-chart-model.js";
 

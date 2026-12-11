@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createSpendChart, registerChartAdapter } from "../public/assets/js/export-charts.js";
+import { createSpendChart, registerChartAdapter } from "../../../public/assets/export/export-charts.js";
 
 const data = [{ vendorId: "9", vendor: "Example", amount: 12.34 }];
 const container = { style: {}, children: [], append(element) { this.children.push(element); } };

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { buildSpendModel } from "../public/assets/js/export-chart-model.js";
+import { buildSpendModel } from "../../../public/assets/export/export-chart-model.js";
 
 const data = [1, 3, 2, 7, 4, 6, 5].map(amount => ({ vendorId: String(amount), vendor: "Vendor " + amount, amount }));
 const original = JSON.stringify(data);

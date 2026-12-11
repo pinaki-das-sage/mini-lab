@@ -1,6 +1,6 @@
 {* Finance views share one feeder and chart consumer contract. *}
 {extends file='layout.tpl'}
-{block name='head'}<link rel="stylesheet" href="{$base_path|escape}/assets/css/export.css">{/block}
+{block name='head'}<link rel="stylesheet" href="{$base_path|escape}/assets/export/export.css">{/block}
 {block name='content'}
 <div class="finance-dashboard finance-dashboard--{$dashboard_view|escape}" id="export-config" data-view="{$dashboard_view|escape}" data-feeder="{$feeder_config|escape}">
   <nav class="finance-tabs" aria-label="Finance dashboards">
@@ -67,5 +67,5 @@
 {block name='scripts'}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
-<script type="module" src="{$base_path|escape}/assets/js/export.js"></script>
+<script type="module" src="{$base_path|escape}/assets/export/export.js"></script>
 {/block}

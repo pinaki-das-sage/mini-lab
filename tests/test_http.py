@@ -3,6 +3,8 @@
 # @author    Pinaki Das <pinaki.das@sage.com>
 # @copyright 2026 Sage Intacct Corporation, All Rights Reserved
 
+from contextlib import closing
+from html import unescape
 import http.cookiejar
 import json
 import os
@@ -83,9 +85,17 @@ def main():
             assert status == 200 and mounted_login['user']['role'] == 'admin'
             status, _ = request(mounted, base, '/mini/public/api/index.php/users')
             assert status == 200
-            status, mounted_export = request(mounted, base, '/mini/public/export/index.php')
-            assert status == 200 and '/mini/public/assets/js/export.js' in mounted_export
-            assert 'data-feeder=' in mounted_export and 'export/vendor-spend' in mounted_export
+            mounted_export_path = '/mini/public/export/index.php'
+            status, mounted_export = request(mounted, base, mounted_export_path)
+            assert status == 200 and '/mini/public/assets/export/export.js' in mounted_export
+            assert '/mini/public/assets/export/export.css' in mounted_export
+            feeder_attribute = re.search(r'\bdata-feeder="([^"]+)"', mounted_export)
+            assert feeder_attribute is not None
+            feeder = json.loads(unescape(feeder_attribute.group(1)))
+            assert urllib.parse.urljoin(mounted_export_path, feeder['rest']['url']) == '/mini/public/api/index.php/export/vendor-spend'
+            for filename in ('export.js', 'data-feeder.js', 'export-charts.js', 'export-chart-model.js', 'export.css'):
+                status, asset = request(mounted, base, '/mini/public/assets/export/' + filename)
+                assert status == 200 and asset, filename
             status, login_page = request(browser, base, '/login/index.php')
             login_token = re.search(r'name="csrf" value="([a-f0-9]+)"', login_page).group(1)
             body = urllib.parse.urlencode({'username': 'admin', 'password': 'admin', 'csrf': login_token}).encode()
@@ -103,7 +113,7 @@ def main():
             status, data = request(admin, base, '/api/index.php/session', 'POST', {'username': 'admin', 'password': 'admin'})
             assert status == 200 and data['user']['role'] == 'admin' and data['user']['permissions'] == {}
             csrf = data['csrf_token']
-            with sqlite3.connect(temp / 'test.sqlite') as db:
+            with closing(sqlite3.connect(temp / 'test.sqlite')) as db, db:
                 db.executescript('''
                     CREATE TABLE VENDORS (VENDOR_ID INTEGER PRIMARY KEY, VENDOR_NAME TEXT NOT NULL);
                     CREATE TABLE INVOICES (VENDOR_ID INTEGER NOT NULL, CURRENCY_CODE TEXT NOT NULL, TOTAL_AMOUNT NUMERIC NOT NULL, STATUS TEXT NOT NULL);
@@ -129,7 +139,8 @@ def main():
             assert status == 405
             status, page = request(admin, base, '/export/index.php')
             assert status == 200 and 'The spend overview.' in page and 'Primary navigation' in page
-            assert '/assets/js/export.js' in page and 'vendor-chart' in page and 'chart-library' in page
+            assert '/assets/export/export.js' in page and 'vendor-chart' in page and 'chart-library' in page
+            assert '/assets/export/export.css' in page
             assert 'status-filter' in page and 'PENDING_APPROVAL' in page
             assert 'data-chart="concentration"' not in page and '<details' in page
             assert 'value="chartjs" selected' in page

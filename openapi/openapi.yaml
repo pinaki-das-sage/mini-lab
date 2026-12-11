@@ -30,6 +30,8 @@ paths:
     $ref: './approvals/approvals.yaml#/decision'
   /export/dashboard:
     $ref: './export/dashboards.yaml#/dashboard'
+  /export/vendor-spend:
+    $ref: './export/dashboards.yaml#/vendorSpend'
   /export/invoices/{invoiceId}/intacct-preview:
     $ref: './export/intacct-preview.yaml#/preview'
 components:

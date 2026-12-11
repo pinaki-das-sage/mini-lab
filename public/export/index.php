@@ -13,8 +13,8 @@ if (!intelliFlowCan($user, 'exports', 'read')) {
     intelliFlowRender('error.tpl', ['title' => 'Access denied', 'user' => $user, 'message' => 'Export read permission required.']);
     exit;
 }
-require_once dirname(__DIR__, 2) . '/app/export/vendor_spend.php';
-$dashboardConfig = require dirname(__DIR__, 2) . '/app/export/dashboard_config.php';
+require_once dirname(__DIR__, 2) . '/app/export/services/vendor_spend.php';
+$dashboardConfig = require dirname(__DIR__, 2) . '/app/export/services/dashboard_config.php';
 $view = $_GET['view'] ?? 'overview';
 // Preserve the old Chart.js URL as an alias for its overview.
 if ($view === 'chartjs') { $view = 'overview'; }
@@ -30,6 +30,6 @@ intelliFlowRender('export/export.tpl', [
     'dashboard_view' => $view,
     'initial_library' => $initialLibrary,
     'chart_libraries' => $dashboardConfig['libraries'],
-    'feeder_config' => json_encode(require dirname(__DIR__, 2) . '/app/export/data_config.php', JSON_THROW_ON_ERROR),
+    'feeder_config' => json_encode(require dirname(__DIR__, 2) . '/app/export/services/data_config.php', JSON_THROW_ON_ERROR),
     'invoice_statuses' => intelliFlowInvoiceStatuses(),
 ]);

@@ -62,7 +62,7 @@ try {
         apiReply(200, ['message' => 'Signed out.']);
     }
     if ($path === 'export/vendor-spend') {
-        require_once dirname(__DIR__, 2) . '/app/export/api.php';
+        require_once dirname(__DIR__, 2) . '/app/export/api/vendor_spend.php';
         intelliFlowExportVendorSpendApi($user, $method);
     }
     if (!intelliFlowCan($user, 'users', 'read')) { apiReply(403, ['error' => 'Only administrators can manage users.']); }
