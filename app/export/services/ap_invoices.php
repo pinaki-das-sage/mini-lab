@@ -14,15 +14,10 @@ const AP_VENDOR_SETUP = AP_APPROVED_UNSENT . ' AND v.INTACCT_VENDOR_ID IS NULL';
 const AP_REVIEW = "(i.STATUS IN ('PENDING_REVIEW', 'REJECTED') OR
     NOT EXISTS (SELECT 1 FROM INVOICE_ITEMS missing WHERE missing.INVOICE_ID = i.INVOICE_ID) OR
     EXISTS (SELECT 1 FROM INVOICE_ITEMS unassigned WHERE unassigned.INVOICE_ID = i.INVOICE_ID AND unassigned.GL_ACCOUNT_ID IS NULL))";
-const AP_AGING = "i.STATUS = 'PENDING_APPROVAL' AND (
-    SELECT MAX(al.ACTED_AT) FROM APPROVAL_LOGS al WHERE al.INVOICE_ID = i.INVOICE_ID AND al.ACTION_TYPE = 'SUBMITTED'
-) < SYSTIMESTAMP - INTERVAL '2' DAY";
 const AP_RETRY = "i.STATUS = 'EXPORT_FAILED'";
 const AP_QUEUES = [
-    'ready' => AP_READY, 'exceptions' => '(' . AP_VENDOR_SETUP . ' OR ' . AP_REVIEW . ' OR ' . AP_AGING . ' OR ' . AP_RETRY . ')',
-    'vendor_setup' => AP_VENDOR_SETUP, 'review' => AP_REVIEW, 'aging' => AP_AGING, 'retry' => AP_RETRY,
+    'ready' => AP_READY, 'vendor_setup' => AP_VENDOR_SETUP, 'review' => AP_REVIEW, 'retry' => AP_RETRY,
 ];
-const AP_EXCEPTIONS = AP_QUEUES['exceptions'];
 const AP_INVOICE_COLUMNS = "i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.STATUS, i.TOTAL_AMOUNT,
     TRIM(i.CURRENCY_CODE) AS CURRENCY_CODE, TO_CHAR(i.INVOICE_DATE, 'YYYY-MM-DD') AS INVOICE_DATE,
     TO_CHAR(i.DUE_DATE, 'YYYY-MM-DD') AS DUE_DATE";
@@ -30,6 +25,35 @@ const AP_INVOICE_COLUMNS = "i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.STA
 function apValidId(string $value): bool
 {
     return preg_match('/^[1-9][0-9]{0,11}$/D', $value) === 1;
+}
+
+function apApprovalLogColumns($db): array
+{
+    $columns = array_column($db->select("SELECT COLUMN_NAME FROM USER_TAB_COLUMNS
+        WHERE TABLE_NAME = 'APPROVAL_LOGS'
+        AND COLUMN_NAME IN ('ACTED_AT', 'ACTED_BY', 'MODIFIED_AT', 'MODIFIED_BY')"), 'COLUMN_NAME');
+    foreach ([['ACTED_AT', 'ACTED_BY'], ['MODIFIED_AT', 'MODIFIED_BY']] as [$time, $actor]) {
+        if (in_array($time, $columns, true) && in_array($actor, $columns, true)) {
+            return ['time' => $time, 'actor' => $actor];
+        }
+    }
+    throw new RuntimeException('Export could not identify the timestamp and actor columns in APPROVAL_LOGS.');
+}
+
+function apQueueCondition(string $flag, ?string $approvalTime): string
+{
+    if (isset(AP_QUEUES[$flag])) {
+        return AP_QUEUES[$flag];
+    }
+    if (!in_array($approvalTime, ['ACTED_AT', 'MODIFIED_AT'], true)) {
+        throw new LogicException('Export requires a supported approval log timestamp for this queue.');
+    }
+    $aging = "i.STATUS = 'PENDING_APPROVAL' AND (
+        SELECT MAX(al.{$approvalTime}) FROM APPROVAL_LOGS al
+        WHERE al.INVOICE_ID = i.INVOICE_ID AND al.ACTION_TYPE = 'SUBMITTED'
+    ) < SYSTIMESTAMP - INTERVAL '2' DAY";
+    return $flag === 'aging' ? $aging
+        : '(' . AP_VENDOR_SETUP . ' OR ' . AP_REVIEW . ' OR (' . $aging . ') OR ' . AP_RETRY . ')';
 }
 
 function apFilters(array $input): array
@@ -66,7 +90,7 @@ function apFilters(array $input): array
     $choices = [
         'status' => ['', ...array_keys(intelliFlowInvoiceStatuses())],
         'approval' => ['', ...AP_APPROVAL_STATES, 'OTHER'],
-        'flag' => ['', ...array_keys(AP_QUEUES)], 'type' => ['', 'invoice', 'expense'],
+        'flag' => ['', ...array_keys(AP_QUEUES), 'exceptions', 'aging'], 'type' => ['', 'invoice', 'expense'],
         'group' => ['day', 'week', 'month'],
         'sort' => array_keys(AP_SORTS), 'direction' => ['asc', 'desc'],
     ];
@@ -88,7 +112,7 @@ function apGlCondition(string $account): string
     return $account === 'unassigned' ? 'li.GL_ACCOUNT_ID IS NULL' : 'li.GL_ACCOUNT_ID = :gl';
 }
 
-function apInvoiceScope(array $filters): array
+function apInvoiceScope(array $filters, ?string $approvalTime = null): array
 {
     $where = [];
     $binds = [];
@@ -125,7 +149,7 @@ function apInvoiceScope(array $filters): array
         }
     }
     if ($filters['flag'] !== '') {
-        $where[] = '(' . AP_QUEUES[$filters['flag']] . ')';
+        $where[] = '(' . apQueueCondition($filters['flag'], $approvalTime) . ')';
     }
     if ($filters['q'] !== '') {
         $where[] = '(INSTR(UPPER(i.INVOICE_NUMBER), UPPER(:search)) > 0
@@ -138,9 +162,9 @@ function apInvoiceScope(array $filters): array
         . ($where === [] ? '' : ' WHERE ' . implode(' AND ', $where)), $binds];
 }
 
-function apInvoiceListSql(array $filters, ?int $page = null): array
+function apInvoiceListSql(array $filters, ?int $page = null, ?string $approvalTime = null): array
 {
-    [$scope, $binds] = apInvoiceScope($filters);
+    [$scope, $binds] = apInvoiceScope($filters, $approvalTime);
     $order = AP_SORTS[$filters['sort']] . ' ' . ($filters['direction'] === 'asc' ? 'ASC' : 'DESC');
     $currencyOrder = $filters['currency'] === 'all' && $filters['sort'] === 'amount' ? 'CURRENCY_CODE ASC, ' : '';
     $sql = 'SELECT ' . AP_INVOICE_COLUMNS
@@ -157,11 +181,12 @@ function apInvoiceListSql(array $filters, ?int $page = null): array
 function apInvoiceDetails($db, string $id): ?array
 {
     $binds = ['id' => $id];
+    ['time' => $approvalTime, 'actor' => $approvalActor] = apApprovalLogColumns($db);
     $invoice = $db->selectOne('SELECT ' . AP_INVOICE_COLUMNS . ", i.EXTERNAL_REFERENCE, i.SOURCE_FILENAME,
         i.SUBTOTAL_AMOUNT, i.TAX_AMOUNT, i.INTACCT_BILL_ID,
         TO_CHAR(i.EXPORTED_AT, 'YYYY-MM-DD HH24:MI:SS') AS EXPORTED_AT,
         CASE WHEN " . AP_READY . ' THEN 1 ELSE 0 END AS READY_FOR_EXPORT,
-        CASE WHEN ' . AP_EXCEPTIONS . ' THEN 1 ELSE 0 END AS HAS_EXCEPTION
+        CASE WHEN ' . apQueueCondition('exceptions', $approvalTime) . ' THEN 1 ELSE 0 END AS HAS_EXCEPTION
         FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID WHERE i.INVOICE_ID = :id', $binds);
     if ($invoice === null) {
         return null;
@@ -170,8 +195,8 @@ function apInvoiceDetails($db, string $id): ?array
         g.ACCOUNT_NUMBER, g.ACCOUNT_NAME FROM INVOICE_ITEMS li
         LEFT JOIN GL_ACCOUNTS g ON g.GL_ACCOUNT_ID = li.GL_ACCOUNT_ID
         WHERE li.INVOICE_ID = :id ORDER BY li.LINE_NUMBER', $binds);
-    $history = $db->select("SELECT ACTION_TYPE, APPROVAL_LEVEL, ACTED_BY, COMMENTS,
-        TO_CHAR(ACTED_AT, 'YYYY-MM-DD HH24:MI:SS') AS ACTED_AT FROM APPROVAL_LOGS
-        WHERE INVOICE_ID = :id ORDER BY ACTED_AT DESC, APPROVAL_LOG_ID DESC", $binds);
+    $history = $db->select("SELECT ACTION_TYPE, APPROVAL_LEVEL, {$approvalActor} AS ACTED_BY, COMMENTS,
+        TO_CHAR({$approvalTime}, 'YYYY-MM-DD HH24:MI:SS') AS ACTED_AT FROM APPROVAL_LOGS
+        WHERE INVOICE_ID = :id ORDER BY {$approvalTime} DESC, APPROVAL_LOG_ID DESC", $binds);
     return ['invoice' => $invoice, 'items' => $items, 'history' => $history];
 }

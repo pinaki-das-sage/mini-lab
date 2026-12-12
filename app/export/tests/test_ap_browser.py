@@ -176,6 +176,7 @@ def check_browser(cdp, base, cookie):
     cdp.call("Page.navigate", url=base + "/export/index.php?view=echarts")
     cdp.wait("location.search === '' && document.querySelectorAll('[data-chart-engine=echarts]').length === 4")
     assert cdp.evaluate("document.querySelector('h1').textContent === 'Welcome, Administrator'")
+    assert cdp.evaluate("!document.querySelector('[aria-label=\"Bill workflow\"]')")
     assert cdp.evaluate("document.querySelectorAll('#ap-engine').length === 1 && !document.querySelector('#ap-load-charts')")
     assert len(cdp.requests()) == 1 and "echarts@5.6.0" in cdp.requests()[0], cdp.requests()
     cdp.wait("document.querySelector('#ap-result-count').textContent === '22 bills'")
@@ -338,7 +339,8 @@ def main():
         log = stack.enter_context(open(temporary / "php.log", "w+", encoding="utf8"))
         server = subprocess.Popen(
             [PHP, "-d", f"session.save_path={temporary}", "-S", f"127.0.0.1:{port}", "-t", "public"],
-            cwd=temporary, env={**os.environ, "APP_BASE_PATH": ""}, stdout=log, stderr=log)
+            cwd=temporary, env={**os.environ, "APP_BASE_PATH": "",
+                                "INTELLIFLOW_TEST_MODIFIED_APPROVAL_COLUMNS": "1"}, stdout=log, stderr=log)
         stack.callback(stop, server)
         for _ in range(50):
             try:

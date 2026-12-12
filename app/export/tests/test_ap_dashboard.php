@@ -64,5 +64,14 @@ fclose($csv);
 $detail = apInvoiceDetails($db, '1');
 checkAp(count($detail['items']) === 3 && $detail['history'][0]['ACTION_TYPE'] === 'APPROVED', 'Details and history');
 checkAp(apInvoiceDetails($db, '999') === null, 'Missing records remain missing');
+$deployedDb = new ApFixture(true);
+$deployed = apDashboard($deployedDb, apFilters(['currency' => 'all']), false);
+checkAp($deployed === $all, 'Deployed approval-log columns preserve dashboard totals and cycle time');
+$aging = apDashboard($deployedDb, apFilters(['flag' => 'aging']), false);
+checkAp($aging['summary']['INVOICE_COUNT'] === 1, 'Deployed approval-log columns support aging and pagination');
+checkAp(apInvoiceDetails($deployedDb, '1')['history'] === $detail['history'], 'Details preserve the approval history contract');
+$exportFilters = apFilters(['flag' => 'exceptions']);
+[$sql, $binds] = apInvoiceListSql($exportFilters, null, apApprovalLogColumns($deployedDb)['time']);
+checkAp(count($deployedDb->select($sql, $binds)) === 20, 'Deployed approval-log columns support filtered CSV');
 echo "AP dashboard filtering, aggregation, drill-down, validation, sorting, pagination and CSV checks passed.\n";
 

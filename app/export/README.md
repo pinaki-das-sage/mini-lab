@@ -2,7 +2,7 @@
 
 Open `/export/index.php` as a user with export read permission. The **Finance overview** is the single Export dashboard. Previous view links redirect to this URL.
 
-The dashboard follows the walkthrough's Bill workflow, Finance overview, Processing volume, Workflow status, Processed by vendor, Currency mix, What needs a closer look, Cycle time snapshot, and Recent bills sections. The shared application shell provides navigation and sign-in.
+The dashboard includes Finance overview, Processing volume, Workflow status, Processed by vendor, Currency mix, What needs a closer look, Cycle time snapshot, and Recent bills. The shared application shell provides navigation and sign-in.
 
 ## Reports and filters
 

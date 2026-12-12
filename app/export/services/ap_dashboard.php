@@ -9,16 +9,17 @@ function apDashboard($db, array $filters, bool $useDefaultCurrency): array
     if ($useDefaultCurrency && $currencies !== [] && !in_array('USD', $currencies, true)) {
         $filters['currency'] = $currencies[0];
     }
-    [$scope, $binds] = apInvoiceScope($filters);
+    $approvalTime = apApprovalLogColumns($db)['time'];
+    [$scope, $binds] = apInvoiceScope($filters, $approvalTime);
     $value = $filters['currency'] === 'all' ? 'NULL' : 'SUM(i.TOTAL_AMOUNT)';
     $summary = $db->selectOne('SELECT COUNT(*) AS INVOICE_COUNT, '
         . ($value === 'NULL' ? 'NULL' : "COALESCE({$value}, 0)") . ' AS TOTAL_VALUE,
         COUNT(DISTINCT i.VENDOR_ID) AS VENDOR_COUNT,
         COUNT(CASE WHEN ' . AP_READY . ' THEN 1 END) AS READY_COUNT,
-        COUNT(CASE WHEN ' . AP_EXCEPTIONS . ' THEN 1 END) AS EXCEPTION_COUNT,
+        COUNT(CASE WHEN ' . apQueueCondition('exceptions', $approvalTime) . ' THEN 1 END) AS EXCEPTION_COUNT,
         COUNT(CASE WHEN ' . AP_VENDOR_SETUP . ' THEN 1 END) AS VENDOR_SETUP_COUNT,
         COUNT(CASE WHEN ' . AP_REVIEW . ' THEN 1 END) AS REVIEW_COUNT,
-        COUNT(CASE WHEN ' . AP_AGING . ' THEN 1 END) AS AGING_COUNT,
+        COUNT(CASE WHEN ' . apQueueCondition('aging', $approvalTime) . ' THEN 1 END) AS AGING_COUNT,
         COUNT(CASE WHEN ' . AP_RETRY . ' THEN 1 END) AS RETRY_COUNT' . $scope, $binds);
     $statuses = $db->select('SELECT i.STATUS, COUNT(*) AS INVOICE_COUNT, ' . $value . ' AS TOTAL_VALUE'
         . $scope . ' GROUP BY i.STATUS ORDER BY i.STATUS', $binds);
@@ -60,13 +61,13 @@ function apDashboard($db, array $filters, bool $useDefaultCurrency): array
     $summary['LINE_VALUE'] = $lineValue === 'NULL' ? null : array_sum(array_column($groups, 'TOTAL_VALUE'));
     $cycle = $db->selectOne("WITH matched AS (SELECT i.INVOICE_ID" . $scope . "),
         decisions AS (
-            SELECT al.INVOICE_ID, MAX(al.ACTED_AT) AS APPROVED_AT
+            SELECT al.INVOICE_ID, MAX(al.{$approvalTime}) AS APPROVED_AT
             FROM APPROVAL_LOGS al JOIN matched m ON m.INVOICE_ID = al.INVOICE_ID
             WHERE al.ACTION_TYPE = 'APPROVED' GROUP BY al.INVOICE_ID
         ), cycles AS (
-            SELECT d.INVOICE_ID, d.APPROVED_AT, MAX(al.ACTED_AT) AS SUBMITTED_AT
+            SELECT d.INVOICE_ID, d.APPROVED_AT, MAX(al.{$approvalTime}) AS SUBMITTED_AT
             FROM decisions d JOIN APPROVAL_LOGS al ON al.INVOICE_ID = d.INVOICE_ID
-                AND al.ACTION_TYPE = 'SUBMITTED' AND al.ACTED_AT <= d.APPROVED_AT
+                AND al.ACTION_TYPE = 'SUBMITTED' AND al.{$approvalTime} <= d.APPROVED_AT
             GROUP BY d.INVOICE_ID, d.APPROVED_AT
         )
         SELECT COUNT(*) AS TIMED_APPROVALS,
@@ -75,7 +76,7 @@ function apDashboard($db, array $filters, bool $useDefaultCurrency): array
 
     $pages = max(1, (int) ceil((int) $summary['INVOICE_COUNT'] / 15));
     $page = min((int) $filters['page'], $pages);
-    [$sql, $listBinds] = apInvoiceListSql($filters, $page);
+    [$sql, $listBinds] = apInvoiceListSql($filters, $page, $approvalTime);
     return [
         'currency' => $filters['currency'], 'summary' => $summary, 'statuses' => $statuses,
         'workflow' => $workflow, 'currencyMix' => $currencyMix, 'cycle' => $cycle,

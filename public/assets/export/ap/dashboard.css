@@ -21,16 +21,9 @@
 .ap .ap-actions input, .ap .ap-actions select { width: auto; max-width: 100%; }
 .ap-heading { align-items: flex-end; margin: 1.65rem 0 1rem; }
 .ap-heading p { margin-top: .35rem; }
-.ap .ap-eyebrow, .ap-workflow > p {
+.ap .ap-eyebrow {
   font-size: .69rem; letter-spacing: .13em; text-transform: uppercase; font-weight: 750;
 }
-.ap-workflow ol { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .45rem 0 0; padding: 0; list-style: none; counter-reset: workflow; }
-.ap-workflow li { display: flex; align-items: center; gap: .45rem; flex: 1 1 auto; color: var(--ap-muted); font-size: .76rem; font-weight: 650; }
-.ap-workflow li::before { counter-increment: workflow; content: counter(workflow, decimal-leading-zero); border: 1px solid var(--ap-line);
-  border-radius: 50%; min-width: 1.5rem; text-align: center; font-size: .64rem; line-height: 1.35rem; }
-.ap-workflow li:not(:last-child)::after { content: ""; height: 1px; background: var(--ap-line); flex: 1 1 1rem; }
-.ap-workflow li:last-child { flex: 0 0 auto; color: var(--ap-accent); }
-.ap-workflow li[aria-current]::before { background: var(--ap-wash); }
 .ap button, .ap input, .ap select {
   min-height: 2.35rem; border: 1px solid var(--ap-line); border-radius: .5rem;
   background: #fff; color: var(--ap-ink); font: inherit; font-size: .86rem; padding: .35rem .6rem;
@@ -133,8 +126,5 @@
   .page-shell:has(> #ap-dashboard) { width: calc(100% - 1.4rem); }
   .ap-panel { padding: .75rem; }
   .ap-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ap-workflow ol { gap: .35rem .5rem; }
-  .ap-workflow li { flex: 0 1 auto; }
-  .ap-workflow li::after { display: none; }
   .ap-plot { height: 250px; }
 }

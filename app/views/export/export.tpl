@@ -4,10 +4,6 @@
 {/block}
 {block name='content'}
 <div class="ap" id="ap-dashboard" data-api="{$base_path|escape}/api/index.php/export">
-  <section class="ap-panel ap-workflow" aria-label="Bill workflow">
-    <p>Bill workflow</p>
-    <ol><li>Upload &amp; extract</li><li>Review mapping</li><li>Approval</li><li>Export</li><li aria-current="step">Insights</li></ol>
-  </section>
   <header class="ap-heading ap-row">
     <div><p class="ap-eyebrow">Finance overview</p><h1>Welcome, {$user.display_name|escape}</h1>
       <p class="ap-message" id="ap-message" role="status">Loading bills…</p>

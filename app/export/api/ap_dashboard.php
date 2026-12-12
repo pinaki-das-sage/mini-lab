@@ -38,7 +38,9 @@ function intelliFlowApDashboardApi(array $user, string $method, string $operatio
             ORDER BY CASE WHEN CURRENCY_CODE = 'USD' THEN 0 ELSE 1 END, CURRENCY_CODE FETCH FIRST 1 ROW ONLY");
         $filters['currency'] = $preferred['CODE'] ?? $filters['currency'];
     }
-    [$sql, $binds] = apInvoiceListSql($filters);
+    $approvalTime = in_array($filters['flag'], ['aging', 'exceptions'], true)
+        ? apApprovalLogColumns($db)['time'] : null;
+    [$sql, $binds] = apInvoiceListSql($filters, null, $approvalTime);
     $rows = $db->select($sql . ' FETCH FIRST 50001 ROWS ONLY', $binds);
     if (count($rows) > 50000) {
         apiReply(422, ['error' => 'CSV is limited to 50,000 invoices. Narrow the filters and try again.']);

@@ -8,7 +8,7 @@ final class ApFixture
 {
     private PDO $pdo;
 
-    public function __construct()
+    public function __construct(bool $modifiedApprovalColumns = false)
     {
         $this->pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $this->pdo->sqliteCreateFunction('TO_CHAR', static fn(?string $value, string $format): ?string =>
@@ -65,6 +65,10 @@ WITH RECURSIVE n(id) AS (SELECT 6 UNION ALL SELECT id + 1 FROM n WHERE id < 22)
 INSERT INTO INVOICES
 SELECT id, 2, printf('INV-%03d', id), NULL, NULL, '2025-03-01', NULL, 'USD', 'DRAFT', 0, 0, 0, NULL, NULL FROM n;
 SQL);
+        if ($modifiedApprovalColumns) {
+            $this->pdo->exec('ALTER TABLE APPROVAL_LOGS RENAME COLUMN ACTED_AT TO MODIFIED_AT');
+            $this->pdo->exec('ALTER TABLE APPROVAL_LOGS RENAME COLUMN ACTED_BY TO MODIFIED_BY');
+        }
         $password = password_hash('dashboard-test', PASSWORD_DEFAULT);
         $this->pdo->prepare("INSERT INTO APP_USERS VALUES
             (1, 'admin', 'Administrator', :password, 'admin', 'Y'),
@@ -73,6 +77,10 @@ SQL);
 
     public function select(string $sql, array $params = []): array
     {
+        if (str_contains($sql, 'FROM USER_TAB_COLUMNS')) {
+            return $this->pdo->query("SELECT name AS COLUMN_NAME FROM pragma_table_info('APPROVAL_LOGS')")
+                ->fetchAll(PDO::FETCH_ASSOC);
+        }
         $sql = str_replace([
             "TO_DATE(:date_from, 'YYYY-MM-DD')",
             "TO_DATE(:date_to, 'YYYY-MM-DD') + 1",
@@ -97,5 +105,5 @@ SQL);
 function intelliFlowDatabase(): ApFixture
 {
     static $db;
-    return $db ??= new ApFixture();
+    return $db ??= new ApFixture(getenv('INTELLIFLOW_TEST_MODIFIED_APPROVAL_COLUMNS') === '1');
 }
