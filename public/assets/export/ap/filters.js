@@ -4,7 +4,7 @@ export const filterKeys = ["q", "from", "to", "currency", "vendor", "gl", "statu
 export const initialState = {
   q: "", from: "", to: "", currency: "", vendor: "", gl: "", status: "", approval: "", flag: "",
   group: "month", sort: "date", direction: "desc", page: 1,
-  engine: "echarts", vendorSort: "value", approvalMode: "count",
+  vendorSort: "value", approvalMode: "count",
 };
 const labels = { q: "Search", from: "From", to: "Through", currency: "Currency", vendor: "Vendor",
   gl: "GL account", status: "Invoice status", approval: "Approval group", flag: "Queue" };

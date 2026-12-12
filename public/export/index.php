@@ -21,7 +21,6 @@ if ($view === 'ap') {
         'user' => $user,
         'title' => 'Accounts Payable',
         'invoice_statuses' => intelliFlowInvoiceStatuses(),
-        'ap_tailwind' => is_file(dirname(__DIR__) . '/assets/export/ap/tailwind.css'),
     ]);
     exit;
 }

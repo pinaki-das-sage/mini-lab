@@ -1,6 +1,0 @@
-@layer utilities;
-@import "tailwindcss/utilities.css" layer(utilities) prefix(ap) source(none);
-@source "../views/export/ap.tpl";
-@theme static {
-  --spacing: 0.25rem;
-}

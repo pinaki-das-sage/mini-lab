@@ -27,9 +27,11 @@
     <label class="chart-choice" for="chart-library">Chart library
       <select id="chart-library">{foreach $chart_libraries as $key => $label}<option value="{$key|escape}" {if $initial_library === $key}selected{/if}>{$label|escape}</option>{/foreach}</select>
     </label>
+    <button type="button" id="load-spend-charts" disabled>Load Charts</button>
     <button type="button" id="refresh-data">Refresh data</button>
   </section>
   <p id="data-status" class="finance-status" role="status">Loading vendor spend...</p>
+  <p id="spend-chart-state" class="finance-status" role="status" hidden></p>
   <section class="finance-metrics" aria-label="Vendor spend overview">
     <article class="finance-metric"><p>Total invoice value</p><strong id="metric-total">&mdash;</strong><span>For the selected vendors</span></article>
     <article class="finance-metric"><p>Vendors</p><strong id="metric-vendors">&mdash;</strong><span>With USD invoices</span></article>
@@ -39,19 +41,19 @@
   <div class="finance-chart-grid">
     <section class="finance-panel finance-ranking" aria-labelledby="spend-title">
       <div class="finance-panel-heading"><div><p class="finance-kicker">01 / Ranking</p><h2 id="spend-title">Spend by vendor</h2><p>{if $dashboard_view === 'overview'}Top 5 vendors by invoice value{else}All selected vendors, highest value first{/if}</p></div></div>
-      <div id="vendor-chart" class="finance-chart" data-chart="ranking" role="img" aria-label="Vendor ranking by USD invoice value. Exact values are available in the vendor breakdown." hidden></div>
-      <p id="chart-status" class="finance-status" data-chart-status role="status">Waiting for vendor spend...</p>
+      <div id="vendor-chart" class="finance-chart" data-chart="ranking" role="img" aria-label="Vendor ranking by USD invoice value. Exact values are available in the vendor breakdown."></div>
+      <p id="chart-status" class="finance-status" data-chart-status role="status">Select a library and click Load Charts.</p>
     </section>
     <section class="finance-panel" aria-labelledby="share-title">
       <div class="finance-panel-heading"><div><p class="finance-kicker">02 / Allocation</p><h2 id="share-title">Where the value goes</h2><p>Top 5 vendors and all remaining vendors combined</p></div></div>
-      <div class="finance-chart" data-chart="allocation" role="img" aria-label="Share of invoice value by vendor. Exact values are available in the vendor breakdown." hidden></div>
-      <p class="finance-status" data-chart-status role="status">Waiting for vendor spend...</p>
+      <div class="finance-chart" data-chart="allocation" role="img" aria-label="Share of invoice value by vendor. Exact values are available in the vendor breakdown."></div>
+      <p class="finance-status" data-chart-status role="status">Select a library and click Load Charts.</p>
     </section>
     {if $dashboard_view !== 'overview'}
     <section class="finance-panel finance-concentration" aria-labelledby="concentration-title">
       <div class="finance-panel-heading"><div><p class="finance-kicker">03 / Concentration</p><h2 id="concentration-title">How concentrated is your spend?</h2><p>Cumulative share across vendors ranked by value. The horizontal axis is vendor rank, not time.</p></div></div>
-      <div class="finance-chart" data-chart="concentration" role="img" aria-label="Cumulative percentage of invoice value across ranked vendors. Percentages are listed in the vendor breakdown." hidden></div>
-      <p class="finance-status" data-chart-status role="status">Waiting for vendor spend...</p>
+      <div class="finance-chart" data-chart="concentration" role="img" aria-label="Cumulative percentage of invoice value across ranked vendors. Percentages are listed in the vendor breakdown."></div>
+      <p class="finance-status" data-chart-status role="status">Select a library and click Load Charts.</p>
     </section>
     {/if}
   </div>
@@ -66,7 +68,5 @@
 </div>
 {/block}
 {block name='scripts'}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
 <script type="module" src="{$base_path|escape}/assets/export/export.js"></script>
 {/block}

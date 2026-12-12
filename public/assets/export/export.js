@@ -1,6 +1,6 @@
 import { loadVendorSpend } from "./data-feeder.js";
-import { createSpendChart } from "./export-charts.js";
 import { buildSpendModel } from "./export-chart-model.js";
+import { loadChartLibrary, vendorChartLibraries } from "./chart-loader.js";
 
 const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const root = document.getElementById("export-config");
@@ -10,6 +10,8 @@ const statusFilter = document.getElementById("status-filter");
 const librarySelect = document.getElementById("chart-library");
 const dataStatus = document.getElementById("data-status");
 const refreshButton = document.getElementById("refresh-data");
+const loadButton = document.getElementById("load-spend-charts");
+const chartState = document.getElementById("spend-chart-state");
 const rows = document.getElementById("vendor-spend-rows");
 const widgets = [...document.querySelectorAll("[data-chart]")].map(container => ({
   container, status: container.parentElement.querySelector("[data-chart-status]"), chart: null
@@ -17,6 +19,8 @@ const widgets = [...document.querySelectorAll("[data-chart]")].map(container => 
 let vendors = null;
 let requestId = 0;
 let controller;
+let activeLibrary;
+let loadingLibrary = false;
 
 function showTableMessage(message) {
   rows.replaceChildren();
@@ -25,45 +29,58 @@ function showTableMessage(message) {
   cell.textContent = message;
 }
 
-function clearCharts(message) {
-  widgets.forEach(widget => {
-    if (widget.chart) widget.chart.destroy();
-    widget.chart = null;
-    widget.container.replaceChildren();
-    widget.container.style.height = "";
-    widget.container.hidden = true;
-    widget.status.textContent = message;
-    widget.status.className = "finance-status";
-  });
+function chartMessage(message, error = false) {
+  chartState.hidden = false;
+  chartState.textContent = message;
+  chartState.classList.toggle("finance-status--error", error);
 }
 
-function renderCharts(selected) {
-  clearCharts("No data to chart.");
-  if (!selected.length) return;
-  widgets.forEach(widget => {
-    const { container, status } = widget;
-    if (container.dataset.chart !== "ranking" && !selected.some(item => item.amount > 0)) {
-      status.textContent = "No positive invoice value to calculate shares.";
-      return;
+function selectedVendors() {
+  return vendors.filter(item => vendorFilter.value === "" || item.vendorId === vendorFilter.value);
+}
+
+function renderCharts({ key, createSpendChart }) {
+  const selected = selectedVendors();
+  const staged = [];
+  try {
+    for (const { container } of widgets) {
+      const kind = container.dataset.chart;
+      const next = {};
+      staged.push(next);
+      if (!selected.length) {
+        next.message = "No data to chart.";
+      } else if (kind !== "ranking" && !selected.some(item => item.amount > 0)) {
+        next.message = "No positive invoice value to calculate shares.";
+      } else {
+        next.layer = document.createElement("div");
+        next.layer.className = "finance-chart-layer is-staging";
+        next.layer.inert = true;
+        container.append(next.layer);
+        next.chart = createSpendChart(next.layer, key, selected, { kind, overview });
+        next.message = kind === "ranking"
+          ? "Showing " + (overview ? Math.min(selected.length, 5) : selected.length) + " of " + selected.length + " vendor(s)."
+          : "Based on all " + selected.length + " selected vendor(s).";
+      }
     }
-    container.hidden = false;
-    try {
-      widget.chart = createSpendChart(container, librarySelect.value, selected, { kind: container.dataset.chart, overview });
-      status.textContent = container.dataset.chart === "ranking" ?
-        "Showing " + (overview ? Math.min(selected.length, 5) : selected.length) + " of " + selected.length + " vendor(s)." :
-        "Based on all " + selected.length + " selected vendor(s).";
-    } catch (error) {
-      console.error("Could not display vendor spend chart:", error);
-      container.replaceChildren();
-      container.hidden = true;
-      status.textContent = "Could not display chart: " + error.message;
-      status.className = "finance-status finance-status--error";
+  } catch (error) {
+    staged.forEach(item => { item.chart?.destroy(); item.layer?.remove(); });
+    throw error;
+  }
+  widgets.forEach((widget, index) => {
+    const { chart, layer, message } = staged[index];
+    widget.chart?.destroy();
+    widget.container.replaceChildren(...(layer ? [layer] : []));
+    if (layer) {
+      layer.classList.remove("is-staging");
+      layer.inert = false;
     }
+    widget.chart = chart;
+    widget.status.textContent = message;
   });
 }
 
 function renderDashboard() {
-  const selected = vendors.filter(item => vendorFilter.value === "" || item.vendorId === vendorFilter.value);
+  const selected = selectedVendors();
   const model = buildSpendModel(selected, { overview });
   document.getElementById("metric-total").textContent = currency.format(model.total);
   document.getElementById("metric-vendors").textContent = selected.length;
@@ -78,13 +95,39 @@ function renderDashboard() {
   });
   if (!selected.length) showTableMessage("No USD invoices found for this selection.");
   dataStatus.textContent = selected.length ? "Showing " + selected.length + " vendor(s)." : "No USD invoices found.";
-  renderCharts(selected);
+  if (activeLibrary && !loadingLibrary) {
+    try {
+      renderCharts(activeLibrary);
+    } catch (error) {
+      chartMessage(error.message, true);
+    }
+  }
 }
 
 vendorFilter.addEventListener("change", () => { if (vendors !== null) renderDashboard(); });
-// Switching the consumer uses the already loaded data and never makes another request.
-librarySelect.addEventListener("change", () => {
-  if (vendors !== null) renderCharts(vendors.filter(item => vendorFilter.value === "" || item.vendorId === vendorFilter.value));
+loadButton.addEventListener("click", async () => {
+  if (loadingLibrary || vendors === null) return;
+  const key = librarySelect.value;
+  const library = vendorChartLibraries[key];
+  if (!library) return;
+  loadingLibrary = loadButton.disabled = true;
+  chartMessage("Loading " + library.label + " charts…");
+  try {
+    const [{ createSpendChart }] = await Promise.all([import("./export-charts.js"), loadChartLibrary(library)]);
+    if (vendors === null) {
+      chartMessage("Chart library is ready. Click Load Charts when the data has loaded.");
+      return;
+    }
+    const next = { key, createSpendChart };
+    renderCharts(next);
+    activeLibrary = next;
+    chartMessage("Showing " + library.label + " charts.");
+  } catch (error) {
+    chartMessage(error.message, true);
+  } finally {
+    loadingLibrary = false;
+    loadButton.disabled = vendors === null;
+  }
 });
 statusFilter.addEventListener("change", loadDashboard);
 refreshButton.addEventListener("click", loadDashboard);
@@ -110,7 +153,7 @@ async function loadDashboard() {
     document.getElementById(id).textContent = "\u2014";
   });
   document.getElementById("metric-highest-name").textContent = "For the selected vendors";
-  clearCharts("Loading vendor spend...");
+  loadButton.disabled = true;
   showTableMessage("Loading vendor spend...");
   try {
     const config = JSON.parse(root.dataset.feeder);
@@ -128,11 +171,11 @@ async function loadDashboard() {
     console.error("Could not load vendor spend:", error);
     dataStatus.textContent = "Could not load vendor spend: " + error.message;
     dataStatus.className = "finance-status finance-status--error";
-    clearCharts("Chart not rendered because data could not be loaded.");
     showTableMessage("Vendor spend could not be loaded. Use Refresh data to try again.");
   } finally {
     if (currentRequest === requestId) {
       refreshButton.disabled = false;
+      loadButton.disabled = loadingLibrary || vendors === null;
       root.setAttribute("aria-busy", "false");
     }
   }

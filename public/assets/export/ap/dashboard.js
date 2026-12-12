@@ -19,8 +19,9 @@ let result;
 let request;
 let pendingSearch;
 let csvRequest;
-const chartManager = createChartManager(dashboard.querySelectorAll("[data-widget]"), engine, changeFilters);
-state.engine = engine.value;
+const chartManager = createChartManager(
+  dashboard.querySelectorAll("[data-widget]"), engine, get("load-charts"), get("chart-state"), changeFilters,
+);
 
 async function requestApi(path, signal, csvResponse = false) {
   const response = await fetch(dashboard.dataset.api + path, {
@@ -47,7 +48,7 @@ function setMessage(value, error = false) {
 }
 
 function showCharts() {
-  if (result) chartManager.render(buildChartData(result, state), state.engine, result.trendLimited);
+  if (result) chartManager.update(buildChartData(result, state), result.trendLimited);
 }
 
 function showResults(data) {
@@ -78,7 +79,7 @@ async function load() {
   get("page").textContent = "";
   get("invoices").setAttribute("aria-busy", "true");
   setMessage("Loading Accounts Payable data...");
-  chartManager.clear("Loading...");
+  chartManager.pending();
   renderKpis(get("kpis"), null, state, changeFilters);
   tableMessage(rows, "Loading invoices...");
   try {
@@ -94,7 +95,6 @@ async function load() {
     csv.disabled = previous.disabled = next.disabled = true;
     setMessage(error.message, true);
     tableMessage(rows, "Invoice data could not be loaded. Check your filters or use Refresh.");
-    chartManager.clear("Chart data could not be loaded.");
   } finally {
     if (!signal.aborted) get("invoices").setAttribute("aria-busy", "false");
   }
@@ -124,7 +124,6 @@ form.elements.q.addEventListener("input", event => {
 form.querySelectorAll("[data-days]").forEach(button => button.addEventListener("click", () => changeFilters(quickRange(button.dataset.days))));
 get("clear").addEventListener("click", () => changeFilters(Object.fromEntries(filterKeys.map(key => [key, initialState[key]]))));
 get("refresh").addEventListener("click", () => changeFilters({ q: form.elements.q.value.trim() }));
-engine.addEventListener("change", () => { state.engine = engine.value; showCharts(); });
 get("group").addEventListener("change", event => changeFilters({ group: event.target.value }));
 get("vendor-sort").addEventListener("change", event => { state.vendorSort = event.target.value; showCharts(); });
 get("approval-mode").addEventListener("change", event => { state.approvalMode = event.target.value; showCharts(); });

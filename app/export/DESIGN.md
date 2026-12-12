@@ -3,8 +3,8 @@
 ## Project context and scope
 
 IntelliFlow Hub uses PHP, Oracle OCI8, Smarty and vanilla JavaScript. Master data, ingestion and approvals supply
-records; Export owns read-only analytics and future approved-record payload previews. This change covers vendor-spend
-analytics. It does not implement Intacct delivery or mark invoices exported.
+records; Export owns read-only analytics and future approved-record payload previews. This document describes the
+compact vendor-spend views. See [Accounts Payable reporting](README.md#accounts-payable-reporting) for the full report.
 
 ## Implemented flow
 
@@ -29,9 +29,10 @@ The old `?view=chartjs` URL is an alias for the overview.
 The entry point allowlists the view and enforces export read permission before rendering.
 One Smarty template shares the controls and tables while selecting detail sections and distinct visual styles.
 
-The overview defaults to Chart.js; the detailed studio defaults to ECharts. Both allow dynamic library switching.
-Switching destroys old chart instances and renders from the existing data. Status changes go through the feeder;
-vendor filtering and renderer changes use the current response. Refresh provides recovery after network failure.
+The overview preselects Chart.js and the detailed studio preselects ECharts. **Load Charts** requests the selected
+engine on demand. The loader caches the CDN script for the lifetime of the page. Switching prepares the replacement
+from the existing results before destroying the previous charts. Status changes go through the feeder.
+Vendor filtering uses the current response. Refresh provides recovery after a data request failure.
 Requests use cancellation and a sequence guard so a stale response cannot overwrite a newer filter selection.
 A ResizeObserver updates charts when their container changes size.
 
@@ -102,8 +103,8 @@ The pinned CDN versions remain ECharts 5.6.0 and Chart.js 4.4.8. Adapter lifecyc
    while data volume is modest. Profile the Oracle query before selecting indexes or caches.
 3. Agree on whether finance reviewers want approved-only totals by default. The current default remains all statuses
    and the UI labels the selected status explicitly.
-4. Decide deployment requirements for self-hosting or integrity-pinned chart dependencies. Both libraries currently
-   load on every dashboard to support immediate switching; a future script loader can fetch only the selected engine.
+4. Review CDN availability and integrity requirements when deploying. The application uses version-pinned CDN scripts
+   and fetches only the engine requested through **Load Charts**.
 5. Implement approved-invoice and vendor JSON previews separately from analytics, with validation and no state changes.
    Validate the current Intacct contract before defining payload fields or implementing delivery.
 
