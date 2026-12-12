@@ -29,7 +29,11 @@ paths:
   /approvals/invoices/{invoiceId}/decision:
     $ref: './approvals/approvals.yaml#/decision'
   /export/dashboard:
-    $ref: './export/dashboards.yaml#/dashboard'
+    $ref: './export/ap.yaml#/dashboard'
+  /export/dashboard/csv:
+    $ref: './export/ap.yaml#/csv'
+  /export/invoices/{invoiceId}:
+    $ref: './export/ap.yaml#/invoice'
   /export/vendor-spend:
     $ref: './export/dashboards.yaml#/vendorSpend'
   /export/invoices/{invoiceId}/intacct-preview:

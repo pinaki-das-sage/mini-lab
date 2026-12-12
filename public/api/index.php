@@ -65,6 +65,14 @@ try {
         require_once dirname(__DIR__, 2) . '/app/export/api/vendor_spend.php';
         intelliFlowExportVendorSpendApi($user, $method);
     }
+    if (in_array($path, ['export/dashboard', 'export/dashboard/csv'], true)) {
+        require_once dirname(__DIR__, 2) . '/app/export/api/ap_dashboard.php';
+        intelliFlowApDashboardApi($user, $method, $path === 'export/dashboard' ? 'dashboard' : 'csv');
+    }
+    if (preg_match('#^export/invoices/([^/]+)$#D', $path, $invoicePath)) {
+        require_once dirname(__DIR__, 2) . '/app/export/api/ap_dashboard.php';
+        intelliFlowApDashboardApi($user, $method, 'invoice', $invoicePath[1]);
+    }
     if (!intelliFlowCan($user, 'users', 'read')) { apiReply(403, ['error' => 'Only administrators can manage users.']); }
     if (in_array($method, ['POST', 'PUT', 'DELETE'], true) && !intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
         apiReply(403, ['error' => 'Invalid CSRF token.']);

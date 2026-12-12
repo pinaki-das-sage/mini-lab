@@ -1,0 +1,294 @@
+parameters:
+  from:
+    name: from
+    in: query
+    description: Inclusive start of invoice-date range.
+    schema: {type: string, format: date}
+  to:
+    name: to
+    in: query
+    description: Inclusive end of invoice-date range.
+    schema: {type: string, format: date}
+  currency:
+    name: currency
+    in: query
+    description: One invoice currency. Defaults to USD when present, otherwise the first stored code.
+    schema: {type: string, pattern: '^[A-Z]{3}$'}
+  vendor:
+    name: vendor
+    in: query
+    schema: {type: string, pattern: '^[1-9][0-9]{0,11}$'}
+  gl:
+    name: gl
+    in: query
+    description: Match invoices containing a line with this GL account, or a line with no account.
+    schema: {type: string, pattern: '^(unassigned|[1-9][0-9]{0,11})$'}
+  status:
+    name: status
+    in: query
+    schema:
+      type: string
+      enum: [DRAFT, EXTRACTED, PENDING_REVIEW, PENDING_APPROVAL, APPROVED, REJECTED, EXPORTED, EXPORT_FAILED]
+  approval:
+    name: approval
+    in: query
+    description: Current workflow grouping. OTHER covers all states outside the three listed approval states.
+    schema: {type: string, enum: [PENDING_APPROVAL, APPROVED, REJECTED, OTHER]}
+  q:
+    name: q
+    in: query
+    description: Case-insensitive literal match on invoice number, external reference, source filename, or vendor name. Maximum 400 UTF-8 bytes.
+    schema: {type: string, maxLength: 400}
+  flag:
+    name: flag
+    in: query
+    description: Ready means approved without delivery markers. Exceptions include rejected or export-failed invoices, invoices without lines, and unassigned lines.
+    schema: {type: string, enum: [ready, exceptions]}
+  sort:
+    name: sort
+    in: query
+    schema: {type: string, default: date, enum: [date, number, vendor, status, amount, due]}
+  direction:
+    name: direction
+    in: query
+    schema: {type: string, default: desc, enum: [asc, desc]}
+
+schemas:
+  numeric:
+    description: Oracle numeric value. OCI8 may supply it as a decimal string.
+    type: [number, string]
+  id:
+    type: [integer, string]
+  invoice:
+    type: object
+    required: [INVOICE_ID, INVOICE_NUMBER, VENDOR_NAME, STATUS, TOTAL_AMOUNT, CURRENCY_CODE, INVOICE_DATE, DUE_DATE]
+    properties:
+      INVOICE_ID: {$ref: '#/schemas/id'}
+      INVOICE_NUMBER: {type: string}
+      VENDOR_NAME: {type: string}
+      STATUS: {type: string}
+      TOTAL_AMOUNT: {$ref: '#/schemas/numeric'}
+      CURRENCY_CODE: {type: string}
+      INVOICE_DATE: {type: string, format: date}
+      DUE_DATE: {type: [string, 'null'], format: date}
+  summary:
+    type: object
+    required: [INVOICE_COUNT, TOTAL_VALUE, VENDOR_COUNT, READY_COUNT, EXCEPTION_COUNT, GL_COUNT, LINE_COUNT, LINE_VALUE]
+    properties:
+      INVOICE_COUNT: {$ref: '#/schemas/numeric'}
+      TOTAL_VALUE: {$ref: '#/schemas/numeric'}
+      VENDOR_COUNT: {$ref: '#/schemas/numeric'}
+      READY_COUNT: {$ref: '#/schemas/numeric'}
+      EXCEPTION_COUNT: {$ref: '#/schemas/numeric'}
+      GL_COUNT: {type: integer}
+      LINE_COUNT: {type: number}
+      LINE_VALUE: {type: number}
+  status:
+    type: object
+    required: [STATUS, INVOICE_COUNT, TOTAL_VALUE]
+    properties:
+      STATUS: {type: string}
+      INVOICE_COUNT: {$ref: '#/schemas/numeric'}
+      TOTAL_VALUE: {$ref: '#/schemas/numeric'}
+  trend:
+    type: object
+    required: [PERIOD_START, STATUS, INVOICE_COUNT]
+    properties:
+      PERIOD_START: {type: string, format: date}
+      STATUS: {type: string}
+      INVOICE_COUNT: {$ref: '#/schemas/numeric'}
+  vendor:
+    type: object
+    required: [VENDOR_ID, VENDOR_NAME, INVOICE_COUNT, TOTAL_VALUE]
+    properties:
+      VENDOR_ID: {$ref: '#/schemas/id'}
+      VENDOR_NAME: {type: string}
+      INVOICE_COUNT: {$ref: '#/schemas/numeric'}
+      TOTAL_VALUE: {$ref: '#/schemas/numeric'}
+  account:
+    type: object
+    required: [GL_ACCOUNT_ID, ACCOUNT_NUMBER, ACCOUNT_NAME, LINE_COUNT, TOTAL_VALUE]
+    properties:
+      GL_ACCOUNT_ID: {type: [integer, string, 'null']}
+      ACCOUNT_NUMBER: {type: [string, 'null']}
+      ACCOUNT_NAME: {type: [string, 'null']}
+      LINE_COUNT: {$ref: '#/schemas/numeric'}
+      TOTAL_VALUE: {$ref: '#/schemas/numeric'}
+  options:
+    type: object
+    required: [currencies, vendors, accounts]
+    properties:
+      currencies: {type: array, items: {type: string}}
+      vendors:
+        type: array
+        items:
+          type: object
+          required: [VENDOR_ID, VENDOR_NAME, VENDOR_CODE]
+          properties:
+            VENDOR_ID: {$ref: '#/schemas/id'}
+            VENDOR_NAME: {type: string}
+            VENDOR_CODE: {type: string}
+      accounts:
+        type: array
+        items:
+          type: object
+          required: [GL_ACCOUNT_ID, ACCOUNT_NUMBER, ACCOUNT_NAME]
+          properties:
+            GL_ACCOUNT_ID: {$ref: '#/schemas/id'}
+            ACCOUNT_NUMBER: {type: string}
+            ACCOUNT_NAME: {type: string}
+  detail:
+    type: object
+    required: [invoice, items, history]
+    properties:
+      invoice:
+        allOf:
+          - $ref: '#/schemas/invoice'
+          - type: object
+            required: [EXTERNAL_REFERENCE, SOURCE_FILENAME, SUBTOTAL_AMOUNT, TAX_AMOUNT, INTACCT_BILL_ID, EXPORTED_AT, READY_FOR_EXPORT, HAS_EXCEPTION]
+            properties:
+              EXTERNAL_REFERENCE: {type: [string, 'null']}
+              SOURCE_FILENAME: {type: [string, 'null']}
+              SUBTOTAL_AMOUNT: {$ref: '#/schemas/numeric'}
+              TAX_AMOUNT: {$ref: '#/schemas/numeric'}
+              INTACCT_BILL_ID: {type: [string, 'null']}
+              EXPORTED_AT: {type: [string, 'null']}
+              READY_FOR_EXPORT: {$ref: '#/schemas/numeric'}
+              HAS_EXCEPTION: {$ref: '#/schemas/numeric'}
+      items:
+        type: array
+        items:
+          type: object
+          required: [LINE_NUMBER, DESCRIPTION, QUANTITY, UNIT_PRICE, LINE_AMOUNT, ACCOUNT_NUMBER, ACCOUNT_NAME]
+          properties:
+            LINE_NUMBER: {$ref: '#/schemas/numeric'}
+            DESCRIPTION: {type: string}
+            QUANTITY: {$ref: '#/schemas/numeric'}
+            UNIT_PRICE: {$ref: '#/schemas/numeric'}
+            LINE_AMOUNT: {$ref: '#/schemas/numeric'}
+            ACCOUNT_NUMBER: {type: [string, 'null']}
+            ACCOUNT_NAME: {type: [string, 'null']}
+      history:
+        type: array
+        items:
+          type: object
+          required: [ACTION_TYPE, APPROVAL_LEVEL, ACTED_BY, COMMENTS, ACTED_AT]
+          properties:
+            ACTION_TYPE: {type: string}
+            APPROVAL_LEVEL: {$ref: '#/schemas/numeric'}
+            ACTED_BY: {type: string}
+            COMMENTS: {type: [string, 'null']}
+            ACTED_AT: {type: string}
+
+dashboard:
+  get:
+    tags: [Export]
+    operationId: getInvoiceDashboard
+    summary: Read the Accounts Payable reporting dashboard
+    description: Returns aggregates, filter options and the requested page of 15 matching invoices.
+    x-required-permission: exports.read
+    security: [{sessionCookie: []}]
+    parameters:
+      - $ref: '#/parameters/from'
+      - $ref: '#/parameters/to'
+      - $ref: '#/parameters/currency'
+      - $ref: '#/parameters/vendor'
+      - $ref: '#/parameters/gl'
+      - $ref: '#/parameters/status'
+      - $ref: '#/parameters/approval'
+      - $ref: '#/parameters/q'
+      - $ref: '#/parameters/flag'
+      - $ref: '#/parameters/sort'
+      - $ref: '#/parameters/direction'
+      - name: group
+        in: query
+        schema: {type: string, default: month, enum: [day, week, month]}
+      - name: page
+        in: query
+        schema: {type: integer, minimum: 1, maximum: 999999999, default: 1}
+    responses:
+      '200':
+        description: Single-currency report and invoice results. Trend contains up to 120 periods with invoices.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currency, summary, statuses, trend, trendLimited, vendors, accounts, invoices, page, pages, options]
+              properties:
+                currency: {type: string}
+                summary: {$ref: '#/schemas/summary'}
+                statuses: {type: array, items: {$ref: '#/schemas/status'}}
+                trend: {type: array, items: {$ref: '#/schemas/trend'}}
+                trendLimited: {type: boolean}
+                vendors: {type: array, maxItems: 12, items: {$ref: '#/schemas/vendor'}}
+                accounts: {type: array, maxItems: 12, items: {$ref: '#/schemas/account'}}
+                invoices: {type: array, maxItems: 15, items: {$ref: '#/schemas/invoice'}}
+                page: {type: integer}
+                pages: {type: integer}
+                options: {$ref: '#/schemas/options'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+
+csv:
+  get:
+    tags: [Export]
+    operationId: downloadApInvoicesCsv
+    summary: Download all filtered invoices as CSV
+    x-required-permission: exports.read
+    security: [{sessionCookie: []}]
+    parameters:
+      - $ref: '#/parameters/from'
+      - $ref: '#/parameters/to'
+      - $ref: '#/parameters/currency'
+      - $ref: '#/parameters/vendor'
+      - $ref: '#/parameters/gl'
+      - $ref: '#/parameters/status'
+      - $ref: '#/parameters/approval'
+      - $ref: '#/parameters/q'
+      - $ref: '#/parameters/flag'
+      - $ref: '#/parameters/sort'
+      - $ref: '#/parameters/direction'
+    responses:
+      '200':
+        description: CSV attachment. Empty results return column headers.
+        content:
+          text/csv:
+            schema: {type: string}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '422':
+        description: Invalid filter or more than 50,000 matching invoices.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [error]
+              properties:
+                error: {type: string}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+
+invoice:
+  get:
+    tags: [Export]
+    operationId: getApInvoiceDetail
+    summary: Read invoice metadata, line items, and approval history
+    x-required-permission: exports.read
+    security: [{sessionCookie: []}]
+    parameters:
+      - name: invoiceId
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[1-9][0-9]{0,11}$'}
+    responses:
+      '200':
+        description: Invoice detail with line and approval records when available.
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/detail'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}

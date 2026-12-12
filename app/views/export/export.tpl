@@ -4,6 +4,7 @@
 {block name='content'}
 <div class="finance-dashboard finance-dashboard--{$dashboard_view|escape}" id="export-config" data-view="{$dashboard_view|escape}" data-feeder="{$feeder_config|escape}">
   <nav class="finance-tabs" aria-label="Finance dashboards">
+    <a href="{$base_path|escape}/export/index.php?view=ap">Accounts Payable</a>
     <a href="{$base_path|escape}/export/index.php" {if $dashboard_view === 'overview'}aria-current="page"{/if}>Chart.js overview</a>
     <a href="{$base_path|escape}/export/index.php?view=echarts" {if $dashboard_view === 'echarts'}aria-current="page"{/if}>ECharts studio</a>
   </nav>

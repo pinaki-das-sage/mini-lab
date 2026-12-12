@@ -16,6 +16,15 @@ if (!intelliFlowCan($user, 'exports', 'read')) {
 require_once dirname(__DIR__, 2) . '/app/export/services/vendor_spend.php';
 $dashboardConfig = require dirname(__DIR__, 2) . '/app/export/services/dashboard_config.php';
 $view = $_GET['view'] ?? 'overview';
+if ($view === 'ap') {
+    intelliFlowRender('export/ap.tpl', [
+        'user' => $user,
+        'title' => 'Accounts Payable',
+        'invoice_statuses' => intelliFlowInvoiceStatuses(),
+        'ap_tailwind' => is_file(dirname(__DIR__) . '/assets/export/ap/tailwind.css'),
+    ]);
+    exit;
+}
 // Preserve the old Chart.js URL as an alias for its overview.
 if ($view === 'chartjs') { $view = 'overview'; }
 if (!is_string($view) || !in_array($view, ['overview', 'echarts'], true)) {
