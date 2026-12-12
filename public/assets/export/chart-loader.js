@@ -1,8 +1,3 @@
-export const vendorChartLibraries = {
-  echarts: { label: "Apache ECharts", global: "echarts", url: "https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js" },
-  chartjs: { label: "Chart.js", global: "Chart", url: "https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js" },
-};
-
 const scripts = new Map();
 
 export function loadChartLibrary(library) {

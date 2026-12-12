@@ -173,74 +173,154 @@ def check_http(base):
 
 def check_browser(cdp, base, cookie):
     cdp.call("Network.setCookie", url=base, name=cookie.name, value=cookie.value)
-    # Both smaller reports also defer their CDN scripts.
-    for view in ("overview", "echarts"):
-        cdp.call("Page.navigate", url=f"{base}/export/index.php?view={view}")
-        cdp.wait(f"document.querySelector('#export-config')?.dataset.view === '{view}' && "
-                 "document.querySelector('#load-spend-charts')?.disabled === false")
-        cdp.change("#chart-library", "chartjs")
-        assert not cdp.requests(), cdp.requests()
-    cdp.call("Page.navigate", url=base + "/export/index.php?view=ap")
-    cdp.wait("document.querySelector('#ap-load-charts')?.disabled === false")
-    assert cdp.evaluate("document.querySelectorAll('.ap-chart-placeholder').length") == 4
-    cdp.change("#ap-engine", "d3")
-    cdp.change("select[name=gl]", "1")
-    cdp.wait("document.querySelector('#ap-result-count')?.textContent === '1 invoice'")
-    cdp.change("#ap-engine", "echarts")
-    assert not cdp.requests(), cdp.requests()
-    print("Chromium Network: 0 chart-library requests on startup, selector changes or pre-load filtering.")
+    cdp.call("Page.navigate", url=base + "/export/index.php?view=echarts")
+    cdp.wait("location.search === '' && document.querySelectorAll('[data-chart-engine=echarts]').length === 4")
+    assert cdp.evaluate("document.querySelector('h1').textContent === 'Welcome, Administrator'")
+    assert cdp.evaluate("document.querySelectorAll('#ap-engine').length === 1 && !document.querySelector('#ap-load-charts')")
+    assert len(cdp.requests()) == 1 and "echarts@5.6.0" in cdp.requests()[0], cdp.requests()
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '22 bills'")
+    assert cdp.evaluate("document.querySelectorAll('.ap-kpi').length === 4")
 
+    cdp.change("select[name=gl]", "1")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '2 bills'")
     row = cdp.evaluate("document.querySelector('#ap-rows').innerText")
     dashboard_requests = len(cdp.requests(base + "/api/index.php/export/dashboard?"))
     for index, (engine, url_fragment) in enumerate([
-        ("echarts", "echarts@5.6.0"), ("chartjs", "chart.js@4.4.8"),
-        ("d3", "d3@7.9.0"), ("apexcharts", "apexcharts/3.54.1"),
-    ]):
+        ("chartjs", "chart.js@4.4.8"), ("d3", "d3@7.9.0"), ("apexcharts", "apexcharts/3.54.1"),
+    ], start=2):
         cdp.change("#ap-engine", engine)
-        assert len(cdp.requests()) == index
-        if index:
-            assert cdp.evaluate("document.querySelectorAll('[data-chart-engine]').length") == 4
-        cdp.click("#ap-load-charts")
-        if index:
-            assert cdp.evaluate(f"document.querySelectorAll('[data-chart-engine]:not([data-chart-engine={engine}])').length") == 4
         cdp.wait(f"document.querySelectorAll('[data-chart-engine={engine}]').length === 4")
         assert cdp.evaluate(f"document.querySelectorAll('[data-chart-engine]:not([data-chart-engine={engine}])').length") == 0
-        assert len(cdp.requests()) == index + 1 and url_fragment in cdp.requests()[-1], cdp.requests()
+        assert len(cdp.requests()) == index and url_fragment in cdp.requests()[-1], cdp.requests()
         assert cdp.evaluate("document.querySelector('select[name=gl]').value") == "1"
         assert cdp.evaluate("document.querySelector('#ap-rows').innerText") == row
     assert len(cdp.requests(base + "/api/index.php/export/dashboard?")) == dashboard_requests
-
-    cdp.change("#ap-engine", "echarts")
-    cdp.click("#ap-load-charts")
-    cdp.wait("document.querySelectorAll('[data-chart-engine=echarts]').length === 4")
+    cdp.change("#ap-engine", "d3")
+    cdp.wait("document.querySelectorAll('[data-chart-engine=d3]').length === 4")
     assert len(cdp.requests()) == 4, cdp.requests()
-    cdp.click("#ap-rows button")
-    cdp.wait("document.querySelector('#ap-detail-title').textContent === 'Invoice INV-001'")
+    print("Chromium Network: only the default library loaded initially, and each dropdown switch loaded only its uncached library.")
+
+    cdp.call("Network.emulateNetworkConditions", offline=False, latency=0, downloadThroughput=-1, uploadThroughput=-1)
+
+    def count(text):
+        cdp.wait(f"document.querySelector('#ap-result-count').textContent === {json.dumps(text)}")
+
+    def reset():
+        cdp.click("#ap-clear")
+        count("22 bills")
+        cdp.wait("document.querySelectorAll('[data-chart-engine=d3]').length === 4")
+
+    reset()
+    cdp.change("#ap-period", "30")
+    count("0 bills")
+    assert cdp.evaluate("document.querySelector('input[name=from]').value !== ''")
+    cdp.change("#ap-period", "90")
+    count("0 bills")
+    cdp.change("#ap-period", "quarter")
+    count("0 bills")
+    cdp.change("#ap-period", "custom")
+    assert cdp.evaluate("document.activeElement.name === 'from'")
+    cdp.change("input[name=from]", "2025-05-04")
+    cdp.change("input[name=to]", "2025-05-04")
+    count("1 bill")
+    cdp.change("input[name=to]", "2025-05-03")
+    cdp.wait("document.querySelector('#ap-message').dataset.error === 'true'")
+    cdp.change("input[name=to]", "2025-05-04")
+    count("1 bill")
+    reset()
+
+    cdp.change("select[name=type]", "expense")
+    count("0 bills")
+    assert cdp.evaluate("document.querySelector('#ap-message').textContent === 'No expense documents are recorded.'")
+    cdp.change("select[name=type]", "invoice")
+    count("22 bills")
+    cdp.change("select[name=vendor]", "1")
+    count("3 bills")
+    cdp.change("select[name=gl]", "1")
+    count("2 bills")
+    cdp.change("select[name=currency]", "USD")
+    count("1 bill")
+    cdp.change("select[name=status]", "APPROVED")
+    count("1 bill")
+    cdp.change("#ap-approval-mode", "value")
+    cdp.change("#ap-group", "week")
+    count("1 bill")
+    cdp.change("#ap-group", "day")
+    count("1 bill")
+    cdp.change("#ap-group", "month")
+    count("1 bill")
+    for value in ("value", "name", "count"):
+        cdp.change("#ap-vendor-sort", value)
+        assert cdp.evaluate("document.querySelector('#ap-vendor-sort').value") == value
+    cdp.evaluate("""[...document.querySelectorAll('#ap-chips button')]
+      .find(item => item.getAttribute('aria-label').startsWith('Remove Vendor')).click()""")
+    count("1 bill")
+    assert cdp.evaluate("document.querySelector('select[name=vendor]').value === ''")
+    reset()
+
+    cdp.click("#ap-next")
+    cdp.wait("document.querySelector('#ap-page').textContent === 'Page 2 of 2'")
+    cdp.click("#ap-back")
+    cdp.wait("document.querySelector('#ap-page').textContent === 'Page 1 of 2'")
+    for column in ("number", "vendor", "date", "amount", "status"):
+        cdp.click(f"[data-sort={column}]")
+        count("22 bills")
+        assert cdp.evaluate(f"document.querySelector('[data-sort={column}]').parentElement.hasAttribute('aria-sort')")
+    cdp.evaluate("""(() => {
+      const input = document.querySelector('#ap-search');
+      input.value = 'INV-001';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()""")
+    count("1 bill")
+    cdp.click("#ap-rows [aria-label='View details for INV-001']")
+    cdp.wait("document.querySelector('#ap-detail-title').textContent === 'Bill INV-001'")
+    cdp.wait("document.querySelector('#ap-detail').innerText.includes('Reviewed')")
     cdp.click("#ap-detail button")
-    print("Chromium Network: one request per clicked engine and zero requests when reusing a cached engine.")
+    cdp.wait("!document.querySelector('#ap-detail').open")
+    cdp.click("#ap-csv")
+    cdp.wait("document.querySelector('#ap-message').textContent === 'Filtered CSV downloaded.'")
+    assert "q=INV-001" in cdp.requests(base + "/api/index.php/export/dashboard/csv?")[-1]
+    reset()
+
+    for position, bills in [(2, "1 bill"), (3, "1 bill"), (4, "20 bills"), (1, "22 bills")]:
+        cdp.click(f"#ap-kpis .ap-kpi:nth-child({position})")
+        count(bills)
+    for position, bills in [(1, "0 bills"), (2, "20 bills"), (3, "1 bill"), (4, "1 bill")]:
+        cdp.click(f"#ap-attention button:nth-child({position})")
+        count(bills)
+        reset()
+
+    for widget, label, bills in [
+        ("currency", "EUR", "1 bill"), ("vendor", "Apex Office", "3 bills"),
+        ("approval", "Draft", "17 bills"), ("trend", "2025-03", "17 bills"),
+    ]:
+        cdp.wait("document.querySelectorAll('[data-chart-engine=d3]').length === 4")
+        cdp.evaluate(f"""[...document.querySelectorAll('[data-widget={widget}] .ap-plot [role=button]')]
+          .find(item => item.getAttribute('aria-label').startsWith({json.dumps(label)}))
+          .dispatchEvent(new MouseEvent('click', {{ bubbles: true }}))""")
+        count(bills)
+        reset()
+    print("Chromium: filters, chart cross-filtering, KPI and queue actions, sorting, pagination, details and CSV passed.")
+
     for width in (390, 320):
         cdp.call("Emulation.setDeviceMetricsOverride", width=width, height=900, deviceScaleFactor=1, mobile=False)
-        cdp.wait("document.documentElement.scrollWidth <= innerWidth + 1")
+        try:
+            cdp.wait("document.documentElement.scrollWidth <= innerWidth + 1")
+        except AssertionError as error:
+            sizes = cdp.evaluate("""[...document.querySelectorAll('#ap-dashboard, #ap-dashboard > *')]
+              .map(node => [node.id || node.className, Math.round(node.getBoundingClientRect().right), node.scrollWidth])""")
+            raise AssertionError(f"Overflow at {width}px: {sizes}") from error
 
     cdp.call("Network.setBlockedURLs", urls=["*d3@7.9.0*"])
-    cdp.call("Page.navigate", url=base + "/export/index.php?view=ap&test=blocked")
-    cdp.wait("document.querySelector('#ap-load-charts')?.disabled === false")
-    cdp.click("#ap-load-charts")
-    cdp.wait("document.querySelectorAll('[data-chart-engine=echarts]').length === 4")
+    cdp.call("Page.navigate", url=base + "/export/index.php?test=blocked")
+    cdp.wait("location.search === '?test=blocked' && document.querySelectorAll('[data-chart-engine=echarts]').length === 4")
     cdp.change("#ap-engine", "d3")
-    cdp.click("#ap-load-charts")
     cdp.wait("document.querySelector('#ap-chart-state').dataset.error === 'true'")
     assert cdp.evaluate("document.querySelectorAll('[data-chart-engine=echarts]').length") == 4
-    assert len(cdp.requests()) == 6, cdp.requests()
     cdp.call("Network.setBlockedURLs", urls=[])
-    cdp.click("#ap-load-charts")
+    cdp.change("#ap-engine", "d3")
     cdp.wait("document.querySelectorAll('[data-chart-engine=d3]').length === 4")
-    assert len(cdp.requests()) == 7, cdp.requests()
-    cdp.evaluate("""document.querySelector('[data-widget=vendor] [role=button]')
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }))""")
-    cdp.wait("document.querySelector('select[name=vendor]').value === '1' && "
-             "document.querySelector('#ap-result-count').textContent === '2 invoices'")
-    print("Chromium: failed loads kept the active charts, and retry succeeded.")
+    print("Chromium: failed CDN switch preserved the active engine and retry succeeded.")
 
 
 def main():

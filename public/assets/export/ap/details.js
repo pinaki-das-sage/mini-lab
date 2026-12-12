@@ -12,22 +12,22 @@ export function createInvoiceDetails(dialog, fetchInvoice) {
     request?.abort();
     request = new AbortController();
     const signal = request.signal;
-    title.textContent = "Invoice details";
-    const message = text("p", "Loading invoice details...");
+    title.textContent = "Bill details";
+    const message = text("p", "Loading bill details…");
     message.setAttribute("role", "status");
     content.replaceChildren(message);
     if (!dialog.open) dialog.showModal();
     try {
       const { invoice, items, history } = await fetchInvoice(id, signal);
       if (signal.aborted) return;
-      title.textContent = "Invoice " + invoice.INVOICE_NUMBER;
+      title.textContent = "Bill " + invoice.INVOICE_NUMBER;
       const meta = document.createElement("dl");
       const currency = invoice.CURRENCY_CODE;
       for (const [label, value] of [
-        ["Vendor", invoice.VENDOR_NAME], ["Invoice date", invoice.INVOICE_DATE], ["Due date", invoice.DUE_DATE],
+        ["Vendor", invoice.VENDOR_NAME], ["Bill date", invoice.INVOICE_DATE], ["Due date", invoice.DUE_DATE],
         ["Status", statusLabels[invoice.STATUS]], ["Reference", invoice.EXTERNAL_REFERENCE],
         ["Source document", invoice.SOURCE_FILENAME], ["Subtotal", money(invoice.SUBTOTAL_AMOUNT, currency)],
-        ["Tax", money(invoice.TAX_AMOUNT, currency)], ["Invoice value", money(invoice.TOTAL_AMOUNT, currency)],
+        ["Tax", money(invoice.TAX_AMOUNT, currency)], ["Amount", money(invoice.TOTAL_AMOUNT, currency)],
         ["Ready for export", Number(invoice.READY_FOR_EXPORT) ? "Yes" : "No"],
         ["Attention required", Number(invoice.HAS_EXCEPTION) ? "Yes" : "No"],
         ["Intacct bill ID", invoice.INTACCT_BILL_ID], ["Exported at", invoice.EXPORTED_AT],
@@ -37,7 +37,7 @@ export function createInvoiceDetails(dialog, fetchInvoice) {
         meta.append(field);
       }
       const lines = document.createElement("section");
-      lines.append(text("h3", "Invoice line items"));
+      lines.append(text("h3", "Bill line items"));
       if (items.length) {
         const table = document.createElement("table");
         for (const label of ["Line", "Description", "GL account", "Quantity", "Unit price", "Line value"]) {
@@ -63,7 +63,7 @@ export function createInvoiceDetails(dialog, fetchInvoice) {
         lines.append(scroll);
       } else lines.append(text("p", "No line items recorded."));
       const approvals = document.createElement("section");
-      approvals.append(text("h3", "Approval history"));
+      approvals.append(text("h3", "Activity and comments"));
       if (history.length) {
         const list = document.createElement("ol");
         for (const item of history) {

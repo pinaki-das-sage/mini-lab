@@ -23,33 +23,23 @@ export function renderChart(container, model, select) {
       });
 
     if (kind === "approval") {
-      const radius = Math.min(width / 2, (height - 54) / 2);
-      const group = svg.append("g").attr("transform", "translate(" + width / 2 + "," + (height - 42) / 2 + ")");
+      const legendHeight = Math.ceil(rows.length / 2) * 17;
+      const centerY = (height - legendHeight - 5) / 2;
+      const radius = Math.min(width / 2, centerY);
+      const group = svg.append("g").attr("transform", "translate(" + width / 2 + "," + centerY + ")");
       const arcs = d3.pie().sort(null).value(row => row.value)(rows);
       const arc = d3.arc().innerRadius(radius * .57).outerRadius(radius * .9);
       bind(group.selectAll("path").data(arcs).join("path").attr("d", arc)
         .attr("fill", item => item.data.color).attr("stroke", "#fff").attr("stroke-width", 2),
       item => pointLabel(item.data, format), item => item.data.filter);
       const captions = svg.selectAll(".caption").data(rows).join("g")
-        .attr("transform", (_, index) => "translate(" + ((index % 2) * width / 2 + 6) + "," + (height - 25 + Math.floor(index / 2) * 17) + ")");
+        .attr("transform", (_, index) => "translate(" + ((index % 2) * width / 2 + 6) + "," + (height - legendHeight + 10 + Math.floor(index / 2) * 17) + ")");
       captions.append("circle").attr("r", 4).attr("cy", -4).attr("fill", row => row.color);
       captions.append("text").attr("x", 9).attr("font-size", 10).text(row => row.label);
       return;
     }
-    if (kind === "gl") {
-      const root = d3.hierarchy({ children: rows.filter(row => row.value > 0) }).sum(row => row.value ?? 0);
-      const layout = d3.treemap().size([width, height]).paddingInner(3)(root);
-      const cells = svg.selectAll("svg").data(layout.leaves()).join("svg")
-        .attr("x", node => node.x0).attr("y", node => node.y0)
-        .attr("width", node => node.x1 - node.x0).attr("height", node => node.y1 - node.y0);
-      bind(cells.append("rect").attr("width", "100%").attr("height", "100%").attr("rx", 3)
-        .attr("fill", node => node.data.color), node => pointLabel(node.data, format), node => node.data.filter);
-      cells.append("text").attr("x", 8).attr("y", 17).attr("fill", "#fff").attr("font-size", 11)
-        .attr("pointer-events", "none").text(node => node.data.label);
-      return;
-    }
     const compact = d3.format("~s");
-    if (kind === "vendor") {
+    if (kind === "vendor" || kind === "currency") {
       const margin = Math.min(140, Math.floor(width * .35));
       const axisY = d3.scaleBand().domain(d3.range(rows.length)).range([5, height - 24]).padding(.24);
       const axisX = d3.scaleLinear().domain([0, d3.max(rows, row => row.value) || 1]).nice().range([margin, width - 14]);
@@ -88,7 +78,7 @@ export function renderChart(container, model, select) {
         .attr("x", point => axisX(point.data)).attr("y", point => axisY(point[1]))
         .attr("height", point => axisY(point[0]) - axisY(point[1])).attr("width", axisX.bandwidth()),
       point => rows[point.data].label + " / " + series[key].label + " / " + format(point[1] - point[0]),
-      point => ({ ...rows[point.data].filter, status: series[key].key }));
+      point => rows[point.data].filter);
     });
   }
   draw();

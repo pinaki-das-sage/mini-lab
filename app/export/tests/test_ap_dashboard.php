@@ -21,6 +21,14 @@ checkAp($data['summary']['GL_COUNT'] === 2 && $data['summary']['LINE_VALUE'] ===
 checkAp(count($data['invoices']) === 15 && $data['pages'] === 2, 'Pagination');
 checkAp($dashboard(['page' => '99'])['page'] === 2, 'Page clamps to result count');
 checkAp($dashboard(['currency' => 'EUR'])['summary']['TOTAL_VALUE'] === 800, 'Explicit currency');
+$all = $dashboard(['currency' => 'all']);
+checkAp($all['summary']['INVOICE_COUNT'] === 22 && $all['summary']['TOTAL_VALUE'] === null
+    && array_column($all['currencyMix'], 'TOTAL_VALUE', 'CODE') === ['USD' => 206, 'EUR' => 800], 'Currencies stay separate');
+checkAp($dashboard(['type' => 'invoice'])['summary']['INVOICE_COUNT'] === 21, 'Invoice documents');
+checkAp($dashboard(['type' => 'expense'])['invoices'] === [], 'No invented expense documents');
+checkAp((float) $data['cycle']['MEDIAN_APPROVAL_DAYS'] === 1.0, 'Recorded approval cycle');
+checkAp($dashboard(['flag' => 'aging'])['summary']['INVOICE_COUNT'] === 1, 'Approval aging queue');
+checkAp($dashboard(['flag' => 'retry'])['summary']['INVOICE_COUNT'] === 1, 'Export retry queue');
 checkAp($dashboard(['vendor' => '1'])['summary']['TOTAL_VALUE'] === 126, 'Vendor filter');
 checkAp($dashboard(['gl' => '1'])['summary']['TOTAL_VALUE'] === 110, 'GL filter must not duplicate invoice totals');
 checkAp($dashboard(['gl' => '1'])['summary']['LINE_VALUE'] === 40, 'GL totals include selected lines only');

@@ -1,9 +1,11 @@
-import { loadChartLibrary, vendorChartLibraries } from "../../chart-loader.js";
+import { loadChartLibrary } from "../../chart-loader.js";
 import { pointLabel } from "../chart-data.js";
 
 const engines = {
-  echarts: { ...vendorChartLibraries.echarts, adapter: () => import("./echarts.js") },
-  chartjs: { ...vendorChartLibraries.chartjs, adapter: () => import("./chartjs.js") },
+  echarts: { label: "Apache ECharts", global: "echarts", url: "https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js",
+    adapter: () => import("./echarts.js") },
+  chartjs: { label: "Chart.js", global: "Chart", url: "https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js",
+    adapter: () => import("./chartjs.js") },
   d3: { label: "D3.js", global: "d3", url: "https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js",
     adapter: () => import("./d3.js") },
   apexcharts: { label: "ApexCharts", global: "ApexCharts",
@@ -24,7 +26,7 @@ function filterOptions(container, model, selectFilter) {
     ? model.rows.flatMap((row, index) => model.series
       .filter(series => series.values[index] > 0)
       .map(series => ({ label: row.label + " / " + series.label, value: series.values[index],
-        filter: { ...row.filter, status: series.key } })))
+        filter: row.filter })))
     : model.rows;
   points.forEach((point, index) => select.add(new Option(pointLabel(point, model.format), index + 1)));
   select.addEventListener("change", () => {
@@ -34,7 +36,7 @@ function filterOptions(container, model, selectFilter) {
   container.append(details);
 }
 
-export function createChartManager(widgets, selector, button, status, filter) {
+export function createChartManager(widgets, selector, status, filter) {
   selector.replaceChildren(...Object.entries(engines).map(([key, engine]) => new Option(engine.label, key)));
   const slots = [...widgets].map(widget => ({
     kind: widget.dataset.widget, plot: widget.querySelector(".ap-plot"),
@@ -49,12 +51,11 @@ export function createChartManager(widgets, selector, button, status, filter) {
   let report;
   let rendered;
   let active;
-  let requested;
-  let busy = false;
-
-  function syncButton() {
-    button.disabled = busy || !report || !selector.options.length;
-  }
+  let target;
+  let selection = 0;
+  let drawing = false;
+  let loading = false;
+  let engineError = "";
 
   function setStatus(message, error = false) {
     status.textContent = message;
@@ -63,25 +64,24 @@ export function createChartManager(widgets, selector, button, status, filter) {
 
   function discard(layer) {
     layer?.chart?.destroy();
-    layer?.element.remove();
+    layer?.element?.remove();
   }
 
   async function replace(engine, snapshot) {
     const select = changes => {
       if (rendered === snapshot && report === snapshot && active === engine) filter(changes);
     };
+    const version = selection;
     const staged = await Promise.allSettled(slots.map(async slot => {
       const model = snapshot.models[slot.kind];
-      const hasData = model.rows.length && (slot.kind !== "gl" || model.rows.some(row => row.value > 0));
-      if (!hasData) return { note: "No data to chart for this selection." };
+      if (!model.rows.length) return { note: "No data to chart for this selection." };
       const element = document.createElement("div");
       element.className = "ap-chart-layer ap-chart-staging";
       element.inert = true;
       slot.plot.append(element);
       try {
         const chart = await engine.renderChart(element, model, select);
-        const note = slot.kind === "trend" && snapshot.trendLimited ? "Showing the latest 120 periods with invoices."
-          : slot.kind === "gl" && engine.key === "chartjs" ? "Chart.js displays GL allocations as bars." : "";
+        const note = slot.kind === "trend" && snapshot.trendLimited ? "Showing the latest 120 periods with bills." : "";
         return { element, chart, note };
       } catch (error) {
         element.remove();
@@ -89,9 +89,9 @@ export function createChartManager(widgets, selector, button, status, filter) {
       }
     }));
     const failed = staged.find(result => result.status === "rejected");
-    if (failed || snapshot !== report) {
+    if (failed || snapshot !== report || version !== selection) {
       staged.forEach(result => { if (result.status === "fulfilled") discard(result.value); });
-      if (failed && snapshot === report) throw failed.reason;
+      if (failed && snapshot === report && version === selection) throw failed.reason;
       return;
     }
     slots.forEach((slot, index) => {
@@ -99,7 +99,6 @@ export function createChartManager(widgets, selector, button, status, filter) {
       discard(slot.current);
       slot.current = layer;
       slot.plot.dataset.empty = String(!layer.element);
-      slot.plot.querySelector(".ap-chart-placeholder")?.remove();
       if (layer.element) {
         layer.element.classList.remove("ap-chart-staging");
         layer.element.inert = false;
@@ -111,50 +110,77 @@ export function createChartManager(widgets, selector, button, status, filter) {
     rendered = snapshot;
   }
 
-  async function draw(key) {
-    if (busy || !report) return;
-    busy = true;
-    syncButton();
-    let target = requested ?? active;
-    let failedReport;
+  async function draw() {
+    if (drawing || loading || !target || !report) return;
+    drawing = true;
+    const version = selection;
     try {
-      if (key) {
-        const engine = engines[key];
-        setStatus("Loading " + engine.label + " charts…");
-        const [{ renderChart }] = await Promise.all([engine.adapter(), loadChartLibrary(engine)]);
-        target = requested = { key, label: engine.label, renderChart };
-      }
-      while (report && (target !== active || rendered !== report)) {
+      while (!loading && version === selection && report && (target !== active || rendered !== report)) {
         await replace(target, report);
       }
-      if (target === active) {
-        requested = null;
-        setStatus("Showing " + active.label + " charts.");
+      if (version === selection && target === active) {
+        setStatus(engineError || "Showing " + active.label + " charts.", Boolean(engineError));
       }
     } catch (error) {
-      failedReport = report;
-      requested = null;
-      setStatus((error.message || "Could not render charts.") + (active ? " Still showing " + active.label + "." : ""), true);
+      target = active;
+      if (active) selector.value = active.key;
+      engineError = (error.message || "Could not render charts.") + (active ? " Still showing " + active.label + "." : "");
+      setStatus(engineError, true);
     } finally {
-      busy = false;
-      syncButton();
-      if (active && report && report !== rendered && report !== failedReport) draw();
+      drawing = false;
+      if (version !== selection) draw();
     }
   }
 
-  button.addEventListener("click", () => draw(selector.value));
+  async function choose() {
+    const key = selector.value;
+    const engine = engines[key];
+    if (!engine) return;
+    const version = ++selection;
+    loading = true;
+    engineError = "";
+    setStatus("Loading " + engine.label + " charts…");
+    try {
+      const [{ renderChart }] = await Promise.all([engine.adapter(), loadChartLibrary(engine)]);
+      if (version !== selection) return;
+      target = active?.key === key ? active : { key, label: engine.label, renderChart };
+    } catch (error) {
+      if (version !== selection) return;
+      target = active;
+      if (active) selector.value = active.key;
+      engineError = error.message + (active ? " Still showing " + active.label + "." : "");
+      setStatus(engineError, true);
+    } finally {
+      if (version === selection) {
+        loading = false;
+        draw();
+      }
+    }
+  }
+  selector.addEventListener("change", choose);
+  choose();
 
   return {
     pending() {
       report = null;
       slots.forEach(slot => slot.options.replaceChildren());
-      syncButton();
     },
     update(models, trendLimited) {
       report = { models, trendLimited };
       slots.forEach(slot => filterOptions(slot.options, models[slot.kind], filter));
-      syncButton();
-      if (requested || active) draw();
+      draw();
+    },
+    unavailable() {
+      rendered = null;
+      slots.forEach(slot => {
+        discard(slot.current);
+        slot.current = null;
+        slot.plot.dataset.empty = "true";
+        slot.note.textContent = "Bill data could not be loaded.";
+      });
+    },
+    retry() {
+      if (!target && !loading) choose();
     },
   };
 }

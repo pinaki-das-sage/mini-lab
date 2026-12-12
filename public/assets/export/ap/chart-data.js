@@ -1,15 +1,16 @@
 export const statusLabels = {
   DRAFT: "Draft", EXTRACTED: "Extracted", PENDING_REVIEW: "Pending review",
   PENDING_APPROVAL: "Pending approval", APPROVED: "Approved", REJECTED: "Rejected",
-  EXPORTED: "Exported", EXPORT_FAILED: "Export failed", OTHER: "Other workflow states",
+  EXPORTED: "Exported", EXPORT_FAILED: "Export failed", SUBMITTED: "Submitted for approval",
+  READY: "Ready to export", VENDOR_SETUP: "Vendor setup",
 };
 
 const statusColors = {
-  DRAFT: "#64748b", EXTRACTED: "#397aaf", PENDING_REVIEW: "#8065c0",
-  PENDING_APPROVAL: "#b66c12", APPROVED: "#117e72", REJECTED: "#b44d58",
-  EXPORTED: "#3478b9", EXPORT_FAILED: "#883955", OTHER: "#64748b",
+  DRAFT: "#94a3b8", EXTRACTED: "#799ab1", PENDING_REVIEW: "#d4a04d",
+  PENDING_APPROVAL: "#657ac3", APPROVED: "#69ad92", REJECTED: "#b46c75",
+  EXPORTED: "#469780", EXPORT_FAILED: "#9a5d60",
+  READY: "#69ad92", VENDOR_SETUP: "#b36f79",
 };
-const allocationColors = ["#116e61", "#1c8578", "#3d7ba5", "#6259a0", "#926219", "#5a7192"];
 
 export const number = value => Number(value ?? 0).toLocaleString();
 export const money = (value, currency) => new Intl.NumberFormat(undefined, { style: "currency", currency }).format(Number(value ?? 0));
@@ -36,51 +37,55 @@ function periodLabel(start, group) {
 export function buildChartData(data, state) {
   const format = value => money(value, data.currency);
   const periods = [...new Set(data.trend.map(row => row.PERIOD_START))];
-  const activeStatuses = [...new Set(data.trend.map(row => row.STATUS))];
-  const counts = new Map(data.trend.map(row => [row.PERIOD_START + row.STATUS, Number(row.INVOICE_COUNT)]));
+  const counts = new Map();
+  for (const row of data.trend) {
+    const key = row.PERIOD_START + (["APPROVED", "EXPORTED"].includes(row.STATUS) ? "complete" : "open");
+    counts.set(key, (counts.get(key) ?? 0) + Number(row.INVOICE_COUNT));
+  }
   const trend = {
     kind: "trend",
     rows: periods.map(start => ({ label: periodLabel(start, state.group), filter: {
       from: state.from && state.from > start ? state.from : start,
       to: state.to && state.to < periodEnd(start, state.group) ? state.to : periodEnd(start, state.group),
     } })),
-    series: activeStatuses.map(key => ({
-      key, label: statusLabels[key], color: statusColors[key],
+    series: [["complete", "Completed", "#469780"], ["open", "In progress", "#b6dbd0"]].map(([key, label, color]) => ({
+      key, label, color,
       values: periods.map(start => counts.get(start + key) ?? 0),
     })),
     format: number,
   };
   const vendor = {
-    kind: "vendor", format,
+    kind: "vendor", format: state.vendorSort === "value" ? format : number,
     rows: data.vendors.map(row => ({
-      label: row.VENDOR_NAME, value: Number(row.TOTAL_VALUE), color: "#117e72",
-      filter: { vendor: String(row.VENDOR_ID) }, description: number(row.INVOICE_COUNT) + " invoices",
+      label: row.VENDOR_NAME, value: Number(state.vendorSort === "value" ? row.TOTAL_VALUE : row.INVOICE_COUNT),
+      color: "#70af9c", filter: { vendor: String(row.VENDOR_ID) },
+      description: state.vendorSort === "value" ? number(row.INVOICE_COUNT) + " bills"
+        : data.currency === "all" ? "" : format(row.TOTAL_VALUE),
     })),
   };
   if (state.vendorSort === "name") vendor.rows.sort((a, b) => a.label.localeCompare(b.label));
+  if (state.vendorSort === "value") vendor.rows.sort((a, b) => b.value - a.value || a.label.localeCompare(b.label));
 
-  const groups = { PENDING_APPROVAL: 0, APPROVED: 0, REJECTED: 0, OTHER: 0 };
-  for (const row of data.statuses) {
-    const key = Object.hasOwn(groups, row.STATUS) ? row.STATUS : "OTHER";
-    groups[key] += Number(state.approvalMode === "count" ? row.INVOICE_COUNT : row.TOTAL_VALUE);
-  }
-  const total = Object.values(groups).reduce((sum, value) => sum + value, 0);
+  const groups = data.workflow.map(row => [row.WORKFLOW,
+    Number(state.approvalMode === "count" ? row.INVOICE_COUNT : row.TOTAL_VALUE)]);
+  const total = groups.reduce((sum, [, value]) => sum + value, 0);
   const approval = {
     kind: "approval", format: state.approvalMode === "count" ? number : format,
-    rows: Object.entries(groups).filter(([, value]) => value > 0).map(([key, value]) => ({
-      label: statusLabels[key], value, color: statusColors[key], filter: { approval: key },
+    rows: groups.filter(([, value]) => value > 0).map(([key, value]) => ({
+      label: statusLabels[key], value, color: statusColors[key],
+      filter: key === "READY" ? { flag: "ready", status: "" }
+        : key === "VENDOR_SETUP" ? { flag: "vendor_setup", status: "" } : { status: key },
       description: new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(value / total),
     })),
   };
-  const gl = {
-    kind: "gl", format,
-    rows: data.accounts.map((row, index) => ({
-      label: row.GL_ACCOUNT_ID == null ? "Unassigned" : row.ACCOUNT_NUMBER + " " + row.ACCOUNT_NAME,
-      value: Number(row.TOTAL_VALUE), color: allocationColors[index % allocationColors.length],
-      filter: { gl: String(row.GL_ACCOUNT_ID ?? "unassigned") }, description: number(row.LINE_COUNT) + " lines",
+  const currency = {
+    kind: "currency", format: number,
+    rows: data.currencyMix.map(row => ({
+      label: row.CODE, value: Number(row.INVOICE_COUNT), color: "#9bc9bd",
+      filter: { currency: row.CODE }, description: money(row.TOTAL_VALUE, row.CODE),
     })),
   };
-  return { trend, vendor, approval, gl };
+  return { trend, vendor, approval, currency };
 }
 
 export function pointLabel(point, format) {

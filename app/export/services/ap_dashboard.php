@@ -10,12 +10,25 @@ function apDashboard($db, array $filters, bool $useDefaultCurrency): array
         $filters['currency'] = $currencies[0];
     }
     [$scope, $binds] = apInvoiceScope($filters);
-    $summary = $db->selectOne('SELECT COUNT(*) AS INVOICE_COUNT, COALESCE(SUM(i.TOTAL_AMOUNT), 0) AS TOTAL_VALUE,
+    $value = $filters['currency'] === 'all' ? 'NULL' : 'SUM(i.TOTAL_AMOUNT)';
+    $summary = $db->selectOne('SELECT COUNT(*) AS INVOICE_COUNT, '
+        . ($value === 'NULL' ? 'NULL' : "COALESCE({$value}, 0)") . ' AS TOTAL_VALUE,
         COUNT(DISTINCT i.VENDOR_ID) AS VENDOR_COUNT,
         COUNT(CASE WHEN ' . AP_READY . ' THEN 1 END) AS READY_COUNT,
-        COUNT(CASE WHEN ' . AP_EXCEPTIONS . ' THEN 1 END) AS EXCEPTION_COUNT' . $scope, $binds);
-    $statuses = $db->select('SELECT i.STATUS, COUNT(*) AS INVOICE_COUNT, SUM(i.TOTAL_AMOUNT) AS TOTAL_VALUE'
+        COUNT(CASE WHEN ' . AP_EXCEPTIONS . ' THEN 1 END) AS EXCEPTION_COUNT,
+        COUNT(CASE WHEN ' . AP_VENDOR_SETUP . ' THEN 1 END) AS VENDOR_SETUP_COUNT,
+        COUNT(CASE WHEN ' . AP_REVIEW . ' THEN 1 END) AS REVIEW_COUNT,
+        COUNT(CASE WHEN ' . AP_AGING . ' THEN 1 END) AS AGING_COUNT,
+        COUNT(CASE WHEN ' . AP_RETRY . ' THEN 1 END) AS RETRY_COUNT' . $scope, $binds);
+    $statuses = $db->select('SELECT i.STATUS, COUNT(*) AS INVOICE_COUNT, ' . $value . ' AS TOTAL_VALUE'
         . $scope . ' GROUP BY i.STATUS ORDER BY i.STATUS', $binds);
+    $workflow = $db->select("SELECT WORKFLOW, COUNT(*) AS INVOICE_COUNT, "
+        . ($value === 'NULL' ? 'NULL' : 'SUM(TOTAL_AMOUNT)') . " AS TOTAL_VALUE FROM (
+            SELECT CASE WHEN " . AP_READY . " THEN 'READY' WHEN " . AP_VENDOR_SETUP . " THEN 'VENDOR_SETUP'
+                ELSE i.STATUS END AS WORKFLOW, i.TOTAL_AMOUNT" . $scope . '
+        ) GROUP BY WORKFLOW ORDER BY INVOICE_COUNT DESC, WORKFLOW', $binds);
+    $currencyMix = $db->select('SELECT TRIM(i.CURRENCY_CODE) AS CODE, COUNT(*) AS INVOICE_COUNT,
+        SUM(i.TOTAL_AMOUNT) AS TOTAL_VALUE' . $scope . ' GROUP BY i.CURRENCY_CODE ORDER BY INVOICE_COUNT DESC, CODE', $binds);
     $bucket = ['day' => 'DD', 'week' => 'IW', 'month' => 'MM'][$filters['group']];
     $trend = $db->select("SELECT PERIOD_START, STATUS, INVOICE_COUNT FROM (
         SELECT buckets.*, DENSE_RANK() OVER (ORDER BY PERIOD_START DESC) AS PERIOD_RANK FROM (
@@ -29,27 +42,43 @@ function apDashboard($db, array $filters, bool $useDefaultCurrency): array
     if ($trendLimited) {
         $trend = array_values(array_filter($trend, static fn(array $row): bool => $row['PERIOD_START'] !== $periods[0]));
     }
-    $vendors = $db->select('SELECT i.VENDOR_ID, v.VENDOR_NAME, COUNT(*) AS INVOICE_COUNT, SUM(i.TOTAL_AMOUNT) AS TOTAL_VALUE'
+    $vendors = $db->select('SELECT i.VENDOR_ID, v.VENDOR_NAME, COUNT(*) AS INVOICE_COUNT, ' . $value . ' AS TOTAL_VALUE'
         . $scope . ' GROUP BY i.VENDOR_ID, v.VENDOR_NAME
-        ORDER BY TOTAL_VALUE DESC, v.VENDOR_NAME, i.VENDOR_ID FETCH FIRST 12 ROWS ONLY', $binds);
+        ORDER BY INVOICE_COUNT DESC, v.VENDOR_NAME, i.VENDOR_ID FETCH FIRST 12 ROWS ONLY', $binds);
 
     $lineFilter = $filters['gl'] === '' ? '' : ' WHERE ' . apGlCondition($filters['gl']);
+    $lineValue = $filters['currency'] === 'all' ? 'NULL' : 'SUM(li.LINE_AMOUNT)';
     $groups = $db->select('WITH matched AS (SELECT i.INVOICE_ID' . $scope . ')
         SELECT li.GL_ACCOUNT_ID, g.ACCOUNT_NUMBER, g.ACCOUNT_NAME,
-            COUNT(*) AS LINE_COUNT, SUM(li.LINE_AMOUNT) AS TOTAL_VALUE
+            COUNT(*) AS LINE_COUNT, ' . $lineValue . ' AS TOTAL_VALUE
         FROM matched m JOIN INVOICE_ITEMS li ON li.INVOICE_ID = m.INVOICE_ID
         LEFT JOIN GL_ACCOUNTS g ON g.GL_ACCOUNT_ID = li.GL_ACCOUNT_ID' . $lineFilter . '
         GROUP BY li.GL_ACCOUNT_ID, g.ACCOUNT_NUMBER, g.ACCOUNT_NAME
         ORDER BY TOTAL_VALUE DESC, g.ACCOUNT_NUMBER NULLS LAST, li.GL_ACCOUNT_ID', $binds);
     $summary['GL_COUNT'] = count(array_filter($groups, static fn(array $row): bool => $row['GL_ACCOUNT_ID'] !== null));
     $summary['LINE_COUNT'] = array_sum(array_column($groups, 'LINE_COUNT'));
-    $summary['LINE_VALUE'] = array_sum(array_column($groups, 'TOTAL_VALUE'));
+    $summary['LINE_VALUE'] = $lineValue === 'NULL' ? null : array_sum(array_column($groups, 'TOTAL_VALUE'));
+    $cycle = $db->selectOne("WITH matched AS (SELECT i.INVOICE_ID" . $scope . "),
+        decisions AS (
+            SELECT al.INVOICE_ID, MAX(al.ACTED_AT) AS APPROVED_AT
+            FROM APPROVAL_LOGS al JOIN matched m ON m.INVOICE_ID = al.INVOICE_ID
+            WHERE al.ACTION_TYPE = 'APPROVED' GROUP BY al.INVOICE_ID
+        ), cycles AS (
+            SELECT d.INVOICE_ID, d.APPROVED_AT, MAX(al.ACTED_AT) AS SUBMITTED_AT
+            FROM decisions d JOIN APPROVAL_LOGS al ON al.INVOICE_ID = d.INVOICE_ID
+                AND al.ACTION_TYPE = 'SUBMITTED' AND al.ACTED_AT <= d.APPROVED_AT
+            GROUP BY d.INVOICE_ID, d.APPROVED_AT
+        )
+        SELECT COUNT(*) AS TIMED_APPROVALS,
+            MEDIAN(CAST(APPROVED_AT AS DATE) - CAST(SUBMITTED_AT AS DATE)) AS MEDIAN_APPROVAL_DAYS
+        FROM cycles", $binds);
 
     $pages = max(1, (int) ceil((int) $summary['INVOICE_COUNT'] / 15));
     $page = min((int) $filters['page'], $pages);
     [$sql, $listBinds] = apInvoiceListSql($filters, $page);
     return [
         'currency' => $filters['currency'], 'summary' => $summary, 'statuses' => $statuses,
+        'workflow' => $workflow, 'currencyMix' => $currencyMix, 'cycle' => $cycle,
         'trend' => $trend, 'trendLimited' => $trendLimited, 'vendors' => $vendors, 'accounts' => array_slice($groups, 0, 12),
         'invoices' => $db->select($sql, $listBinds), 'page' => $page, 'pages' => $pages,
         'options' => [

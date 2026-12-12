@@ -21,8 +21,17 @@ final class ApFixture
                 'DD' => $date->format('Y-m-d'),
             };
         });
+        $this->pdo->sqliteCreateAggregate('MEDIAN', static function (?array $values, int $row, float $value): array {
+            $values[] = $value;
+            return $values;
+        }, static function (?array $values): ?float {
+            if (!$values) { return null; }
+            sort($values);
+            $middle = intdiv(count($values), 2);
+            return count($values) % 2 ? $values[$middle] : ($values[$middle - 1] + $values[$middle]) / 2;
+        }, 1);
         $this->pdo->exec(<<<'SQL'
-CREATE TABLE VENDORS (VENDOR_ID INTEGER PRIMARY KEY, VENDOR_NAME TEXT, VENDOR_CODE TEXT);
+CREATE TABLE VENDORS (VENDOR_ID INTEGER PRIMARY KEY, VENDOR_NAME TEXT, VENDOR_CODE TEXT, INTACCT_VENDOR_ID TEXT);
 CREATE TABLE GL_ACCOUNTS (GL_ACCOUNT_ID INTEGER PRIMARY KEY, ACCOUNT_NUMBER TEXT, ACCOUNT_NAME TEXT);
 CREATE TABLE INVOICES (
     INVOICE_ID INTEGER PRIMARY KEY, VENDOR_ID INTEGER, INVOICE_NUMBER TEXT, EXTERNAL_REFERENCE TEXT,
@@ -38,7 +47,7 @@ CREATE TABLE APPROVAL_LOGS (
 );
 CREATE TABLE APP_USERS (USER_ID INTEGER PRIMARY KEY, USERNAME TEXT, DISPLAY_NAME TEXT, PASSWORD_HASH TEXT, USER_ROLE TEXT, IS_ACTIVE TEXT);
 CREATE TABLE APP_USER_PERMISSIONS (USER_ID INTEGER, OBJECT_KEY TEXT, CAN_CREATE TEXT, CAN_READ TEXT, CAN_UPDATE TEXT, CAN_DELETE TEXT);
-INSERT INTO VENDORS VALUES (1, 'Apex Office', 'APEX'), (2, 'Birch Services', 'BIRCH');
+INSERT INTO VENDORS VALUES (1, 'Apex Office', 'APEX', 'V-1'), (2, 'Birch Services', 'BIRCH', NULL);
 INSERT INTO GL_ACCOUNTS VALUES (1, '6100', 'Office supplies'), (2, '6200', 'Professional fees');
 INSERT INTO INVOICES VALUES
     (1, 1, 'INV-001', 'ref-arc', 'bill.pdf', '2025-05-04 15:00:00', '2025-05-30', 'USD', 'APPROVED', 100, 10, 110, NULL, NULL),
@@ -49,7 +58,9 @@ INSERT INTO INVOICES VALUES
 INSERT INTO INVOICE_ITEMS VALUES
     (1, 1, 'Paper', 1, 20, 20, 1), (1, 2, 'Pens', 2, 10, 20, 1), (1, 3, 'Consulting', 1, 60, 60, 2),
     (2, 1, 'Pending allocation', 1, 45, 45, NULL), (3, 1, 'Invoice in EUR', 1, 800, 800, 1);
-INSERT INTO APPROVAL_LOGS VALUES (1, 1, 'APPROVED', 1, 'Reviewer', 'Reviewed', '2025-05-05 12:00:00');
+INSERT INTO APPROVAL_LOGS VALUES (1, 1, 'APPROVED', 1, 'Reviewer', 'Reviewed', '2025-05-05 12:00:00'),
+    (2, 1, 'SUBMITTED', 1, 'Preparer', NULL, '2025-05-04 12:00:00'),
+    (3, 2, 'SUBMITTED', 1, 'Preparer', NULL, '2025-05-05 12:00:00');
 WITH RECURSIVE n(id) AS (SELECT 6 UNION ALL SELECT id + 1 FROM n WHERE id < 22)
 INSERT INTO INVOICES
 SELECT id, 2, printf('INV-%03d', id), NULL, NULL, '2025-03-01', NULL, 'USD', 'DRAFT', 0, 0, 0, NULL, NULL FROM n;
@@ -65,9 +76,12 @@ SQL);
         $sql = str_replace([
             "TO_DATE(:date_from, 'YYYY-MM-DD')",
             "TO_DATE(:date_to, 'YYYY-MM-DD') + 1",
+            "SYSTIMESTAMP - INTERVAL '2' DAY",
+            'CAST(APPROVED_AT AS DATE) - CAST(SUBMITTED_AT AS DATE)',
             'OFFSET :row_offset ROWS FETCH NEXT 15 ROWS ONLY',
             'FETCH FIRST 1 ROW ONLY', 'FETCH FIRST 12 ROWS ONLY', 'FETCH FIRST 50001 ROWS ONLY',
-        ], [':date_from', "DATE(:date_to, '+1 day')", 'LIMIT 15 OFFSET CAST(:row_offset AS INTEGER)',
+        ], [':date_from', "DATE(:date_to, '+1 day')", "DATETIME('now', '-2 days')",
+            'JULIANDAY(APPROVED_AT) - JULIANDAY(SUBMITTED_AT)', 'LIMIT 15 OFFSET CAST(:row_offset AS INTEGER)',
             'LIMIT 1', 'LIMIT 12', 'LIMIT 50001'], $sql);
         $statement = $this->pdo->prepare($sql);
         $statement->execute($params);

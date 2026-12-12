@@ -2,7 +2,7 @@ import { buildChartData, money, number } from "./chart-data.js";
 import { createChartManager } from "./charts/manager.js";
 import { createInvoiceDetails } from "./details.js";
 import { filterKeys, initialState, queryParams, quickRange, syncFilters, updateOptions } from "./filters.js";
-import { renderInvoices, renderKpis, tableMessage } from "./tables.js";
+import { button, renderInsights, renderInvoices, renderKpis, tableMessage } from "./tables.js";
 
 const dashboard = document.querySelector("#ap-dashboard");
 const get = id => dashboard.querySelector("#ap-" + id);
@@ -20,8 +20,11 @@ let request;
 let pendingSearch;
 let csvRequest;
 const chartManager = createChartManager(
-  dashboard.querySelectorAll("[data-widget]"), engine, get("load-charts"), get("chart-state"), changeFilters,
+  dashboard.querySelectorAll("[data-widget]"), engine, get("chart-state"), changeFilters,
 );
+const period = get("period");
+const measure = get("approval-mode");
+const vendorSort = get("vendor-sort");
 
 async function requestApi(path, signal, csvResponse = false) {
   const response = await fetch(dashboard.dataset.api + path, {
@@ -51,19 +54,30 @@ function showCharts() {
   if (result) chartManager.update(buildChartData(result, state), result.trendLimited);
 }
 
+function filterBills(changes) {
+  changeFilters(changes);
+  get("invoice-title").focus();
+}
+
 function showResults(data) {
   updateOptions(form, data.options, state);
   syncFilters(form, chips, state, changeFilters);
-  renderKpis(get("kpis"), data, state, changeFilters);
+  renderKpis(get("kpis"), data, state, filterBills);
+  renderInsights(get("attention"), get("cycle"), data, filterBills);
   renderInvoices(rows, data, openInvoice);
+  get("currency-values").replaceChildren(...data.currencyMix.map(row =>
+    button(row.CODE + " · " + money(row.TOTAL_VALUE, row.CODE), () => changeFilters({ currency: row.CODE }))));
   const total = Number(data.summary.INVOICE_COUNT);
-  get("result-count").textContent = number(total) + (total === 1 ? " invoice" : " invoices");
+  get("result-count").textContent = number(total) + (total === 1 ? " bill" : " bills");
   get("page").textContent = total ? "Page " + number(data.page) + " of " + number(data.pages) : "";
   previous.disabled = data.page <= 1;
   next.disabled = data.page >= data.pages;
   csv.disabled = total === 0;
-  const totals = money(data.summary.LINE_VALUE, data.currency) + " across " + number(data.summary.LINE_COUNT) + " matching lines";
-  setMessage(total ? data.currency + " · " + totals : "No " + data.currency + " invoices match these filters.");
+  const currencies = data.currencyMix.length;
+  const countText = number(total) + (total === 1 ? " bill" : " bills") + " across " + number(currencies)
+    + (currencies === 1 ? " currency" : " currencies");
+  setMessage(total ? countText + (data.currency === "all" ? "" : " · " + money(data.summary.TOTAL_VALUE, data.currency))
+    : state.type === "expense" ? "No expense documents are recorded." : "No bills match these filters.");
   showCharts();
 }
 
@@ -78,10 +92,12 @@ async function load() {
   get("result-count").textContent = "";
   get("page").textContent = "";
   get("invoices").setAttribute("aria-busy", "true");
-  setMessage("Loading Accounts Payable data...");
+  setMessage("Loading bills…");
   chartManager.pending();
-  renderKpis(get("kpis"), null, state, changeFilters);
-  tableMessage(rows, "Loading invoices...");
+  renderKpis(get("kpis"), null, state, filterBills);
+  renderInsights(get("attention"), get("cycle"), null, filterBills);
+  get("currency-values").replaceChildren();
+  tableMessage(rows, "Loading bills…");
   try {
     const data = await requestApi("/dashboard?" + queryParams(state), signal);
     if (signal.aborted) return;
@@ -94,7 +110,8 @@ async function load() {
     result = null;
     csv.disabled = previous.disabled = next.disabled = true;
     setMessage(error.message, true);
-    tableMessage(rows, "Invoice data could not be loaded. Check your filters or use Refresh.");
+    tableMessage(rows, "Bill data could not be loaded. Check your filters or use Refresh.");
+    chartManager.unavailable();
   } finally {
     if (!signal.aborted) get("invoices").setAttribute("aria-busy", "false");
   }
@@ -102,16 +119,39 @@ async function load() {
 
 function changeFilters(changes) {
   Object.assign(state, changes, { page: 1 });
+  if ("from" in changes || "to" in changes) syncPeriod();
+  syncMeasures();
   syncFilters(form, chips, state, changeFilters);
   load();
+}
+
+function syncPeriod() {
+  if (!state.from && !state.to) {
+    period.value = "";
+    return;
+  }
+  period.value = ["30", "90", "quarter"].find(key => {
+    const range = quickRange(key);
+    return state.from === range.from && state.to === range.to;
+  }) ?? "custom";
+}
+
+function syncMeasures() {
+  const allCurrencies = state.currency === "all";
+  measure.querySelector('[value="value"]').disabled = allCurrencies;
+  vendorSort.querySelector('[value="value"]').disabled = allCurrencies;
+  if (allCurrencies && state.approvalMode === "value") state.approvalMode = "count";
+  if (allCurrencies && state.vendorSort === "value") state.vendorSort = "count";
+  measure.value = state.approvalMode;
+  vendorSort.value = state.vendorSort;
 }
 
 form.addEventListener("submit", event => {
   event.preventDefault();
   changeFilters({ q: form.elements.q.value.trim() });
 });
-form.addEventListener("change", event => {
-  if (filterKeys.includes(event.target.name) && event.target.name !== "q") {
+dashboard.addEventListener("change", event => {
+  if (event.target.form === form && filterKeys.includes(event.target.name) && event.target.name !== "q") {
     changeFilters({ [event.target.name]: event.target.value, q: form.elements.q.value.trim() });
   }
 });
@@ -121,12 +161,18 @@ form.elements.q.addEventListener("input", event => {
   csv.disabled = true;
   pendingSearch = setTimeout(() => changeFilters({ q: query }), 280);
 });
-form.querySelectorAll("[data-days]").forEach(button => button.addEventListener("click", () => changeFilters(quickRange(button.dataset.days))));
+period.addEventListener("change", () => {
+  if (period.value === "custom") form.elements.from.focus();
+  else changeFilters(period.value ? quickRange(period.value) : { from: "", to: "" });
+});
 get("clear").addEventListener("click", () => changeFilters(Object.fromEntries(filterKeys.map(key => [key, initialState[key]]))));
-get("refresh").addEventListener("click", () => changeFilters({ q: form.elements.q.value.trim() }));
+get("refresh").addEventListener("click", () => {
+  chartManager.retry();
+  changeFilters({ q: form.elements.q.value.trim() });
+});
 get("group").addEventListener("change", event => changeFilters({ group: event.target.value }));
-get("vendor-sort").addEventListener("change", event => { state.vendorSort = event.target.value; showCharts(); });
-get("approval-mode").addEventListener("change", event => { state.approvalMode = event.target.value; showCharts(); });
+vendorSort.addEventListener("change", event => { state.vendorSort = event.target.value; showCharts(); });
+measure.addEventListener("change", event => { state.approvalMode = event.target.value; showCharts(); });
 previous.addEventListener("click", () => { state.page--; load(); });
 next.addEventListener("click", () => { state.page++; load(); });
 const sortButtons = dashboard.querySelectorAll("[data-sort]");
@@ -168,4 +214,5 @@ csv.addEventListener("click", async () => {
   }
 });
 syncSort();
+syncMeasures();
 load();

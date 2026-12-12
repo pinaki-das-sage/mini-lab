@@ -1,72 +1,132 @@
-{* Finance views share one feeder and chart consumer contract. *}
 {extends file='layout.tpl'}
-{block name='head'}<link rel="stylesheet" href="{$base_path|escape}/assets/export/export.css">{/block}
+{block name='head'}
+  <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/dashboard.css">
+{/block}
 {block name='content'}
-<div class="finance-dashboard finance-dashboard--{$dashboard_view|escape}" id="export-config" data-view="{$dashboard_view|escape}" data-feeder="{$feeder_config|escape}">
-  <nav class="finance-tabs" aria-label="Finance dashboards">
-    <a href="{$base_path|escape}/export/index.php?view=ap">Accounts Payable</a>
-    <a href="{$base_path|escape}/export/index.php" {if $dashboard_view === 'overview'}aria-current="page"{/if}>Chart.js overview</a>
-    <a href="{$base_path|escape}/export/index.php?view=echarts" {if $dashboard_view === 'echarts'}aria-current="page"{/if}>ECharts studio</a>
-  </nav>
-  <div class="finance-intro">
-    <div>
-      <p class="eyebrow">Finance workspace / {if $dashboard_view === 'overview'}At a glance{else}Vendor analytics{/if}</p>
-      <h1>{if $dashboard_view === 'overview'}The spend overview.{else}Explore every vendor.{/if}</h1>
-      <p>{if $dashboard_view === 'overview'}A simple picture of where your invoice value goes.{else}Detailed reports: zoom into rankings, explore allocation and inspect spend concentration.{/if}</p>
+<div class="ap" id="ap-dashboard" data-api="{$base_path|escape}/api/index.php/export">
+  <section class="ap-panel ap-workflow" aria-label="Bill workflow">
+    <p>Bill workflow</p>
+    <ol><li>Upload &amp; extract</li><li>Review mapping</li><li>Approval</li><li>Export</li><li aria-current="step">Insights</li></ol>
+  </section>
+  <header class="ap-heading ap-row">
+    <div><p class="ap-eyebrow">Finance overview</p><h1>Welcome, {$user.display_name|escape}</h1>
+      <p class="ap-message" id="ap-message" role="status">Loading bills…</p>
     </div>
-    <span class="finance-badge">USD invoices &middot; Read only</span>
-  </div>
-  <noscript><p class="notice notice--error">Enable JavaScript to display vendor spend.</p></noscript>
-  <section class="finance-filters" aria-label="Dashboard filters">
-    <label for="vendor-filter">Vendor<select id="vendor-filter" disabled><option value="">All vendors</option></select></label>
-    <label for="status-filter">Bill status
-      <select id="status-filter"><option value="">All statuses</option>
-        {foreach $invoice_statuses as $value => $label}<option value="{$value|escape}">{$label|escape}</option>{/foreach}
+    <div class="ap-actions">
+      <label for="ap-period">Period</label>
+      <select id="ap-period">
+        <option value="">All dates</option><option value="30">Last 30 days</option>
+        <option value="90">Last 90 days</option><option value="quarter">Current quarter</option>
+        <option value="custom">Custom dates</option>
       </select>
-    </label>
-    <label class="chart-choice" for="chart-library">Chart library
-      <select id="chart-library">{foreach $chart_libraries as $key => $label}<option value="{$key|escape}" {if $initial_library === $key}selected{/if}>{$label|escape}</option>{/foreach}</select>
-    </label>
-    <button type="button" id="load-spend-charts" disabled>Load Charts</button>
-    <button type="button" id="refresh-data">Refresh data</button>
+      <button type="button" id="ap-clear">Clear filters</button>
+      <button type="button" id="ap-refresh">Refresh</button>
+    </div>
+  </header>
+
+  <form class="ap-panel ap-filters" id="ap-filters" aria-label="Report filters">
+    <div class="ap-fields">
+      <label>From date<input type="date" name="from" min="0001-01-01" max="9999-12-30"></label>
+      <label>To date<input type="date" name="to" min="0001-01-01" max="9999-12-30"></label>
+      <label><span id="ap-label-currency">Currency</span><select name="currency" aria-labelledby="ap-label-currency"><option value="all">All currencies</option></select></label>
+      <label><span id="ap-label-vendor">Vendor</span><select name="vendor" aria-labelledby="ap-label-vendor"><option value="">All vendors</option></select></label>
+      <label><span id="ap-label-gl">GL account</span><select name="gl" aria-labelledby="ap-label-gl"><option value="">All accounts</option><option value="unassigned">Unassigned</option></select></label>
+      <label><span id="ap-label-type">Type</span><select name="type" aria-labelledby="ap-label-type">
+        <option value="">All documents</option><option value="invoice">Invoice</option><option value="expense">Expense</option>
+      </select></label>
+    </div>
+  </form>
+  <noscript><p class="ap-message">Enable JavaScript to use the dashboard.</p></noscript>
+
+  <section class="ap-kpis" id="ap-kpis" aria-label="Finance overview metrics"></section>
+
+  <section class="ap-analysis" aria-label="Dashboard charts">
+    <div class="ap-row ap-section-heading">
+      <p class="ap-chart-state" id="ap-chart-state" role="status"></p>
+      <div class="ap-actions">
+        <label for="ap-engine">Chart library</label><select id="ap-engine"></select>
+      </div>
+    </div>
+    <div class="ap-chart-grid">
+      <article class="ap-panel ap-chart-card" data-widget="trend">
+        <div class="ap-row"><h3>Processing volume</h3>
+          <label class="ap-sr" for="ap-group">Group by</label>
+          <select id="ap-group"><option value="month">Monthly</option><option value="week">Weekly</option><option value="day">Daily</option></select>
+        </div>
+        <p>Bills dated in each period. Select a bar to filter.</p>
+        <div class="ap-plot"></div><p class="ap-chart-note" role="status"></p><div class="ap-chart-options"></div>
+      </article>
+      <article class="ap-panel ap-chart-card" data-widget="approval">
+        <div class="ap-row"><h3>Workflow status</h3>
+          <label class="ap-sr" for="ap-approval-mode">Measure</label>
+          <select id="ap-approval-mode"><option value="count">Bill count</option><option value="value">Bill value</option></select>
+        </div>
+        <p>Select a status to see its bills. Choose a single currency for bill value.</p>
+        <div class="ap-plot"></div><p class="ap-chart-note" role="status"></p><div class="ap-chart-options"></div>
+      </article>
+      <article class="ap-panel ap-chart-card" data-widget="vendor">
+        <div class="ap-row"><h3>Processed by vendor</h3>
+          <label class="ap-sr" for="ap-vendor-sort">Sort top vendors</label>
+          <select id="ap-vendor-sort"><option value="count">By count</option><option value="value">By value</option><option value="name">By name</option></select>
+        </div>
+        <p>Bill volume for the top 12 vendors. Select a vendor to filter.</p>
+        <div class="ap-plot"></div><p class="ap-chart-note" role="status"></p><div class="ap-chart-options"></div>
+      </article>
+      <article class="ap-panel ap-chart-card" data-widget="currency">
+        <h3>Currency mix</h3><p>Bill count and amount in transaction currency</p>
+        <div class="ap-plot"></div><div class="ap-currency-values" id="ap-currency-values"></div>
+        <p class="ap-chart-note" role="status"></p><div class="ap-chart-options"></div>
+      </article>
+    </div>
   </section>
-  <p id="data-status" class="finance-status" role="status">Loading vendor spend...</p>
-  <p id="spend-chart-state" class="finance-status" role="status" hidden></p>
-  <section class="finance-metrics" aria-label="Vendor spend overview">
-    <article class="finance-metric"><p>Total invoice value</p><strong id="metric-total">&mdash;</strong><span>For the selected vendors</span></article>
-    <article class="finance-metric"><p>Vendors</p><strong id="metric-vendors">&mdash;</strong><span>With USD invoices</span></article>
-    <article class="finance-metric"><p>Average vendor spend</p><strong id="metric-average">&mdash;</strong><span>Per selected vendor</span></article>
-    <article class="finance-metric"><p>Highest vendor spend</p><strong id="metric-highest">&mdash;</strong><span id="metric-highest-name">For the selected vendors</span></article>
+
+  <section class="ap-insights" aria-label="Workflow insights">
+    <article class="ap-panel">
+      <h2>What needs a closer look</h2><p>Suggested next actions from the current queues</p>
+      <div id="ap-attention"></div>
+    </article>
+    <article class="ap-panel">
+      <h2>Cycle time snapshot</h2><p>Time from recorded submission to approval</p>
+      <dl id="ap-cycle"></dl>
+    </article>
   </section>
-  <div class="finance-chart-grid">
-    <section class="finance-panel finance-ranking" aria-labelledby="spend-title">
-      <div class="finance-panel-heading"><div><p class="finance-kicker">01 / Ranking</p><h2 id="spend-title">Spend by vendor</h2><p>{if $dashboard_view === 'overview'}Top 5 vendors by invoice value{else}All selected vendors, highest value first{/if}</p></div></div>
-      <div id="vendor-chart" class="finance-chart" data-chart="ranking" role="img" aria-label="Vendor ranking by USD invoice value. Exact values are available in the vendor breakdown."></div>
-      <p id="chart-status" class="finance-status" data-chart-status role="status">Select a library and click Load Charts.</p>
-    </section>
-    <section class="finance-panel" aria-labelledby="share-title">
-      <div class="finance-panel-heading"><div><p class="finance-kicker">02 / Allocation</p><h2 id="share-title">Where the value goes</h2><p>Top 5 vendors and all remaining vendors combined</p></div></div>
-      <div class="finance-chart" data-chart="allocation" role="img" aria-label="Share of invoice value by vendor. Exact values are available in the vendor breakdown."></div>
-      <p class="finance-status" data-chart-status role="status">Select a library and click Load Charts.</p>
-    </section>
-    {if $dashboard_view !== 'overview'}
-    <section class="finance-panel finance-concentration" aria-labelledby="concentration-title">
-      <div class="finance-panel-heading"><div><p class="finance-kicker">03 / Concentration</p><h2 id="concentration-title">How concentrated is your spend?</h2><p>Cumulative share across vendors ranked by value. The horizontal axis is vendor rank, not time.</p></div></div>
-      <div class="finance-chart" data-chart="concentration" role="img" aria-label="Cumulative percentage of invoice value across ranked vendors. Percentages are listed in the vendor breakdown."></div>
-      <p class="finance-status" data-chart-status role="status">Select a library and click Load Charts.</p>
-    </section>
-    {/if}
-  </div>
-  {if $dashboard_view === 'overview'}<details class="finance-panel finance-table"><summary>View exact vendor values</summary>{else}<section class="finance-panel finance-table" aria-labelledby="data-heading"><div class="finance-panel-heading"><div><h2 id="data-heading">Vendor breakdown</h2><p>All selected vendors, ordered by spend</p></div></div>{/if}
-    <div class="table-wrap"><table>
-      <caption class="sr-only">Invoice totals, share and cumulative share by vendor in USD</caption>
-      <thead><tr><th scope="col">Vendor</th><th scope="col">Vendor ID</th><th scope="col">Invoice value</th><th scope="col">Share</th><th scope="col">Cumulative share</th></tr></thead>
-      <tbody id="vendor-spend-rows"><tr><td colspan="5">Loading vendor spend...</td></tr></tbody>
-    </table></div>
-  {if $dashboard_view === 'overview'}</details>{else}</section>{/if}
-  <p class="finance-footnote">Totals include only USD invoices in the selected status. These views do not export invoices.</p>
+
+  <section class="ap-panel ap-invoices" id="ap-invoices" aria-labelledby="ap-invoice-title">
+    <div class="ap-row"><div><h2 id="ap-invoice-title" tabindex="-1">Recent bills</h2>
+      <p>Open any bill to see its coding, status and activity</p></div>
+      <div class="ap-actions">
+        <label class="ap-sr" for="ap-search">Search bills or vendors</label>
+        <input type="search" id="ap-search" name="q" form="ap-filters" maxlength="100" placeholder="Search bills or vendors">
+        <label class="ap-sr" for="ap-status">Bill status</label>
+        <select id="ap-status" name="status" form="ap-filters"><option value="">All statuses</option>
+          {foreach $invoice_statuses as $value => $label}<option value="{$value|escape}">{$label|escape}</option>{/foreach}
+        </select>
+        <button type="button" class="ap-primary" id="ap-csv" disabled>Export filtered CSV</button>
+      </div>
+    </div>
+    <div class="ap-chips" id="ap-chips" aria-label="Active filters"></div>
+    <p id="ap-result-count"></p>
+    <div class="ap-table-scroll" tabindex="0" role="region" aria-label="Bill results">
+      <table><thead><tr>
+        <th scope="col"><button type="button" data-sort="number">Bill number</button></th>
+        <th scope="col"><button type="button" data-sort="vendor">Vendor</button></th>
+        <th scope="col"><button type="button" data-sort="date">Bill date</button></th>
+        <th scope="col" class="ap-number"><button type="button" data-sort="amount">Amount</button></th>
+        <th scope="col"><button type="button" data-sort="status">Status</button></th>
+        <th scope="col"><span class="ap-sr">Details</span></th>
+      </tr></thead><tbody id="ap-rows"><tr><td colspan="6">Loading bills…</td></tr></tbody></table>
+    </div>
+    <div class="ap-pagination ap-row"><span id="ap-page"></span>
+      <div class="ap-actions"><button type="button" id="ap-back" disabled>Previous</button><button type="button" id="ap-next" disabled>Next</button></div>
+    </div>
+  </section>
+
+  <dialog class="ap-detail" id="ap-detail" aria-labelledby="ap-detail-title">
+    <header class="ap-row"><h2 id="ap-detail-title">Bill details</h2><form method="dialog"><button>Close</button></form></header>
+    <div id="ap-detail-body"></div>
+  </dialog>
 </div>
 {/block}
 {block name='scripts'}
-<script type="module" src="{$base_path|escape}/assets/export/export.js"></script>
+  <script type="module" src="{$base_path|escape}/assets/export/ap/dashboard.js"></script>
 {/block}

@@ -8,10 +8,21 @@ const AP_SORTS = [
     'date' => 'INVOICE_DATE', 'number' => 'INVOICE_NUMBER', 'vendor' => 'VENDOR_NAME',
     'status' => 'STATUS', 'amount' => 'TOTAL_AMOUNT', 'due' => 'DUE_DATE',
 ];
-const AP_READY = "i.STATUS = 'APPROVED' AND i.INTACCT_BILL_ID IS NULL AND i.EXPORTED_AT IS NULL";
-const AP_EXCEPTIONS = "(i.STATUS IN ('REJECTED', 'EXPORT_FAILED') OR
+const AP_APPROVED_UNSENT = "i.STATUS = 'APPROVED' AND i.INTACCT_BILL_ID IS NULL AND i.EXPORTED_AT IS NULL";
+const AP_READY = AP_APPROVED_UNSENT . ' AND v.INTACCT_VENDOR_ID IS NOT NULL';
+const AP_VENDOR_SETUP = AP_APPROVED_UNSENT . ' AND v.INTACCT_VENDOR_ID IS NULL';
+const AP_REVIEW = "(i.STATUS IN ('PENDING_REVIEW', 'REJECTED') OR
     NOT EXISTS (SELECT 1 FROM INVOICE_ITEMS missing WHERE missing.INVOICE_ID = i.INVOICE_ID) OR
     EXISTS (SELECT 1 FROM INVOICE_ITEMS unassigned WHERE unassigned.INVOICE_ID = i.INVOICE_ID AND unassigned.GL_ACCOUNT_ID IS NULL))";
+const AP_AGING = "i.STATUS = 'PENDING_APPROVAL' AND (
+    SELECT MAX(al.ACTED_AT) FROM APPROVAL_LOGS al WHERE al.INVOICE_ID = i.INVOICE_ID AND al.ACTION_TYPE = 'SUBMITTED'
+) < SYSTIMESTAMP - INTERVAL '2' DAY";
+const AP_RETRY = "i.STATUS = 'EXPORT_FAILED'";
+const AP_QUEUES = [
+    'ready' => AP_READY, 'exceptions' => '(' . AP_VENDOR_SETUP . ' OR ' . AP_REVIEW . ' OR ' . AP_AGING . ' OR ' . AP_RETRY . ')',
+    'vendor_setup' => AP_VENDOR_SETUP, 'review' => AP_REVIEW, 'aging' => AP_AGING, 'retry' => AP_RETRY,
+];
+const AP_EXCEPTIONS = AP_QUEUES['exceptions'];
 const AP_INVOICE_COLUMNS = "i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.STATUS, i.TOTAL_AMOUNT,
     TRIM(i.CURRENCY_CODE) AS CURRENCY_CODE, TO_CHAR(i.INVOICE_DATE, 'YYYY-MM-DD') AS INVOICE_DATE,
     TO_CHAR(i.DUE_DATE, 'YYYY-MM-DD') AS DUE_DATE";
@@ -25,7 +36,7 @@ function apFilters(array $input): array
 {
     $defaults = [
         'from' => '', 'to' => '', 'vendor' => '', 'gl' => '', 'status' => '',
-        'approval' => '', 'q' => '', 'flag' => '', 'currency' => 'USD', 'group' => 'month',
+        'approval' => '', 'q' => '', 'flag' => '', 'type' => '', 'currency' => 'USD', 'group' => 'month',
         'sort' => 'date', 'direction' => 'desc', 'page' => '1',
     ];
     $filters = array_replace($defaults, array_intersect_key($input, $defaults));
@@ -55,7 +66,8 @@ function apFilters(array $input): array
     $choices = [
         'status' => ['', ...array_keys(intelliFlowInvoiceStatuses())],
         'approval' => ['', ...AP_APPROVAL_STATES, 'OTHER'],
-        'flag' => ['', 'ready', 'exceptions'], 'group' => ['day', 'week', 'month'],
+        'flag' => ['', ...array_keys(AP_QUEUES)], 'type' => ['', 'invoice', 'expense'],
+        'group' => ['day', 'week', 'month'],
         'sort' => array_keys(AP_SORTS), 'direction' => ['asc', 'desc'],
     ];
     foreach ($choices as $name => $allowed) {
@@ -63,7 +75,7 @@ function apFilters(array $input): array
             throw new InvalidArgumentException("Invalid {$name} selection.");
         }
     }
-    if (!preg_match('/^[A-Z]{3}$/D', $filters['currency'])
+    if (($filters['currency'] !== 'all' && !preg_match('/^[A-Z]{3}$/D', $filters['currency']))
         || !preg_match('/^[1-9][0-9]{0,8}$/D', $filters['page']) || strlen($filters['q']) > 400
         || !preg_match('//u', $filters['q'])) {
         throw new InvalidArgumentException('Invalid currency, page, or search text.');
@@ -78,8 +90,16 @@ function apGlCondition(string $account): string
 
 function apInvoiceScope(array $filters): array
 {
-    $where = ['i.CURRENCY_CODE = :currency'];
-    $binds = ['currency' => $filters['currency']];
+    $where = [];
+    $binds = [];
+    if ($filters['currency'] !== 'all') {
+        $where[] = 'i.CURRENCY_CODE = :currency';
+        $binds['currency'] = $filters['currency'];
+    }
+    if ($filters['type'] === 'expense') {
+        // The current schema stores invoices only. Expense allocations are invoice lines.
+        $where[] = '1 = 0';
+    }
     $conditions = [
         'from' => "i.INVOICE_DATE >= TO_DATE(:date_from, 'YYYY-MM-DD')",
         'to' => "i.INVOICE_DATE < TO_DATE(:date_to, 'YYYY-MM-DD') + 1",
@@ -105,7 +125,7 @@ function apInvoiceScope(array $filters): array
         }
     }
     if ($filters['flag'] !== '') {
-        $where[] = $filters['flag'] === 'ready' ? '(' . AP_READY . ')' : AP_EXCEPTIONS;
+        $where[] = '(' . AP_QUEUES[$filters['flag']] . ')';
     }
     if ($filters['q'] !== '') {
         $where[] = '(INSTR(UPPER(i.INVOICE_NUMBER), UPPER(:search)) > 0
@@ -114,14 +134,19 @@ function apInvoiceScope(array $filters): array
             OR INSTR(UPPER(v.VENDOR_NAME), UPPER(:search)) > 0)';
         $binds['search'] = $filters['q'];
     }
-    return [' FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID WHERE ' . implode(' AND ', $where), $binds];
+    return [' FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID'
+        . ($where === [] ? '' : ' WHERE ' . implode(' AND ', $where)), $binds];
 }
 
 function apInvoiceListSql(array $filters, ?int $page = null): array
 {
     [$scope, $binds] = apInvoiceScope($filters);
     $order = AP_SORTS[$filters['sort']] . ' ' . ($filters['direction'] === 'asc' ? 'ASC' : 'DESC');
-    $sql = 'SELECT ' . AP_INVOICE_COLUMNS . $scope . " ORDER BY {$order} NULLS LAST, i.INVOICE_ID DESC";
+    $currencyOrder = $filters['currency'] === 'all' && $filters['sort'] === 'amount' ? 'CURRENCY_CODE ASC, ' : '';
+    $sql = 'SELECT ' . AP_INVOICE_COLUMNS
+        . ', CASE WHEN ' . AP_READY . ' THEN 1 ELSE 0 END AS READY_FOR_EXPORT'
+        . ', CASE WHEN ' . AP_VENDOR_SETUP . ' THEN 1 ELSE 0 END AS VENDOR_SETUP_REQUIRED'
+        . $scope . " ORDER BY {$currencyOrder}{$order} NULLS LAST, i.INVOICE_ID DESC";
     if ($page !== null) {
         $sql .= ' OFFSET :row_offset ROWS FETCH NEXT 15 ROWS ONLY';
         $binds['row_offset'] = ($page - 1) * 15;

@@ -4,8 +4,7 @@ export async function renderChart(container, model, select) {
   const { rows, series, kind, format } = model;
   const trend = kind === "trend";
   const approval = kind === "approval";
-  const allocation = kind === "gl";
-  const points = allocation ? rows.filter(row => row.value > 0) : rows;
+  const points = rows;
   const compact = new Intl.NumberFormat(undefined, { notation: "compact" });
 
   function selectedPoint(seriesIndex, dataPointIndex) {
@@ -13,14 +12,14 @@ export async function renderChart(container, model, select) {
       const point = rows[dataPointIndex];
       const status = series[seriesIndex];
       return point && status ? { ...point, value: status.values[dataPointIndex],
-        label: point.label + " / " + status.label, filter: { ...point.filter, status: status.key } } : null;
+        label: point.label + " / " + status.label } : null;
     }
     return points[dataPointIndex] ?? (approval ? points[seriesIndex] : null);
   }
 
   const options = {
     chart: {
-      type: approval ? "donut" : allocation ? "treemap" : "bar",
+      type: approval ? "donut" : "bar",
       width: "100%", height: "100%", fontFamily: "system-ui", stacked: trend,
       animations: { enabled: false }, toolbar: { show: false }, redrawOnParentResize: true,
       events: {
@@ -33,10 +32,10 @@ export async function renderChart(container, model, select) {
     colors: trend ? series.map(item => item.color) : points.map(point => point.color),
     series: trend ? series.map(item => ({ name: item.label, data: item.values }))
       : approval ? points.map(point => point.value)
-      : [{ name: allocation ? "Line value" : "Invoice value",
+      : [{ name: "Bills",
         data: points.map(point => ({ x: point.label, y: point.value, fillColor: point.color })) }],
     legend: { show: trend || approval, position: approval ? "bottom" : "top", fontSize: "11px" },
-    dataLabels: { enabled: allocation },
+    dataLabels: { enabled: false },
     tooltip: {
       shared: false, intersect: true,
       custom: ({ seriesIndex, dataPointIndex }) => {
@@ -51,8 +50,6 @@ export async function renderChart(container, model, select) {
 
   if (approval) {
     options.labels = points.map(point => point.label);
-  } else if (allocation) {
-    options.plotOptions = { treemap: { distributed: true, enableShades: false } };
   } else {
     options.plotOptions = { bar: { horizontal: !trend, borderRadius: trend ? 0 : 4 } };
     if (trend) {

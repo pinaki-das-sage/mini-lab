@@ -4,7 +4,6 @@
 # @copyright 2026 Sage Intacct Corporation, All Rights Reserved
 
 from contextlib import closing
-from html import unescape
 import http.cookiejar
 import json
 import os
@@ -87,13 +86,9 @@ def main():
             assert status == 200
             mounted_export_path = '/mini/public/export/index.php'
             status, mounted_export = request(mounted, base, mounted_export_path)
-            assert status == 200 and '/mini/public/assets/export/export.js' in mounted_export
-            assert '/mini/public/assets/export/export.css' in mounted_export
-            feeder_attribute = re.search(r'\bdata-feeder="([^"]+)"', mounted_export)
-            assert feeder_attribute is not None
-            feeder = json.loads(unescape(feeder_attribute.group(1)))
-            assert urllib.parse.urljoin(mounted_export_path, feeder['rest']['url']) == '/mini/public/api/index.php/export/vendor-spend'
-            for filename in ('export.js', 'data-feeder.js', 'export-charts.js', 'export-chart-model.js', 'export.css'):
+            assert status == 200 and '/mini/public/assets/export/ap/dashboard.js' in mounted_export
+            assert 'data-api="/mini/public/api/index.php/export"' in mounted_export
+            for filename in ('ap/dashboard.js', 'ap/dashboard.css', 'ap/charts/manager.js', 'chart-loader.js'):
                 status, asset = request(mounted, base, '/mini/public/assets/export/' + filename)
                 assert status == 200 and asset, filename
             status, login_page = request(browser, base, '/login/index.php')
@@ -138,21 +133,12 @@ def main():
             status, _ = request(admin, base, '/api/index.php/export/vendor-spend', 'POST')
             assert status == 405
             status, page = request(admin, base, '/export/index.php')
-            assert status == 200 and 'The spend overview.' in page and 'Primary navigation' in page
-            assert '/assets/export/export.js' in page and 'vendor-chart' in page and 'chart-library' in page
-            assert '/assets/export/export.css' in page
-            assert 'status-filter' in page and 'PENDING_APPROVAL' in page
-            assert 'data-chart="concentration"' not in page and '<details' in page
-            assert 'value="chartjs" selected' in page
-            for view in ['echarts']:
+            assert status == 200 and 'Finance overview' in page and 'Primary navigation' in page
+            assert '/assets/export/ap/dashboard.js' in page and 'Recent bills' in page
+            assert 'id="ap-engine"' in page and 'PENDING_APPROVAL' in page
+            for view in ['ap', 'overview', 'chartjs', 'echarts']:
                 status, detail_page = request(admin, base, '/export/index.php?view=' + view)
-                assert status == 200 and f'data-view="{view}"' in detail_page
-                assert 'data-chart="concentration"' in detail_page
-                assert f'value="{view}" selected' in detail_page
-            status, overview_alias = request(admin, base, '/export/index.php?view=chartjs')
-            assert status == 200 and 'data-view="overview"' in overview_alias
-            assert 'value="chartjs" selected' in overview_alias
-            assert 'data-chart="concentration"' not in overview_alias
+                assert status == 200 and detail_page == page
             for query in ['view=unknown', 'view[]=echarts']:
                 status, _ = request(admin, base, '/export/index.php?' + query)
                 assert status == 404

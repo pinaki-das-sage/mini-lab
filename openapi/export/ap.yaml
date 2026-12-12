@@ -12,8 +12,13 @@ parameters:
   currency:
     name: currency
     in: query
-    description: One invoice currency. Defaults to USD when present, otherwise the first stored code.
-    schema: {type: string, pattern: '^[A-Z]{3}$'}
+    description: One invoice currency or all. When omitted, defaults to USD when present, otherwise the first stored code.
+    schema: {type: string, pattern: '^(all|[A-Z]{3})$'}
+  type:
+    name: type
+    in: query
+    description: The schema stores invoice documents only. An expense filter yields an empty result.
+    schema: {type: string, enum: [invoice, expense]}
   vendor:
     name: vendor
     in: query
@@ -42,8 +47,8 @@ parameters:
   flag:
     name: flag
     in: query
-    description: Ready means approved without delivery markers. Exceptions include rejected or export-failed invoices, invoices without lines, and unassigned lines.
-    schema: {type: string, enum: [ready, exceptions]}
+    description: Ready means approved with an Intacct vendor ID and without delivery markers. Exceptions combine the vendor setup, review, aging and retry queues.
+    schema: {type: string, enum: [ready, exceptions, vendor_setup, review, aging, retry]}
   sort:
     name: sort
     in: query
@@ -57,6 +62,9 @@ schemas:
   numeric:
     description: Oracle numeric value. OCI8 may supply it as a decimal string.
     type: [number, string]
+  reportValue:
+    description: Aggregate monetary value. Null for aggregates across currencies.
+    type: [number, string, 'null']
   id:
     type: [integer, string]
   invoice:
@@ -71,25 +79,59 @@ schemas:
       CURRENCY_CODE: {type: string}
       INVOICE_DATE: {type: string, format: date}
       DUE_DATE: {type: [string, 'null'], format: date}
+  invoiceRow:
+    allOf:
+      - $ref: '#/schemas/invoice'
+      - type: object
+        required: [READY_FOR_EXPORT, VENDOR_SETUP_REQUIRED]
+        properties:
+          READY_FOR_EXPORT: {$ref: '#/schemas/numeric'}
+          VENDOR_SETUP_REQUIRED: {$ref: '#/schemas/numeric'}
   summary:
     type: object
-    required: [INVOICE_COUNT, TOTAL_VALUE, VENDOR_COUNT, READY_COUNT, EXCEPTION_COUNT, GL_COUNT, LINE_COUNT, LINE_VALUE]
+    required: [INVOICE_COUNT, TOTAL_VALUE, VENDOR_COUNT, READY_COUNT, EXCEPTION_COUNT, GL_COUNT, LINE_COUNT, LINE_VALUE, VENDOR_SETUP_COUNT, REVIEW_COUNT, AGING_COUNT, RETRY_COUNT]
     properties:
       INVOICE_COUNT: {$ref: '#/schemas/numeric'}
-      TOTAL_VALUE: {$ref: '#/schemas/numeric'}
+      TOTAL_VALUE: {$ref: '#/schemas/reportValue'}
       VENDOR_COUNT: {$ref: '#/schemas/numeric'}
       READY_COUNT: {$ref: '#/schemas/numeric'}
       EXCEPTION_COUNT: {$ref: '#/schemas/numeric'}
       GL_COUNT: {type: integer}
       LINE_COUNT: {type: number}
-      LINE_VALUE: {type: number}
+      LINE_VALUE: {type: [number, 'null']}
+      VENDOR_SETUP_COUNT: {$ref: '#/schemas/numeric'}
+      REVIEW_COUNT: {$ref: '#/schemas/numeric'}
+      AGING_COUNT: {$ref: '#/schemas/numeric'}
+      RETRY_COUNT: {$ref: '#/schemas/numeric'}
   status:
     type: object
     required: [STATUS, INVOICE_COUNT, TOTAL_VALUE]
     properties:
       STATUS: {type: string}
       INVOICE_COUNT: {$ref: '#/schemas/numeric'}
+      TOTAL_VALUE: {$ref: '#/schemas/reportValue'}
+  workflow:
+    type: object
+    required: [WORKFLOW, INVOICE_COUNT, TOTAL_VALUE]
+    properties:
+      WORKFLOW: {type: string}
+      INVOICE_COUNT: {$ref: '#/schemas/numeric'}
+      TOTAL_VALUE: {$ref: '#/schemas/reportValue'}
+  currencyMix:
+    type: object
+    required: [CODE, INVOICE_COUNT, TOTAL_VALUE]
+    properties:
+      CODE: {type: string}
+      INVOICE_COUNT: {$ref: '#/schemas/numeric'}
       TOTAL_VALUE: {$ref: '#/schemas/numeric'}
+  cycle:
+    type: object
+    required: [TIMED_APPROVALS, MEDIAN_APPROVAL_DAYS]
+    properties:
+      TIMED_APPROVALS: {$ref: '#/schemas/numeric'}
+      MEDIAN_APPROVAL_DAYS:
+        description: Null when no matching recorded approval follows a recorded submission.
+        type: [number, string, 'null']
   trend:
     type: object
     required: [PERIOD_START, STATUS, INVOICE_COUNT]
@@ -104,7 +146,7 @@ schemas:
       VENDOR_ID: {$ref: '#/schemas/id'}
       VENDOR_NAME: {type: string}
       INVOICE_COUNT: {$ref: '#/schemas/numeric'}
-      TOTAL_VALUE: {$ref: '#/schemas/numeric'}
+      TOTAL_VALUE: {$ref: '#/schemas/reportValue'}
   account:
     type: object
     required: [GL_ACCOUNT_ID, ACCOUNT_NUMBER, ACCOUNT_NAME, LINE_COUNT, TOTAL_VALUE]
@@ -113,7 +155,7 @@ schemas:
       ACCOUNT_NUMBER: {type: [string, 'null']}
       ACCOUNT_NAME: {type: [string, 'null']}
       LINE_COUNT: {$ref: '#/schemas/numeric'}
-      TOTAL_VALUE: {$ref: '#/schemas/numeric'}
+      TOTAL_VALUE: {$ref: '#/schemas/reportValue'}
   options:
     type: object
     required: [currencies, vendors, accounts]
@@ -184,7 +226,7 @@ dashboard:
   get:
     tags: [Export]
     operationId: getInvoiceDashboard
-    summary: Read the Accounts Payable reporting dashboard
+    summary: Read the Finance overview dashboard
     description: Returns aggregates, filter options and the requested page of 15 matching invoices.
     x-required-permission: exports.read
     security: [{sessionCookie: []}]
@@ -192,6 +234,7 @@ dashboard:
       - $ref: '#/parameters/from'
       - $ref: '#/parameters/to'
       - $ref: '#/parameters/currency'
+      - $ref: '#/parameters/type'
       - $ref: '#/parameters/vendor'
       - $ref: '#/parameters/gl'
       - $ref: '#/parameters/status'
@@ -208,21 +251,24 @@ dashboard:
         schema: {type: integer, minimum: 1, maximum: 999999999, default: 1}
     responses:
       '200':
-        description: Single-currency report and invoice results. Trend contains up to 120 periods with invoices.
+        description: Filtered dashboard and invoice results. Trend contains up to 120 periods with invoices. Monetary aggregates in all currencies remain grouped by currency.
         content:
           application/json:
             schema:
               type: object
-              required: [currency, summary, statuses, trend, trendLimited, vendors, accounts, invoices, page, pages, options]
+              required: [currency, summary, statuses, workflow, currencyMix, cycle, trend, trendLimited, vendors, accounts, invoices, page, pages, options]
               properties:
                 currency: {type: string}
                 summary: {$ref: '#/schemas/summary'}
                 statuses: {type: array, items: {$ref: '#/schemas/status'}}
+                workflow: {type: array, items: {$ref: '#/schemas/workflow'}}
+                currencyMix: {type: array, items: {$ref: '#/schemas/currencyMix'}}
+                cycle: {$ref: '#/schemas/cycle'}
                 trend: {type: array, items: {$ref: '#/schemas/trend'}}
                 trendLimited: {type: boolean}
                 vendors: {type: array, maxItems: 12, items: {$ref: '#/schemas/vendor'}}
                 accounts: {type: array, maxItems: 12, items: {$ref: '#/schemas/account'}}
-                invoices: {type: array, maxItems: 15, items: {$ref: '#/schemas/invoice'}}
+                invoices: {type: array, maxItems: 15, items: {$ref: '#/schemas/invoiceRow'}}
                 page: {type: integer}
                 pages: {type: integer}
                 options: {$ref: '#/schemas/options'}
@@ -242,6 +288,7 @@ csv:
       - $ref: '#/parameters/from'
       - $ref: '#/parameters/to'
       - $ref: '#/parameters/currency'
+      - $ref: '#/parameters/type'
       - $ref: '#/parameters/vendor'
       - $ref: '#/parameters/gl'
       - $ref: '#/parameters/status'

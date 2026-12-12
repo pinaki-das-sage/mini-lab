@@ -14,30 +14,18 @@ if (!intelliFlowCan($user, 'exports', 'read')) {
     exit;
 }
 require_once dirname(__DIR__, 2) . '/app/export/services/vendor_spend.php';
-$dashboardConfig = require dirname(__DIR__, 2) . '/app/export/services/dashboard_config.php';
-$view = $_GET['view'] ?? 'overview';
-if ($view === 'ap') {
-    intelliFlowRender('export/ap.tpl', [
-        'user' => $user,
-        'title' => 'Accounts Payable',
-        'invoice_statuses' => intelliFlowInvoiceStatuses(),
-    ]);
+$view = $_GET['view'] ?? null;
+if (in_array($view, ['ap', 'overview', 'chartjs', 'echarts'], true)) {
+    header('Location: ' . intelliFlowUrl('/export/index.php'), true, 302);
     exit;
 }
-// Preserve the old Chart.js URL as an alias for its overview.
-if ($view === 'chartjs') { $view = 'overview'; }
-if (!is_string($view) || !in_array($view, ['overview', 'echarts'], true)) {
+if ($view !== null) {
     http_response_code(404);
     intelliFlowRender('error.tpl', ['title' => 'Page not found', 'user' => $user, 'message' => 'Unknown finance dashboard page.']);
     exit;
 }
-$initialLibrary = $view === 'overview' ? $dashboardConfig['default_library'] : $view;
 intelliFlowRender('export/export.tpl', [
     'user' => $user,
-    'title' => $view === 'overview' ? 'Finance overview' : $dashboardConfig['libraries'][$initialLibrary] . ' analytics',
-    'dashboard_view' => $view,
-    'initial_library' => $initialLibrary,
-    'chart_libraries' => $dashboardConfig['libraries'],
-    'feeder_config' => json_encode(require dirname(__DIR__, 2) . '/app/export/services/data_config.php', JSON_THROW_ON_ERROR),
+    'title' => 'Finance overview',
     'invoice_statuses' => intelliFlowInvoiceStatuses(),
 ]);
