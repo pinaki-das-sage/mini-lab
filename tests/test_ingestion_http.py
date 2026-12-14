@@ -283,7 +283,7 @@ def browser_checks(base, temp):
         page.set_input_files('#file-input', str(files / 'invoice.pdf'))
         page.wait_for_selector('#result:not([hidden])', timeout=20000)
         page.wait_for_function("document.querySelector('[data-step=extract]').classList.contains('is-done')", timeout=20000)
-        raw = page.text_content('#result-text')
+        raw = page.text_content('#result-browser-text')
         assert 'Invoice Number: INV-2026-001' in raw and 'Subtotal: 100.00' in raw, raw
         assert raw.index('ACME OFFICE') < raw.index('Subtotal'), 'Text lines are in reading order.'
         fields = page.text_content('#result-fields')
@@ -302,15 +302,20 @@ def browser_checks(base, temp):
         })()''', timeout=20000)
         assert page.get_attribute('#result-document', 'href').endswith('/document') and not page.is_visible('.preview__status')
         assert page.is_visible('#panel-original') and page.is_hidden('#panel-text')
-        page.click('#tab-text')
-        assert page.is_visible('#result-text') and page.is_hidden('#panel-original')
+        page.click('#tab-browser-text')
+        assert page.is_visible('#result-browser-text') and page.is_hidden('#panel-original')
+        page.click('#tab-json')
+        assert '"contract_version": "1"' in page.text_content('#result-json')
+        page.click('#tab-server-text')
+        assert 'not been run' in page.text_content('#result-server-text')
+        page.click('#tab-browser-text')
         page.click('#tab-original')
         page.wait_for_function("document.querySelectorAll('#upload-rows tr').length >= 3")
         page.screenshot(path=str(Path(os.environ.get('INGESTION_SCREENSHOT_DIR', temp)) / 'ingestion-pdf.png'), full_page=True)
 
         # Without the Tesseract.js files the photo is still stored, with a pointer to the setup guide, and the server is
         # asked to read it instead (here the server fails too, so the photo stays waiting for a reading).
-        assert not fake_tesseract.exists()
+        fake_tesseract.unlink(missing_ok=True)  # the real Tesseract.js is committed; this test copy runs without it
         (temp / 'reader-mode').write_text('error')
         page.set_input_files('#file-input', str(files / 'photo.png'))
         page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('Server re-read failed')", timeout=20000)
@@ -325,7 +330,7 @@ def browser_checks(base, temp):
         page.click('#upload-rows tr:first-child button')
         page.wait_for_selector('#result-read:not([hidden])')
         page.click('#result-read')
-        page.wait_for_function("document.getElementById('result-text').textContent.includes('OCR-77')", timeout=20000)
+        page.wait_for_function("document.getElementById('result-browser-text').textContent.includes('OCR-77')", timeout=20000)
         info = page.text_content('#result-read-info')
         # The earlier failed server attempt is still listed under the browser's reading.
         assert __import__('re').fullmatch(r'Browser: OCR \(Tesseract\.js\) in \d+(\.\d\d)? m?s · 91% confidence\nServer: re-read failed \(.*Could not open the image\.\)\n[\d,]+ characters shown', info), info
@@ -346,14 +351,14 @@ def browser_checks(base, temp):
         page.set_input_files('#file-input', str(files / 'landscape-photo.png'))
         page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('rotated 90')", timeout=20000)
         page.wait_for_function("document.querySelector('[data-step=extract]').classList.contains('is-done')", timeout=20000)
-        assert 'OCR-77' in page.text_content('#result-text') and '91% confidence' in page.text_content('#result-read-info')
+        assert 'OCR-77' in page.text_content('#result-browser-text') and '91% confidence' in page.text_content('#result-read-info')
         assert page.evaluate('window.__ocr.sizes.slice(-2)') == [[30, 40], [30, 40]], page.evaluate('window.__ocr.sizes')
 
         # A blank scan gives no text in the browser, so the server reads the stored original instead.
         page.set_input_files('#file-input', str(files / 'blank-scan.pdf'))
         page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('Reading it on the server instead')", timeout=20000)
         page.wait_for_function("document.querySelector('[data-step=server]').classList.contains('is-done')", timeout=20000)
-        assert 'SRV-9' in page.text_content('#result-text') and 'result is used' in page.text_content('#ingestion-message')
+        assert 'SRV-9' in page.text_content('#result-server-text') and 'result is used' in page.text_content('#ingestion-message')
         assert 'Server: OCR (RapidOCR)' in page.text_content('#result-read-info') and page.is_hidden('#result-server-read')
 
         # A low-confidence browser reading is unclear: the server re-reads it automatically and its better result is used.
@@ -370,10 +375,10 @@ def browser_checks(base, temp):
         (temp / 'reader-mode').write_text('error')
         page.set_input_files('#file-input', str(files / 'photo.png'))
         page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('Server re-read failed')", timeout=20000)
-        assert page.is_visible('#result-server-read') and '0CR-77' in page.text_content('#result-text')
+        assert page.is_visible('#result-server-read') and '0CR-77' in page.text_content('#result-browser-text')
         (temp / 'reader-mode').write_text('good')
         page.click('#result-server-read')
-        page.wait_for_function("document.getElementById('result-text').textContent.includes('SRV-9')", timeout=20000)
+        page.wait_for_function("document.getElementById('result-server-text').textContent.includes('SRV-9')", timeout=20000)
         assert page.is_hidden('#result-server-read') and 'EXTRACTED' in page.text_content('#upload-rows tr:first-child')
         page.evaluate('window.__ocrForceLow = false')
         page.screenshot(path=str(Path(os.environ.get('INGESTION_SCREENSHOT_DIR', temp)) / 'ingestion-ocr.png'), full_page=True)
@@ -391,7 +396,7 @@ def browser_checks(base, temp):
         page.click('#upload-rows tr:first-child button')
         page.wait_for_selector('#result-read:not([hidden])')
         page.click('#result-read')
-        page.wait_for_function("document.getElementById('result-text').textContent.includes('Retry check')", timeout=20000)
+        page.wait_for_function("document.getElementById('result-browser-text').textContent.includes('Retry check')", timeout=20000)
         assert page.is_hidden('#result-read') and 'EXTRACTED' in page.text_content('#upload-rows tr:first-child')
         assert __import__('re').match(r'\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$', page.text_content('#upload-rows tr:first-child td:nth-child(6)')), 'Dates are YYYY-MM-DD HH:MM:SS.'
         page.screenshot(path=str(Path(os.environ.get('INGESTION_SCREENSHOT_DIR', temp)) / 'ingestion-retry.png'), full_page=True)
