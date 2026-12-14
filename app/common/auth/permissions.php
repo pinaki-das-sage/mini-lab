@@ -27,8 +27,8 @@ function intelliFlowActions(): array
 }
 
 /**
- * Approval-level objects are explicit grants: admins get no implicit access to them
- * and must be assigned the flag like any other user. The flag is the 'update' action.
+ * Approval-level objects are the 'update' action. Non-admin users need the flag assigned;
+ * admins pass every level without one.
  */
 function intelliFlowApprovalLevelObjects(): array
 {
@@ -40,7 +40,7 @@ function intelliFlowApprovalLevelAction(): string
     return 'update';
 }
 
-/** Admins manage users and can perform every registered action except approval levels. */
+/** Admins manage users and can perform every registered action, including approving at any level. */
 function intelliFlowCan(array $user, string $object, string $action): bool
 {
     if (($user['active'] ?? false) !== true || !in_array($action, intelliFlowActions(), true)) {
@@ -52,13 +52,13 @@ function intelliFlowCan(array $user, string $object, string $action): bool
     if (!array_key_exists($object, intelliFlowObjects())) {
         return false;
     }
-    if (($user['role'] ?? '') === 'admin' && !in_array($object, intelliFlowApprovalLevelObjects(), true)) {
+    if (($user['role'] ?? '') === 'admin') {
         return true;
     }
     return ($user['permissions'][$object][$action] ?? false) === true;
 }
 
-/** Reads the stored approval-level flag for the user, never the admin role. */
+/** Whether the user may approve or reject at the level: the stored flag, or any active admin. */
 function intelliFlowCanApproveAtLevel(array $user, int $level): bool
 {
     $object = intelliFlowApprovalLevelObjects()[$level] ?? null;

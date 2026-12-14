@@ -7,11 +7,11 @@ Variables: $detail (from approvalInvoiceDetail), $buttons (optional HTML with th
 {assign var='inv' value=$detail.invoice}
 <section class="card invoice-detail">
   <h2>Invoice {$inv.invoice_number|escape}</h2>
-  <p><strong>{$inv.status_text|escape}</strong></p>
-  {if $inv.is_legacy}<div class="notice">Legacy invoice: read-only, not part of the approval workflow.</div>{/if}
+  <p><strong>{$inv.status_label|escape}</strong></p>
+  {if !empty($inv.rejection)}<div class="notice notice--error">Rejected at level {$inv.rejection.level|escape}: {$inv.rejection.reason|escape}</div>{/if}
   <dl class="detail-grid">
     <div><dt>Vendor</dt><dd>{$inv.vendor_name|escape}</dd></div>
-    <div><dt>Created by</dt><dd>{$inv.created_by_name|default:'Unassigned'|escape}</dd></div>
+    <div><dt>Uploaded by</dt><dd>{$inv.created_by_name|default:'—'|escape}</dd></div>
     <div><dt>Invoice date</dt><dd>{$inv.invoice_date|default:''|escape}</dd></div>
     <div><dt>Due date</dt><dd>{$inv.due_date|default:''|escape}</dd></div>
     <div><dt>Currency</dt><dd>{$inv.currency_code|escape}</dd></div>

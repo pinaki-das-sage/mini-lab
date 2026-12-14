@@ -168,16 +168,16 @@ $result = $service->submit($users['alice'], 1);
 approvalsCheck(!$result['ok'] && $result['code'] === 'stale' && logCount($db, 1) === 1, 'A double submit must be refused as stale.');
 seedInvoice($db, 10, 'EXTRACTED', 100.0, null);
 $result = $service->submit($users['alice'], 10);
-approvalsCheck(!$result['ok'] && $result['code'] === 'legacy' && invoiceRow($db, 10)['STATUS'] === 'EXTRACTED' && logCount($db, 10) === 0, 'Legacy invoice must be refused.');
-$result = $service->submit($users['admin'], 10);
-approvalsCheck($result['code'] === 'legacy', 'Admin must not submit a legacy invoice.');
+approvalsCheck($result['ok'] && invoiceRow($db, 10)['STATUS'] === 'PENDING_APPROVAL' && logCount($db, 10) === 1, 'A bill without an uploader must be submittable.');
+seedInvoice($db, 16, 'EXTRACTED', 100.0, 1);
+$result = $service->submit($users['bob'], 16);
+$log = $db->selectOne('SELECT MODIFIED_BY, MODIFIED_BY_USER_ID FROM APPROVAL_LOGS WHERE INVOICE_ID = 16');
+approvalsCheck($result['ok'] && $log['MODIFIED_BY'] === 'bob' && (int) $log['MODIFIED_BY_USER_ID'] === 2, 'A user who did not upload the bill must be able to submit it, logged as themselves.');
+seedInvoice($db, 17, 'EXTRACTED', 100.0, 1);
+approvalsCheck($service->submit($users['admin'], 17)['ok'], 'An admin must be able to submit any bill.');
 seedInvoice($db, 11, 'EXTRACTED', 100.0, 1);
-$result = $service->submit($users['bob'], 11);
-approvalsCheck(!$result['ok'] && $result['code'] === 'not_owner' && invoiceRow($db, 11)['STATUS'] === 'EXTRACTED' && logCount($db, 11) === 0, 'A non-creator must be refused.');
-$result = $service->submit($users['admin'], 11);
-approvalsCheck($result['code'] === 'not_owner', 'Admin who is not the creator must be refused.');
 $result = $service->submit($users['reader'], 11);
-approvalsCheck($result['code'] === 'forbidden', 'A user without invoices update must be refused.');
+approvalsCheck($result['code'] === 'forbidden' && invoiceRow($db, 11)['STATUS'] === 'EXTRACTED' && logCount($db, 11) === 0, 'A user without invoices update must be refused.');
 seedInvoice($db, 12, 'REJECTED', 100.0, 1);
 $result = $service->submit($users['alice'], 12);
 approvalsCheck($result['code'] === 'stale', 'Submit of a REJECTED invoice must be refused (use resubmit).');
@@ -199,6 +199,8 @@ approvalsCheck($result['ok'] && $row['STATUS'] === 'PENDING_APPROVAL' && (int) $
 approvalsCheck(logCount($db, 20) === 3, 'Resubmit must add exactly one log row.');
 seedInvoice($db, 21, 'REJECTED', 900.0, 1, 0, 1);
 approvalsCheck($service->resubmit($users['alice'], 21)['required_levels'] === 2, 'Resubmit must raise required levels when the total exceeds the threshold.');
+seedInvoice($db, 22, 'REJECTED', 100.0, 1, 0, 2);
+approvalsCheck($service->resubmit($users['bob'], 22)['ok'], 'A user who did not upload the bill must be able to resubmit it.');
 
 // A failure while logging rolls the invoice change back.
 seedInvoice($db, 30, 'EXTRACTED', 100.0, 1);
@@ -255,35 +257,64 @@ approvalsCheck(logCount($db, 1) === 0, 'Rejected log events must not insert rows
 $repository->append($users['approver'], 1, 'REJECTED', 1, '  wrong GL  ');
 approvalsCheck($db->selectOne('SELECT COMMENTS FROM APPROVAL_LOGS WHERE INVOICE_ID = 1')['COMMENTS'] === 'wrong GL', 'The rejection reason must be stored trimmed.');
 
-// Owner-only listing, status text and rejection reason.
+// Shared lists: every bill in All bills, only submitted bills with required levels in Waiting approvals.
 $db = approvalDb();
 seedInvoice($db, 10, 'EXTRACTED', 100.0, 1, 0, null, '2026-01-01 00:00:00');
 seedInvoice($db, 11, 'PENDING_APPROVAL', 100.0, 1, 0, 1, '2026-02-01 00:00:00');
-seedInvoice($db, 12, 'PENDING_APPROVAL', 900.0, 1, 1, 2, '2026-03-01 00:00:00');
+seedInvoice($db, 12, 'PARTIALLY_APPROVED', 900.0, 1, 1, 2, '2026-03-01 00:00:00');
 seedInvoice($db, 13, 'REJECTED', 100.0, 1, 0, 2, '2026-04-01 00:00:00');
 seedInvoice($db, 14, 'APPROVED', 100.0, 1, 1, 1, '2026-05-01 00:00:00');
 seedInvoice($db, 20, 'EXTRACTED', 100.0, 2);
 seedInvoice($db, 30, 'PENDING_APPROVAL', 100.0, null);
+seedLog($db, 11, 'SUBMITTED', 1, 'alice', 1);
+seedLog($db, 12, 'SUBMITTED', 1, 'alice', 1);
+seedLog($db, 12, 'APPROVED', 1, 'approver', 3);
 seedLog($db, 13, 'SUBMITTED', 1, 'alice', 1);
 seedLog($db, 13, 'REJECTED', 1, 'approver', 3, 'old reason');
 seedLog($db, 13, 'SUBMITTED', 1, 'alice', 1);
 seedLog($db, 13, 'REJECTED', 2, 'approver', 3, 'wrong GL');
 $reader = new ApprovalInvoiceReader($db);
-$list = $reader->listForOwner(1);
-approvalsCheck(array_column($list, 'id') === [14, 13, 12, 11, 10], 'Listing must hold only the owner\'s invoices, newest first.');
-approvalsCheck(array_column($reader->listForOwner(2), 'id') === [20], 'Another user must see only their own invoices.');
-approvalsCheck($reader->listForOwner(5) === [], 'A user without invoices must see none.');
-approvalsCheck(array_column($list, 'status_text') === ['Approved', 'Rejected at level 2: wrong GL', 'Waiting for level 2', 'Waiting for level 1', 'Not submitted'], 'Status texts are wrong.');
-approvalsCheck($list[1]['can_resubmit'] && !$list[1]['can_submit'] && $list[4]['can_submit'] && !$list[0]['can_submit'] && !$list[0]['can_resubmit'], 'Submit and resubmit flags are wrong.');
-approvalsCheck(ApprovalInvoiceReader::statusText('REJECTED', 0, null, null) === 'Rejected', 'Rejected without a log row needs a fallback.');
+$all = $reader->listAll();
+approvalsCheck(array_column($all, 'id') === [14, 13, 12, 11, 30, 20, 10], 'All bills must list every bill, whoever uploaded it, newest update first.');
+approvalsCheck(array_column($all, 'status_label') === ['Approved', 'Rejected', 'Partially approved', 'Submitted', 'Submitted', 'Extracted', 'Extracted'], 'Status labels are wrong.');
+approvalsCheck(array_keys($all[0]) === ['id', 'invoice_number', 'vendor_name', 'invoice_date', 'total_amount', 'currency_code', 'status', 'status_label'], 'All bills rows must not carry uploader or update time.');
+seedInvoice($db, 15, 'APPROVED', 900.0, 1, 2, 2, '2026-06-01 00:00:00');
+seedLog($db, 15, 'SUBMITTED', 1, 'alice', 1);
+seedLog($db, 15, 'APPROVED', 1, 'approver', 3);
+seedLog($db, 15, 'APPROVED', 2, 'bob', 2);
+$waiting = $reader->listWaiting();
+approvalsCheck(array_column($waiting, 'id') === [15, 14, 13, 12, 11, 30], 'Waiting approvals must hold every bill past Extracted and no extracted ones.');
+$byId = array_column($waiting, null, 'id');
+approvalsCheck($byId[15]['stage'] === 'Approved' && $byId[15]['submitted_by'] === 'alice' && $byId[15]['level1_by'] === 'approver' && $byId[15]['level2_by'] === 'bob' && $byId[15]['rejection'] === null, 'An approved bill must show both approvers.');
+approvalsCheck($byId[12]['stage'] === 'Partially approved' && $byId[12]['required_levels'] === 2 && $byId[12]['level1_by'] === 'approver' && $byId[12]['level2_by'] === null, 'A partially approved bill must show its level 1 approver only.');
+approvalsCheck($byId[11]['stage'] === 'Submitted' && $byId[11]['submitted_by'] === 'alice' && $byId[11]['level1_by'] === null, 'A submitted bill has no approver yet.');
+approvalsCheck($byId[13]['stage'] === 'Rejected' && $byId[13]['rejection'] === ['level' => 2, 'by' => 'approver', 'reason' => 'wrong GL'] && $byId[13]['level1_by'] === null, 'A rejected bill must show the latest rejection.');
+approvalsCheck($byId[30]['required_levels'] === null && $byId[30]['submitted_by'] === null, 'A seed bill never submitted in the app must show empty submission columns.');
+
+// Server-side search, status filter and paging.
+approvalsCheck($reader->pageAll('', 'APPROVED', 1, 25)['total'] === 2 && $reader->pageAll('', 'EXTRACTED', 1, 25)['total'] === 2, 'The status filter must narrow All bills.');
+approvalsCheck($reader->pageAll('nomatch', '', 1, 25)['total'] === 0 && $reader->pageAll('ACME', '', 1, 25)['total'] === 8, 'The search must be case-insensitive.');
+approvalsCheck(array_column($reader->pageWaiting('bob', '', 1, 25)['rows'], 'id') === [15], 'Waiting approvals search must match the people who acted.');
+approvalsCheck(array_column($reader->pageWaiting('', 'REJECTED', 1, 25)['rows'], 'id') === [13], 'The status filter must narrow Waiting approvals.');
+$sixty = array_map(static fn (int $n): array => ['n' => $n], range(1, 60));
+$first = ApprovalInvoiceReader::paginate($sixty, 1, 25);
+approvalsCheck(count($first['rows']) === 25 && $first['pages'] === 3 && $first['from'] === 1 && $first['to'] === 25 && $first['total'] === 60, 'The first page of 60 bills at 25 per page is wrong.');
+$last = ApprovalInvoiceReader::paginate($sixty, 3, 25);
+approvalsCheck(count($last['rows']) === 10 && $last['from'] === 51 && $last['to'] === 60, 'The last page is wrong.');
+approvalsCheck(ApprovalInvoiceReader::paginate($sixty, 99, 25)['page'] === 3 && ApprovalInvoiceReader::paginate($sixty, 0, 25)['page'] === 1, 'An out-of-range page must be clamped.');
+approvalsCheck(ApprovalInvoiceReader::paginate($sixty, 1, 10)['per_page'] === 25 && ApprovalInvoiceReader::paginate($sixty, 1, 50)['pages'] === 2, 'Only 25 and 50 are valid page sizes.');
+$none = ApprovalInvoiceReader::paginate([], 1, 25);
+approvalsCheck($none['total'] === 0 && $none['pages'] === 1 && $none['from'] === 0 && $none['to'] === 0, 'An empty list must still produce one empty page.');
+approvalsCheck(ApprovalInvoiceReader::statusLabel('EXPORTED') === 'EXPORTED', 'An unknown status must show as itself.');
 
 // Detail loader: header, lines with GL accounts and history grouped by submission.
 seedLine($db, 131, 13, 1, 1);
 seedLine($db, 132, 13, 2, 3);
 seedLine($db, 133, 13, 3, null);
 $detail = approvalInvoiceDetail(13, $db);
-approvalsCheck($detail['invoice']['id'] === 13 && $detail['invoice']['vendor_name'] === 'Acme' && $detail['invoice']['created_by_name'] === 'Alice' && !$detail['invoice']['is_legacy'], 'Invoice header is wrong.');
-approvalsCheck($detail['invoice']['status_text'] === 'Rejected at level 2: wrong GL', 'Detail status text is wrong.');
+approvalsCheck($detail['invoice']['id'] === 13 && $detail['invoice']['vendor_name'] === 'Acme' && $detail['invoice']['created_by_name'] === 'Alice', 'Invoice header is wrong.');
+approvalsCheck($detail['invoice']['status_label'] === 'Rejected' && $detail['invoice']['rejection'] === ['level' => 2, 'reason' => 'wrong GL'], 'Detail must show the latest rejection reason.');
+approvalsCheck(approvalInvoiceDetail(20, $db)['invoice']['rejection'] === null, 'A bill that is not rejected has no rejection reason.');
 approvalsCheck($detail['lines'][0]['gl_account_number'] === '6000' && $detail['lines'][0]['gl_active'] === true && $detail['lines'][1]['gl_active'] === false && $detail['lines'][2]['gl_account_id'] === null, 'Detail lines are wrong.');
 approvalsCheck(count($detail['submissions']) === 2 && $detail['submissions'][0]['number'] === 1 && $detail['submissions'][1]['number'] === 2, 'History must group into submissions.');
 approvalsCheck(!$detail['submissions'][0]['expanded'] && $detail['submissions'][1]['expanded'], 'Only the latest submission must be expanded.');
@@ -292,18 +323,19 @@ seedLog($db, 14, 'APPROVED', 1, 'approver', 3);
 $legacyHistory = approvalInvoiceDetail(14, $db);
 approvalsCheck(count($legacyHistory['submissions']) === 1 && $legacyHistory['submissions'][0]['number'] === null && $legacyHistory['submissions'][0]['expanded'], 'History without a SUBMITTED row needs one unnumbered group.');
 $legacy = approvalInvoiceDetail(30, $db);
-approvalsCheck($legacy['invoice']['is_legacy'] && $legacy['submissions'] === [], 'A legacy invoice must be flagged and have no history.');
+approvalsCheck($legacy['invoice']['created_by_name'] === null && $legacy['submissions'] === [], 'A bill without an uploader must still open, with no history.');
 approvalsCheck(approvalInvoiceDetail(999, $db) === [], 'A missing invoice must return an empty detail.');
 
-// Detail access: creator, level flag holder or admin.
-approvalsCheck(ApprovalAccess::canViewInvoice($users['alice'], 1) && !ApprovalAccess::canViewInvoice($users['bob'], 1), 'Only the creator may open an invoice without a flag.');
-approvalsCheck(ApprovalAccess::canViewInvoice($users['approver'], 1) && ApprovalAccess::canViewInvoice($users['admin'], null), 'Flag holders and admins may open invoices.');
-approvalsCheck(!ApprovalAccess::canViewInvoice($users['reader'], null) && !ApprovalAccess::canViewInvoice($users['bob'], null), 'A legacy invoice is not open to unrelated users.');
-approvalsCheck(!ApprovalAccess::hasLevelFlag($users['admin']), 'An admin without a flag must not count as an approver.');
+// Bills are shared; admin passes every approval level, others need their flag.
+$noInvoiceAccess = approvalUser(6, 'outsider');
+approvalsCheck(ApprovalAccess::canViewInvoice($users['alice']) && ApprovalAccess::canViewInvoice($users['bob']) && ApprovalAccess::canViewInvoice($users['reader']) && ApprovalAccess::canViewInvoice($users['admin']), 'Anyone with invoices read must be able to open any bill.');
+approvalsCheck(!ApprovalAccess::canViewInvoice($noInvoiceAccess), 'A user without invoices read must be refused.');
+approvalsCheck(ApprovalAccess::hasLevelFlag($users['admin'], 1) && ApprovalAccess::hasLevelFlag($users['admin'], 2), 'Admin must be able to approve at every level.');
+approvalsCheck(!ApprovalAccess::hasLevelFlag($users['bob']), 'A user without a flag must not count as an approver.');
 approvalsCheck(ApprovalAccess::hasLevelFlag($users['approver'], 1) && !ApprovalAccess::hasLevelFlag($users['approver'], 2), 'Level flags are checked per level.');
 $inactive = $users['approver'];
 $inactive['active'] = false;
-approvalsCheck(!ApprovalAccess::canViewInvoice($inactive, 1) && !ApprovalAccess::hasLevelFlag($inactive), 'An inactive user must be refused.');
+approvalsCheck(!ApprovalAccess::canViewInvoice($inactive) && !ApprovalAccess::hasLevelFlag($inactive), 'An inactive user must be refused.');
 
 // GL coding save: creator only, EXTRACTED or REJECTED only, active accounts only, no log row.
 $db = approvalDb();

@@ -38,10 +38,10 @@ final class ApprovalLogRepository
 
         $this->db->execute(
             'INSERT INTO APPROVAL_LOGS (APPROVAL_LOG_ID, INVOICE_ID, APPROVAL_LEVEL, ACTION_TYPE, MODIFIED_BY, MODIFIED_BY_USER_ID, MODIFIED_AT, COMMENTS) '
-            . 'VALUES (APPROVAL_LOGS_SEQ.NEXTVAL, :invoice_id, :level, :action, :username, :user_id, SYSTIMESTAMP, :comments)',
+            . 'VALUES (APPROVAL_LOGS_SEQ.NEXTVAL, :invoice_id, :approval_level, :action, :username, :user_id, SYSTIMESTAMP, :comments)',
             [
                 'invoice_id' => $invoiceId,
-                'level' => $level,
+                'approval_level' => $level,
                 'action' => $action,
                 'username' => $user['username'],
                 'user_id' => $user['id'],

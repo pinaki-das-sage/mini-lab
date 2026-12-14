@@ -78,20 +78,12 @@ final class ApprovalSubmitService
         $this->db->beginTransaction();
         try {
             $invoice = $this->db->selectOne(
-                'SELECT INVOICE_ID, STATUS, CREATED_BY, CURRENT_APPROVAL_LEVEL FROM INVOICES WHERE INVOICE_ID = :id FOR UPDATE',
+                'SELECT INVOICE_ID, STATUS, CURRENT_APPROVAL_LEVEL FROM INVOICES WHERE INVOICE_ID = :id FOR UPDATE',
                 ['id' => $invoiceId]
             );
             if ($invoice === null) {
                 $this->db->rollback();
                 return $this->refuse('not_found', 'Invoice not found.');
-            }
-            if ($invoice['CREATED_BY'] === null) {
-                $this->db->rollback();
-                return $this->refuse('legacy', 'Legacy invoices are read-only and cannot be ' . $code . '.');
-            }
-            if ((int) $invoice['CREATED_BY'] !== (int) $user['id']) {
-                $this->db->rollback();
-                return $this->refuse('not_owner', 'Only the creator of this invoice can ' . $verb . ' it.');
             }
             if ($invoice['STATUS'] !== $expectedStatus || (int) $invoice['CURRENT_APPROVAL_LEVEL'] !== 0) {
                 $this->db->rollback();
@@ -101,8 +93,8 @@ final class ApprovalSubmitService
             $changed = $this->db->execute(
                 'UPDATE INVOICES SET STATUS = \'PENDING_APPROVAL\', CURRENT_APPROVAL_LEVEL = 0, '
                 . 'REQUIRED_APPROVAL_LEVELS = CASE WHEN TOTAL_AMOUNT <= :threshold THEN 1 ELSE 2 END, UPDATED_AT = SYSTIMESTAMP '
-                . 'WHERE INVOICE_ID = :id AND STATUS = :expected AND CREATED_BY = :owner',
-                ['threshold' => $threshold, 'id' => $invoiceId, 'expected' => $expectedStatus, 'owner' => (int) $user['id']]
+                . 'WHERE INVOICE_ID = :id AND STATUS = :expected',
+                ['threshold' => $threshold, 'id' => $invoiceId, 'expected' => $expectedStatus]
             );
             if ($changed !== 1) {
                 $this->db->rollback();
