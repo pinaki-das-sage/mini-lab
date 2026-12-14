@@ -130,9 +130,10 @@
     async function decide(invoice, row, decision, comment = '') {
         row.querySelectorAll('button').forEach((element) => { element.disabled = true; });
         try {
-            const result = await request(`/approvals/invoices/${invoice.invoiceId}/decision`, {
+            const action = decision === 'APPROVE' ? 'approve' : 'reject';
+            const result = await request(`/approvals/level${level}/${invoice.invoiceId}/${action}`, {
                 method: 'POST',
-                body: JSON.stringify({ decision, comment }),
+                body: JSON.stringify({ comment }),
             });
             showMessage(describe(result, invoice));
         } catch (error) {

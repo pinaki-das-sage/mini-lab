@@ -9,7 +9,6 @@ declare(strict_types=1);
 require_once __DIR__ . '/ApprovalDecisionService.php';
 require_once __DIR__ . '/ApprovalSubmitService.php';
 require_once __DIR__ . '/ApprovalInvoiceReader.php';
-require_once __DIR__ . '/GlCodingService.php';
 require_once dirname(__DIR__) . '/ApprovalAccess.php';
 
 class ApprovalException extends RuntimeException {}
@@ -135,11 +134,14 @@ final class ApprovalService
         return null;
     }
 
-    /** The invoices the user created, newest first. */
+    /**
+     * Every bill, shared by all users who may read invoices.
+     * @throws ApprovalForbiddenException When the user may not read invoices.
+     */
     public function invoices(array $user): array
     {
         $this->requireRead($user);
-        return self::camelKeys((new ApprovalInvoiceReader($this->db))->listForOwner((int) $user['id']));
+        return self::camelKeys((new ApprovalInvoiceReader($this->db))->listAll());
     }
 
     /**
@@ -174,18 +176,6 @@ final class ApprovalService
             return ['invoiceId' => $invoiceId, 'status' => 'PENDING_APPROVAL', 'requiredLevels' => $result['required_levels'], 'message' => $result['message']];
         }
         throw $this->refusal($result);
-    }
-
-    /**
-     * $selection maps line item ID to GL account ID ('' clears the line). Returns the saved state and validation warnings.
-     * @throws ApprovalValidationException When a line or account is invalid.
-     */
-    public function saveGlCoding(array $user, int $invoiceId, array $selection): array
-    {
-        $this->requireRead($user);
-        $result = (new GlCodingService($this->db))->save($user, $invoiceId, $selection);
-        if (!$result['ok']) { throw $this->refusal($result); }
-        return ['invoiceId' => $invoiceId, 'message' => $result['message'], 'warnings' => $result['warnings']];
     }
 
     private function requireRead(array $user): void

@@ -28,20 +28,18 @@ paths:
     $ref: './ingestion/extraction.yaml#/extraction'
   /approvals/queue:
     $ref: './approvals/approvals.yaml#/queue'
-  /approvals/invoices/{invoiceId}/decision:
-    $ref: './approvals/approvals.yaml#/decision'
   /approvals/invoices:
     $ref: './approvals/approvals.yaml#/invoices'
+  /approvals/level1/{invoiceId}/approve:
+    $ref: './approvals/approvals.yaml#/level1Approve'
+  /approvals/level1/{invoiceId}/reject:
+    $ref: './approvals/approvals.yaml#/level1Reject'
   /approvals/invoices/{invoiceId}:
     $ref: './approvals/approvals.yaml#/invoice'
   /approvals/invoices/{invoiceId}/logs:
     $ref: './approvals/approvals.yaml#/logs'
   /approvals/invoices/{invoiceId}/submit:
     $ref: './approvals/approvals.yaml#/submit'
-  /approvals/invoices/{invoiceId}/lines/gl-coding:
-    $ref: './approvals/approvals.yaml#/gl-coding'
-  /approvals/level2:
-    $ref: './approvals/approvals.yaml#/level2'
   /approvals/level2/{invoiceId}/approve:
     $ref: './approvals/approvals.yaml#/level2Approve'
   /approvals/level2/{invoiceId}/reject:
