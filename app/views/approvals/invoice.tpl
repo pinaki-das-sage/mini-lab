@@ -77,6 +77,8 @@ Purpose: Approval invoice page: styled invoice detail, readable by every employe
 <div class="rv">
 {if !empty($decide_level)}
 <a class="rv-back" href="{$base_path|escape}/approvals/index.php?view=level{$decide_level|escape}">&larr; Level {$decide_level|escape} approvals</a>
+{elseif $user.role != 'admin' && !empty($approval_levels)}
+<a class="rv-back" href="{$base_path|escape}/approvals/index.php?view=level{$approval_levels[0]|escape}">&larr; Awaiting level {$approval_levels[0]|escape}</a>
 {else}
 <a class="rv-back" href="{$base_path|escape}/approvals/index.php?view=all">&larr; All bills</a>
 {/if}

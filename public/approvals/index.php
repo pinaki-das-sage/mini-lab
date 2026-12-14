@@ -93,16 +93,20 @@ try {
 
     $flash = $_SESSION['approvals_flash'] ?? null;
     unset($_SESSION['approvals_flash']);
-    $view = $_GET['view'] ?? 'all';
+    $approverOnly = $approvalLevels !== [] && ($user['role'] ?? '') !== 'admin';
+    $view = $_GET['view'] ?? ($approverOnly ? 'level' . $approvalLevels[0] : 'all');
     $reader = new ApprovalInvoiceReader($db);
 
     if ($view === 'all' || $view === 'waiting') {
+        if ($approverOnly) {
+            approvalsFail($user, 403, 'Approvers work from their level queues only.');
+        }
         if (!intelliFlowCan($user, 'invoices', 'read')) {
             approvalsFail($user, 403, 'You do not have permission to view invoices.');
         }
         $statuses = $view === 'all'
             ? ['EXTRACTED', 'PENDING_APPROVAL', 'PARTIALLY_APPROVED', 'APPROVED', 'REJECTED']
-            : ['PENDING_APPROVAL', 'PARTIALLY_APPROVED', 'APPROVED', 'REJECTED'];
+            : ['PENDING_APPROVAL', 'PARTIALLY_APPROVED'];
         $search = is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']), 0, 100) : '';
         $status = is_string($_GET['status'] ?? null) && in_array($_GET['status'], $statuses, true) ? $_GET['status'] : '';
         $page = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT);
@@ -168,6 +172,7 @@ try {
             'title' => 'Invoice ' . $invoice['invoice_number'],
             'detail' => $detail,
             'decide_level' => $decideLevel,
+            'approval_levels' => $approvalLevels,
             'flash' => $flash,
         ]);
         exit;
@@ -180,7 +185,7 @@ try {
         }
         intelliFlowRender('approvals/queue.tpl', [
             'user' => $user,
-            'title' => 'Level ' . $level . ' approvals',
+            'title' => 'Awaiting level ' . $level,
             'sections' => [['level' => $level, 'invoices' => (new ApprovalQueueReader($db))->listForLevel($level)]],
             'active_view' => $view,
             'approval_levels' => $approvalLevels,

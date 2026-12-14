@@ -8,7 +8,7 @@ Purpose: Level approvals screen: one section per approval level the user holds, 
 {include file='approvals/bills_tabs.tpl' active_view=$active_view}
 {include file='approvals/flash.tpl'}
 {foreach $sections as $section}
-<h2>Level {$section.level|escape} approvals</h2>
+<h2>Awaiting level {$section.level|escape} Approvals</h2>
 <div class="card table-wrap"><table>
   <thead><tr>
     <th>Invoice</th><th>Vendor</th><th>Total</th><th>Submitted by</th><th>Levels needed</th><th>GL coding</th>
