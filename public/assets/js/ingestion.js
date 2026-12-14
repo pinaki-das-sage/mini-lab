@@ -417,14 +417,16 @@
     }
 
     function selectTab(name) {
-        ['original', 'text'].forEach((tab) => {
+        ['original', 'browser-text', 'server-text', 'json'].forEach((tab) => {
             const selected = tab === name;
             document.getElementById(`tab-${tab}`).setAttribute('aria-selected', String(selected));
             document.getElementById(`panel-${tab}`).hidden = !selected;
         });
     }
     document.getElementById('tab-original').addEventListener('click', () => selectTab('original'));
-    document.getElementById('tab-text').addEventListener('click', () => selectTab('text'));
+    document.getElementById('tab-browser-text').addEventListener('click', () => selectTab('browser-text'));
+    document.getElementById('tab-server-text').addEventListener('click', () => selectTab('server-text'));
+    document.getElementById('tab-json').addEventListener('click', () => selectTab('json'));
 
     function renderUpload(upload) {
         result.hidden = false;
@@ -496,7 +498,16 @@
             issues.appendChild(item);
         }
 
-        document.getElementById('result-text').textContent = upload.raw_text || 'No text has been read from this document yet.';
+        document.getElementById('result-browser-text').textContent = upload.browser_text == null
+            ? 'Browser reading has not been run for this upload yet.'
+            : (upload.browser_text || 'The browser reader returned no text.');
+        const serverReadError = upload.server_reading && upload.server_reading.error;
+        document.getElementById('result-server-text').textContent = upload.server_text
+            ? upload.server_text
+            : (serverReadError
+                ? `Server reading failed: ${serverReadError}`
+                : (upload.server_reading ? 'The server reader returned no text.' : 'Server reading has not been run for this upload yet.'));
+        document.getElementById('result-json').textContent = JSON.stringify(upload.extraction, null, 2);
         document.getElementById('result-read-info').textContent = readInfo(upload);
     }
 

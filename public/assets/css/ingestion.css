@@ -38,7 +38,7 @@
 .read-info { margin: 0 0 .5rem; font-weight: 600; white-space: pre-line; }
 
 /* Original document shown inside the result card, with a tab for the text read from it. */
-.tabs { display: flex; gap: .25rem; margin-bottom: .75rem; border-bottom: 1px solid #dfe5f0; }
+.tabs { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: .75rem; border-bottom: 1px solid #dfe5f0; }
 .tab { padding: .45rem .9rem; border: 0; border-bottom: 3px solid transparent; background: none; color: #5a6477; font: inherit; font-weight: 600; cursor: pointer; }
 .tab[aria-selected="true"] { border-bottom-color: #354fc4; color: #172033; }
 .tab:focus-visible { outline: 3px solid #536dfe; outline-offset: 2px; }

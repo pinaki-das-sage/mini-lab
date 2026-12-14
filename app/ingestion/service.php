@@ -405,6 +405,8 @@ SQL, [
             'created_at' => $row['CREATED_AT'],
         ];
         if (array_key_exists('RAW_TEXT', $row)) {
+            $upload['browser_text'] = $row['RAW_TEXT'];
+            $upload['server_text'] = $row['SERVER_TEXT'];
             $upload['raw_text'] = $useServer ? $row['SERVER_TEXT'] : $row['RAW_TEXT'];
             // Unclear browser readings get another try on the server, once (unless that try failed).
             $reasons = in_array($row['STATUS'], ['UPLOADED', 'EXTRACTED'], true) && $row['RAW_TEXT'] !== null

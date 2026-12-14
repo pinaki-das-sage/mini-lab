@@ -52,13 +52,17 @@ Purpose: Team 2 upload page: sends a document, reads PDF text in the browser and
         <p id="result-read-info" class="hint read-info"></p>
         <div class="tabs" role="tablist" aria-label="Document view">
           <button id="tab-original" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-original">Original document</button>
-          <button id="tab-text" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-text">Text read</button>
+          <button id="tab-browser-text" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-browser-text">Browser text</button>
+          <button id="tab-server-text" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-server-text">Server text</button>
+          <button id="tab-json" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-json">Extracted JSON</button>
         </div>
         <div id="panel-original" role="tabpanel" aria-labelledby="tab-original">
           <div id="result-preview" class="preview"></div>
           <a id="result-document" class="hint" target="_blank" rel="noopener">Open in new tab</a>
         </div>
-        <div id="panel-text" role="tabpanel" aria-labelledby="tab-text" hidden><pre id="result-text" class="raw-text"></pre></div>
+        <div id="panel-browser-text" role="tabpanel" aria-labelledby="tab-browser-text" hidden><pre id="result-browser-text" class="raw-text"></pre></div>
+        <div id="panel-server-text" role="tabpanel" aria-labelledby="tab-server-text" hidden><pre id="result-server-text" class="raw-text"></pre></div>
+        <div id="panel-json" role="tabpanel" aria-labelledby="tab-json" hidden><pre id="result-json" class="raw-text"></pre></div>
       </div>
     </div>
   </section>
