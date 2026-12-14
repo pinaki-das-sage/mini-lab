@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>IntelliFlow Hub - Approvals API</title>
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script>
+    // This page lives in app/approvals/, so the spec and the API are found relative to it.
+    const specUrl = new URL('../../openapi/openapi.yaml', window.location.href).href;
+    const apiPath = new URL('../../public/api/index.php', window.location.href).pathname;
+
+    window.ui = SwaggerUIBundle({
+      url: specUrl,
+      dom_id: '#swagger-ui',
+      deepLinking: true,
+      persistAuthorization: true,
+      // Session cookie is sent automatically (same origin). Paste the csrf_token here (Authorize) for POST and PUT.
+      requestInterceptor: (req) => {
+        req.url = req.url.replace('/api/index.php', apiPath);
+        req.credentials = 'same-origin';
+        return req;
+      },
+    });
+  </script>
+</body>
+</html>

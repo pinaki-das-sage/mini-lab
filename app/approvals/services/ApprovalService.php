@@ -7,6 +7,10 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/ApprovalDecisionService.php';
+require_once __DIR__ . '/ApprovalSubmitService.php';
+require_once __DIR__ . '/ApprovalInvoiceReader.php';
+require_once __DIR__ . '/GlCodingService.php';
+require_once dirname(__DIR__) . '/ApprovalAccess.php';
 
 class ApprovalException extends RuntimeException {}
 /** The invoice does not exist. */
@@ -126,6 +130,90 @@ final class ApprovalService
         if ($invoice['STATUS'] === 'PENDING_APPROVAL' && (int) $invoice['CURRENT_APPROVAL_LEVEL'] === 0) { return 1; }
         if ($invoice['STATUS'] === 'PARTIALLY_APPROVED' && (int) $invoice['CURRENT_APPROVAL_LEVEL'] === 1 && (int) $invoice['REQUIRED_APPROVAL_LEVELS'] === 2) { return 2; }
         return null;
+    }
+
+    /** The invoices the user created, newest first. */
+    public function invoices(array $user): array
+    {
+        $this->requireRead($user);
+        return self::camelKeys((new ApprovalInvoiceReader($this->db))->listForOwner((int) $user['id']));
+    }
+
+    /**
+     * Header, lines, status and submission history. Visible to the creator, to users with a level flag, and to admins.
+     * @throws ApprovalNotFoundException When the invoice does not exist.
+     * @throws ApprovalForbiddenException When the user may not view the invoice.
+     */
+    public function invoiceDetail(array $user, int $invoiceId): array
+    {
+        $this->requireRead($user);
+        $detail = (new ApprovalInvoiceReader($this->db))->detail($invoiceId);
+        if ($detail === []) { throw new ApprovalNotFoundException('The invoice does not exist.'); }
+        if (!ApprovalAccess::canViewInvoice($user, $detail['invoice']['created_by'])) {
+            throw new ApprovalForbiddenException('You are not allowed to view this invoice.');
+        }
+        return self::camelKeys($detail);
+    }
+
+    /** Submits an EXTRACTED invoice or resubmits a REJECTED one; the status picks the action. */
+    public function submitInvoice(array $user, int $invoiceId): array
+    {
+        $this->requireRead($user);
+        $status = $this->db->selectOne('SELECT STATUS FROM INVOICES WHERE INVOICE_ID = :id', ['id' => $invoiceId]);
+        if ($status === null) { throw new ApprovalNotFoundException('The invoice does not exist.'); }
+        $service = new ApprovalSubmitService($this->db);
+        $result = match ($status['STATUS']) {
+            'EXTRACTED' => $service->submit($user, $invoiceId),
+            'REJECTED' => $service->resubmit($user, $invoiceId),
+            default => ['ok' => false, 'code' => 'stale', 'message' => 'Stale action: this invoice is ' . $status['STATUS'] . ' and cannot be submitted.'],
+        };
+        if ($result['ok']) {
+            return ['invoiceId' => $invoiceId, 'status' => 'PENDING_APPROVAL', 'requiredLevels' => $result['required_levels'], 'message' => $result['message']];
+        }
+        throw $this->refusal($result);
+    }
+
+    /**
+     * $selection maps line item ID to GL account ID ('' clears the line). Returns the saved state and validation warnings.
+     * @throws ApprovalValidationException When a line or account is invalid.
+     */
+    public function saveGlCoding(array $user, int $invoiceId, array $selection): array
+    {
+        $this->requireRead($user);
+        $result = (new GlCodingService($this->db))->save($user, $invoiceId, $selection);
+        if (!$result['ok']) { throw $this->refusal($result); }
+        return ['invoiceId' => $invoiceId, 'message' => $result['message'], 'warnings' => $result['warnings']];
+    }
+
+    private function requireRead(array $user): void
+    {
+        if (!intelliFlowCan($user, 'approvals', 'read')) {
+            throw new ApprovalForbiddenException('You do not have permission to use approvals.');
+        }
+    }
+
+    /** The reader uses snake_case columns; the JSON API uses camelCase keys. */
+    private static function camelKeys(array $value): array
+    {
+        $out = [];
+        foreach ($value as $key => $item) {
+            $name = is_string($key) ? lcfirst(str_replace('_', '', ucwords($key, '_'))) : $key;
+            $out[$name] = is_array($item) ? self::camelKeys($item) : $item;
+        }
+        return $out;
+    }
+
+    /** Maps a refusal from a service that returns [ok, code, message] to the exception type the API maps to HTTP. */
+    private function refusal(array $result): ApprovalException
+    {
+        $message = $result['message'];
+        return match ($result['code']) {
+            'not_found' => new ApprovalNotFoundException($message),
+            'stale', 'legacy' => new ApprovalStaleException($message),
+            'forbidden', 'not_owner' => new ApprovalForbiddenException($message),
+            'invalid' => new ApprovalValidationException($message, $result['warnings'] ?? []),
+            default => new RuntimeException('Approval action failed: ' . $message),
+        };
     }
 
     /** A null reason approves; a string reason rejects. */

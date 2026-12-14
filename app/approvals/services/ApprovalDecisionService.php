@@ -158,7 +158,7 @@ final class ApprovalDecisionService
         } catch (Throwable $error) {
             $this->rollbackQuietly();
             error_log('Approval ' . strtolower($action) . ' failed for invoice ' . $invoiceId . ' level ' . $level . ' user ' . $userId . ': ' . $error->getMessage());
-            return $this->refuse($invoiceId, $number ?? null, 'error', 'The decision could not be saved and nothing was changed. Please try again.[DEBUG: ' . $error->getMessage() . ']');
+            return $this->refuse($invoiceId, $number ?? null, 'error', 'The decision could not be saved and nothing was changed. Please try again.');
         }
 
         [$code, $message] = match ($target['status']) {

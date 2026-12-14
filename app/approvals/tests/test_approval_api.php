@@ -72,4 +72,53 @@ checkApproval(callApprovalsApi($service, $levelTwo, 'POST', 'approvals/invoices/
 checkApproval(callApprovalsApi($service, $levelOne, 'POST', 'approvals/invoices/999/decision', [], ['decision' => 'APPROVE'])[0] === 404, 'An unknown invoice must be not found.');
 checkApproval(callApprovalsApi($service, $levelOne, 'GET', 'approvals/unknown')[0] === 404, 'An unknown approvals path must be not found.');
 
+// Testing endpoints: reads, submit, GL coding, and level 2 routes.
+$submitter = approvalUser(40, 'submitter', []);
+$submitter['permissions']['invoices'] = ['read' => true, 'update' => true];
+$stranger = approvalUser(41, 'stranger', []);
+$stranger['permissions']['invoices'] = ['read' => true, 'update' => true];
+$db->addUser($submitter);
+$db->addUser($stranger);
+$db->addInvoice(6, 600.00, $submitter, 'EXTRACTED');
+$db->addInvoice(7, 300.00, $submitter, 'EXTRACTED');
+
+[$status, $reply] = callApprovalsApi($service, $submitter, 'GET', 'approvals/invoices');
+checkApproval($status === 200 && count($reply['invoices']) === 2 && $reply['invoices'][0]['invoiceNumber'] !== null, 'GET invoices must list the caller\'s own invoices.');
+checkApproval(callApprovalsApi($service, $submitter, 'GET', 'approvals/invoices/1')[0] === 403, 'A creator must not view another creator\'s invoice.');
+checkApproval(callApprovalsApi($service, $submitter, 'GET', 'approvals/invoices/999')[0] === 404, 'An unknown invoice detail must be not found.');
+[$status, $reply] = callApprovalsApi($service, $levelTwo, 'GET', 'approvals/invoices/1');
+checkApproval($status === 200 && $reply['invoice']['id'] === 1 && $reply['invoice']['status'] === 'APPROVED' && is_array($reply['lines']),
+    'GET invoice must return the header, status and GL lines for a level flag holder.');
+checkApproval(callApprovalsApi($service, $levelTwo, 'GET', 'approvals/invoices/1/logs')[1]['invoiceId'] === 1, 'GET logs must return the invoice submissions.');
+
+[$status, $reply] = callApprovalsApi($service, $submitter, 'POST', 'approvals/invoices/6/submit');
+checkApproval($status === 200 && $reply['status'] === 'PENDING_APPROVAL' && $reply['requiredLevels'] === 2 && $db->status(6) === 'PENDING_APPROVAL',
+    'Submit of a 600 invoice must move it to PENDING_APPROVAL with two levels.');
+checkApproval(callApprovalsApi($service, $stranger, 'POST', 'approvals/invoices/7/submit')[0] === 403, 'Only the creator may submit an invoice.');
+checkApproval(callApprovalsApi($service, $submitter, 'POST', 'approvals/invoices/6/submit')[0] === 409, 'Submitting an invoice twice must be a conflict.');
+
+$lineIds = array_column($db->select('SELECT INVOICE_ITEM_ID FROM INVOICE_ITEMS WHERE INVOICE_ID = 7 ORDER BY LINE_NUMBER'), 'INVOICE_ITEM_ID');
+[$status, $reply] = callApprovalsApi($service, $submitter, 'PUT', 'approvals/invoices/7/lines/gl-coding', [], ['lines' => [['itemId' => (int) $lineIds[0], 'glAccountId' => 2]]]);
+checkApproval($status === 200 && $reply['invoiceId'] === 7, 'PUT GL coding by the creator must save an active account.');
+checkApproval(callApprovalsApi($service, $submitter, 'PUT', 'approvals/invoices/7/lines/gl-coding', [], ['lines' => [['itemId' => (int) $lineIds[0], 'glAccountId' => 3]]])[0] === 422,
+    'PUT GL coding with an inactive account must be invalid.');
+checkApproval(callApprovalsApi($service, $stranger, 'PUT', 'approvals/invoices/7/lines/gl-coding', [], ['lines' => [['itemId' => (int) $lineIds[0], 'glAccountId' => 1]]])[0] === 403,
+    'Only the creator may change GL coding.');
+checkApproval(callApprovalsApi($service, $submitter, 'PUT', 'approvals/invoices/7/lines/gl-coding', [], ['lines' => 'x'])[0] === 422, 'PUT GL coding without a lines array must be invalid.');
+checkApproval(callApprovalsApi($service, $submitter, 'PUT', 'approvals/invoices/7/lines/gl-coding', [], ['lines' => [['itemId' => [1], 'glAccountId' => 1]]])[0] === 422,
+    'PUT GL coding with a non-scalar itemId must be invalid.');
+
+checkApproval(callApprovalsApi($service, $levelOne, 'GET', 'approvals/level2')[0] === 403, 'A level 1-only approver must not read the level 2 queue.');
+[$status, $reply] = callApprovalsApi($service, $levelTwo, 'GET', 'approvals/level2');
+checkApproval($status === 200 && $reply['level'] === 2, 'GET level2 must list the level 2 queue for a level 2 approver.');
+checkApproval(callApprovalsApi($service, $levelOne, 'POST', 'approvals/level2/2/approve')[0] === 403, 'A level 1-only approver must not approve at level 2.');
+checkApproval(callApprovalsApi($service, $levelTwo, 'POST', 'approvals/level2/6/approve')[0] === 409, 'Level 2 approve of an invoice not at level 2 must be a conflict.');
+[$status, $reply] = callApprovalsApi($service, $levelTwo, 'POST', 'approvals/level2/2/approve');
+checkApproval($status === 200 && $reply['status'] === 'APPROVED', 'Level 2 approve must finish a partially approved invoice.');
+checkApproval(callApprovalsApi($service, $levelTwo, 'POST', 'approvals/level2/2/reject', [], ['comment' => ''])[0] === 409, 'Level 2 reject on an approved invoice must be a conflict.');
+[$status, $reply] = callApprovalsApi($service, $levelOne, 'POST', 'approvals/invoices/6/approve');
+checkApproval($status === 200 && $reply['status'] === 'PARTIALLY_APPROVED', 'Level 1 approve must move a two-level invoice to PARTIALLY_APPROVED.');
+[$status, $reply] = callApprovalsApi($service, $levelTwo, 'POST', 'approvals/level2/6/reject', [], ['comment' => 'Wrong vendor']);
+checkApproval($status === 200 && $reply['status'] === 'REJECTED' && $db->status(6) === 'REJECTED', 'Level 2 reject with a reason must reject the invoice.');
+
 echo "{$approvalChecks} approval API checks passed (SQLite adapter; Oracle not exercised).\n";

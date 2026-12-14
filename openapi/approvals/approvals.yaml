@@ -136,3 +136,340 @@ decision:
           application/json:
             schema:
               $ref: '../common/errors.yaml#/Error'
+invoices:
+  get:
+    tags: [Approvals]
+    operationId: listApprovalInvoices
+    summary: List the caller's own invoices in the approval workflow
+    description: Returns invoices created by the caller, so the caller can track and resubmit them. Used for testing the API.
+    x-status: implemented
+    x-required-permission: approvals.read
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: The caller's invoices.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoices]
+              properties:
+                invoices:
+                  type: array
+                  items: {type: object}
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/Forbidden'
+      '405':
+        $ref: '../common/errors.yaml#/Error'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
+invoice:
+  parameters:
+    - name: invoiceId
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1}
+  get:
+    tags: [Approvals]
+    operationId: getApprovalInvoice
+    summary: Get invoice header, GL-coded lines, approval state, and audit events
+    description: Returns the invoice header, its lines, and its approval history. Visible to the creator, admins, and users holding an approval level flag.
+    x-status: implemented
+    x-required-permission: approvals.read, plus creator, admin, or an approval level flag
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: Invoice detail.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoice, lines, submissions]
+              properties:
+                invoice: {type: object}
+                lines: {type: array, items: {type: object}}
+                submissions: {type: array, items: {type: object}}
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/Forbidden'
+      '404':
+        $ref: '../common/errors.yaml#/Error'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
+logs:
+  parameters:
+    - name: invoiceId
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1}
+  get:
+    tags: [Approvals]
+    operationId: listApprovalLogs
+    summary: List approval events for an invoice
+    description: Read-only audit history of submissions and decisions for one invoice.
+    x-status: implemented
+    x-required-permission: approvals.read, plus creator, admin, or an approval level flag
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: Approval events.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoiceId, submissions]
+              properties:
+                invoiceId: {type: integer, minimum: 1}
+                submissions: {type: array, items: {type: object}}
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/Forbidden'
+      '404':
+        $ref: '../common/errors.yaml#/Error'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
+submit:
+  parameters:
+    - name: invoiceId
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1}
+  post:
+    tags: [Approvals]
+    operationId: submitInvoiceForApproval
+    summary: Submit an invoice for approval, or resubmit a rejected one
+    description: Only the creator may submit. EXTRACTED invoices are submitted; REJECTED invoices are resubmitted and restart at level 1.
+    x-status: implemented
+    x-required-permission: invoices.update and creator of the invoice
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    responses:
+      '200':
+        description: Invoice submitted.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoiceId, status, requiredLevels, message]
+              properties:
+                invoiceId: {type: integer, minimum: 1}
+                status: {type: string, enum: [PENDING_APPROVAL]}
+                requiredLevels: {type: integer, enum: [1, 2]}
+                message: {type: string}
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/ForbiddenOrCsrf'
+      '404':
+        $ref: '../common/errors.yaml#/Error'
+      '405':
+        $ref: '../common/errors.yaml#/Error'
+      '409':
+        description: The invoice is not in a submittable state, or it was already submitted.
+        content:
+          application/json:
+            schema:
+              $ref: '../common/errors.yaml#/Error'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
+gl-coding:
+  parameters:
+    - name: invoiceId
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1}
+  put:
+    tags: [GL coding]
+    operationId: updateInvoiceGlCoding
+    summary: Assign GL accounts to invoice lines
+    description: Only the creator may change GL coding, and only while the invoice is EXTRACTED or REJECTED. Each account must be active. Sending a null glAccountId clears the line.
+    x-status: implemented
+    x-required-permission: invoices.update and creator of the invoice
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [lines]
+            properties:
+              lines:
+                type: array
+                items:
+                  type: object
+                  required: [itemId, glAccountId]
+                  properties:
+                    itemId: {type: [integer, string]}
+                    glAccountId: {type: [integer, string, 'null']}
+    responses:
+      '200':
+        description: GL coding saved.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoiceId, message, warnings]
+              properties:
+                invoiceId: {type: integer, minimum: 1}
+                message: {type: string}
+                warnings: {type: array, items: {type: string}}
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/ForbiddenOrCsrf'
+      '404':
+        $ref: '../common/errors.yaml#/Error'
+      '405':
+        $ref: '../common/errors.yaml#/Error'
+      '409':
+        $ref: '../common/errors.yaml#/Error'
+      '422':
+        description: An account is inactive or missing, or the body is malformed. Problems are listed in errors.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [error]
+              properties:
+                error: {type: string}
+                errors: {type: array, items: {type: string}}
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
+level2:
+  get:
+    tags: [Approvals]
+    operationId: listLevel2Queue
+    summary: Invoices that level 1 approved and that await level 2
+    description: Lists PARTIALLY_APPROVED invoices. Requires the level 2 approval flag.
+    x-status: implemented
+    x-required-permission: approvals.read and approval_level_2.update, or an admin role
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: Level 2 queue.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [level, invoices]
+              properties:
+                level: {type: integer, enum: [2]}
+                invoices: {type: array, items: {type: object}}
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/Forbidden'
+      '405':
+        $ref: '../common/errors.yaml#/Error'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
+level2Approve:
+  parameters:
+    - name: invoiceId
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1}
+  post:
+    tags: [Approvals]
+    operationId: approveLevel2
+    summary: Approve a level 1-approved invoice at level 2
+    description: The level 2 approver must differ from the level 1 approver, and the submitter cannot approve. Finishes the invoice as APPROVED.
+    x-status: implemented
+    x-required-permission: approvals.read and approval_level_2.update, or an admin role
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    responses:
+      '200':
+        description: Level 2 approval recorded.
+        content:
+          application/json:
+            schema:
+              $ref: '#/decisionResult'
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/ForbiddenOrCsrf'
+      '404':
+        $ref: '../common/errors.yaml#/Error'
+      '405':
+        $ref: '../common/errors.yaml#/Error'
+      '409':
+        $ref: '../common/errors.yaml#/Error'
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
+level2Reject:
+  parameters:
+    - name: invoiceId
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1}
+  post:
+    tags: [Approvals]
+    operationId: rejectLevel2
+    summary: Reject a level 1-approved invoice at level 2 with a reason
+    description: The reason is required. The invoice returns to the submitter as REJECTED.
+    x-status: implemented
+    x-required-permission: approvals.read and approval_level_2.update, or an admin role
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [comment]
+            properties:
+              comment: {type: string, minLength: 1, maxLength: 1000}
+    responses:
+      '200':
+        description: Level 2 rejection recorded.
+        content:
+          application/json:
+            schema:
+              $ref: '#/decisionResult'
+      '401':
+        $ref: '../common/errors.yaml#/Unauthorized'
+      '403':
+        $ref: '../common/errors.yaml#/ForbiddenOrCsrf'
+      '404':
+        $ref: '../common/errors.yaml#/Error'
+      '405':
+        $ref: '../common/errors.yaml#/Error'
+      '409':
+        $ref: '../common/errors.yaml#/Error'
+      '422':
+        description: The reason is missing, blank, or too long.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [error]
+              properties:
+                error: {type: string}
+                errors: {type: array, items: {type: string}}
+      '500':
+        $ref: '../common/errors.yaml#/ServerError'
+decisionResult:
+  type: object
+  required: [invoiceId, status, approvalLevel, approvalLogId, transition]
+  properties:
+    invoiceId: {type: integer, minimum: 1}
+    status: {type: string, enum: [PENDING_APPROVAL, PARTIALLY_APPROVED, APPROVED, REJECTED]}
+    approvalLevel: {type: integer, enum: [0, 1, 2]}
+    approvalLogId: {type: integer, minimum: 1}
+    transition: {type: string}
