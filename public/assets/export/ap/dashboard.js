@@ -1,8 +1,10 @@
 import { buildChartData, money, number } from "./chart-data.js";
 import { createChartManager } from "./charts/manager.js";
 import { createInvoiceDetails } from "./details.js";
-import { filterKeys, initialState, queryParams, quickRange, syncFilters, updateOptions } from "./filters.js";
+import { addWorkflowQueues, applyReportChanges, describeFilterChange, filterKeys, initialState,
+  queryParams, quickRange, readFilter, syncFilters, updateOptions } from "./filters.js";
 import { button, renderInsights, renderInvoices, renderKpis, tableMessage } from "./tables.js";
+import { createToast } from "./toast.js";
 
 const dashboard = document.querySelector("#ap-dashboard");
 const get = id => dashboard.querySelector("#ap-" + id);
@@ -15,12 +17,16 @@ const csv = get("csv");
 const previous = get("back");
 const next = get("next");
 const state = { ...initialState };
+const notify = createToast(get("toast"), get("toast-text"), get("toast-announcement"), get("toast-close"));
+addWorkflowQueues(form.elements.status);
 let result;
+let downloadParams;
 let request;
 let pendingSearch;
 let csvRequest;
 const chartManager = createChartManager(
   dashboard.querySelectorAll("[data-widget]"), engine, get("chart-state"), changeFilters,
+  label => notify("Chart library switched to " + label),
 );
 const period = get("period");
 const measure = get("approval-mode");
@@ -54,8 +60,8 @@ function showCharts() {
   if (result) chartManager.update(buildChartData(result, state), result.trendLimited);
 }
 
-function filterBills(changes) {
-  changeFilters(changes);
+function filterBills(changes, notice) {
+  changeFilters(changes, notice);
   get("invoice-title").focus();
 }
 
@@ -81,13 +87,16 @@ function showResults(data) {
   showCharts();
 }
 
-async function load() {
+async function load(notice = "") {
   clearTimeout(pendingSearch);
+  pendingSearch = undefined;
   request?.abort();
   csvRequest?.abort();
   request = new AbortController();
   const signal = request.signal;
   result = null;
+  downloadParams = null;
+  const params = queryParams(state);
   csv.disabled = previous.disabled = next.disabled = true;
   get("result-count").textContent = "";
   get("page").textContent = "";
@@ -99,15 +108,20 @@ async function load() {
   get("currency-values").replaceChildren();
   tableMessage(rows, "Loading bills…");
   try {
-    const data = await requestApi("/dashboard?" + queryParams(state), signal);
+    const data = await requestApi("/dashboard?" + params, signal);
     if (signal.aborted) return;
     if (!data.summary || !Array.isArray(data.invoices) || !data.options) throw new Error("Invalid dashboard response.");
     result = data;
+    downloadParams = new URLSearchParams(params);
+    downloadParams.delete("page");
+    downloadParams.delete("group");
     state.page = data.page;
     showResults(data);
+    notify(notice);
   } catch (error) {
     if (signal.aborted) return;
     result = null;
+    downloadParams = null;
     csv.disabled = previous.disabled = next.disabled = true;
     setMessage(error.message, true);
     tableMessage(rows, "Bill data could not be loaded. Check your filters or use Refresh.");
@@ -117,12 +131,20 @@ async function load() {
   }
 }
 
-function changeFilters(changes) {
-  Object.assign(state, changes, { page: 1 });
-  if ("from" in changes || "to" in changes) syncPeriod();
+function changeFilters(changes, notice = "") {
+  const hadPendingSearch = pendingSearch !== undefined;
+  clearTimeout(pendingSearch);
+  pendingSearch = undefined;
+  const changed = applyReportChanges(state, { q: form.elements.q.value.trim(), ...changes });
+  if (changed.includes("from") || changed.includes("to")) syncPeriod();
   syncMeasures();
   syncFilters(form, chips, state, changeFilters);
-  load();
+  const feedback = notice || describeFilterChange(form, state, changed);
+  if (changed.length || (hadPendingSearch && !result)) load(feedback);
+  else {
+    if (hadPendingSearch) csv.disabled = !Number(result.summary.INVOICE_COUNT);
+    notify(notice);
+  }
 }
 
 function syncPeriod() {
@@ -152,12 +174,14 @@ form.addEventListener("submit", event => {
 });
 dashboard.addEventListener("change", event => {
   if (event.target.form === form && filterKeys.includes(event.target.name) && event.target.name !== "q") {
-    changeFilters({ [event.target.name]: event.target.value, q: form.elements.q.value.trim() });
+    changeFilters(readFilter(event.target));
   }
 });
 form.elements.q.addEventListener("input", event => {
   clearTimeout(pendingSearch);
   const query = event.target.value.trim();
+  request?.abort();
+  csvRequest?.abort();
   csv.disabled = true;
   pendingSearch = setTimeout(() => changeFilters({ q: query }), 280);
 });
@@ -165,14 +189,26 @@ period.addEventListener("change", () => {
   if (period.value === "custom") form.elements.from.focus();
   else changeFilters(period.value ? quickRange(period.value) : { from: "", to: "" });
 });
-get("clear").addEventListener("click", () => changeFilters(Object.fromEntries(filterKeys.map(key => [key, initialState[key]]))));
+get("clear").addEventListener("click", () => {
+  period.value = "";
+  changeFilters(Object.fromEntries(filterKeys.map(key => [key, initialState[key]])), "All filters cleared");
+});
 get("refresh").addEventListener("click", () => {
   chartManager.retry();
-  changeFilters({ q: form.elements.q.value.trim() });
+  applyReportChanges(state, { q: form.elements.q.value.trim() });
+  load();
 });
-get("group").addEventListener("change", event => changeFilters({ group: event.target.value }));
-vendorSort.addEventListener("change", event => { state.vendorSort = event.target.value; showCharts(); });
-measure.addEventListener("change", event => { state.approvalMode = event.target.value; showCharts(); });
+get("group").addEventListener("change", event => changeFilters({ group: event.target.value }, "Processing volume grouping updated"));
+vendorSort.addEventListener("change", event => {
+  state.vendorSort = event.target.value;
+  showCharts();
+  notify("Vendors sorted " + event.target.selectedOptions[0].textContent.toLowerCase());
+});
+measure.addEventListener("change", event => {
+  state.approvalMode = event.target.value;
+  showCharts();
+  notify("Workflow status shown by " + event.target.selectedOptions[0].textContent.toLowerCase());
+});
 previous.addEventListener("click", () => { state.page--; load(); });
 next.addEventListener("click", () => { state.page++; load(); });
 const sortButtons = dashboard.querySelectorAll("[data-sort]");
@@ -190,13 +226,13 @@ sortButtons.forEach(button => button.addEventListener("click", () => {
   syncSort();
 }));
 csv.addEventListener("click", async () => {
-  if (!result) return;
+  if (!result || !downloadParams) return;
   csv.disabled = true;
   csvRequest = new AbortController();
   const signal = csvRequest.signal;
   setMessage("Preparing filtered CSV...");
   try {
-    const blob = await requestApi("/dashboard/csv?" + queryParams(state, result.currency), signal, true);
+    const blob = await requestApi("/dashboard/csv?" + downloadParams, signal, true);
     if (signal.aborted) return;
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");

@@ -37,6 +37,8 @@ vendorSpend:
         $ref: '../common/errors.yaml#/Unauthorized'
       '403':
         $ref: '../common/errors.yaml#/Forbidden'
+      '405':
+        $ref: './ap.yaml#/responses/MethodNotAllowed'
       '422':
         $ref: '../common/errors.yaml#/InvalidRequest'
       '500':

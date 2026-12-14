@@ -19,7 +19,7 @@ export function renderKpis(container, data, state, filter) {
     ["Needs attention", summary?.EXCEPTION_COUNT, "amber", "!", "Vendor setup, review, aging or export retry", { status: "", flag: "exceptions" }],
   ];
   container.replaceChildren(...cards.map(([label, value, tone, symbol, caption, change]) => {
-    const card = button("", () => filter(change));
+    const card = button("", () => filter(change, label === "Bills processed" ? "Showing all workflow statuses" : ""));
     card.className = "ap-panel ap-kpi";
     card.dataset.tone = tone;
     card.disabled = !data;

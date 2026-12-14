@@ -32,6 +32,7 @@
 .ap button:hover:not(:disabled), .ap button[aria-pressed=true] { background: var(--ap-wash); border-color: #84bdb4; }
 .ap :focus-visible { outline: 2px solid #167e77; outline-offset: 2px; }
 .ap button:disabled { cursor: default; opacity: .55; }
+.ap-api-link { padding: .35rem .25rem; color: var(--ap-accent); font-size: .85rem; font-weight: 650; }
 .ap .ap-primary { background: var(--ap-accent); color: #fff; border-color: var(--ap-accent); }
 .ap .ap-primary:hover:not(:disabled) { background: #205c4e; }
 .ap-panel {
@@ -116,6 +117,22 @@
 .ap-detail dd { margin: 0; overflow-wrap: anywhere; }
 .ap-detail li { margin-bottom: .55rem; overflow-wrap: anywhere; }
 .ap-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ap-toast {
+  position: fixed; z-index: 20; right: .85rem; bottom: .85rem;
+  display: flex; align-items: center; gap: .7rem; max-width: min(26rem, calc(100vw - 1.7rem));
+  padding: .46rem .55rem .46rem .85rem; border: 1px solid #c8ded4; border-radius: .6rem;
+  background: #f3faf6; color: var(--ap-ink); box-shadow: 0 .35rem 1.2rem #14283a22;
+  font-size: .88rem; overflow-wrap: anywhere;
+}
+.ap .ap-toast button { flex: none; min-height: 2rem; padding: 0 .55rem; font-size: 1.1rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .ap-toast { animation: ap-toast-in 160ms ease-out; }
+  .ap-kpi, .ap-queue, .ap-chips button { transition: background-color 150ms ease, border-color 150ms ease; }
+  @keyframes ap-toast-in {
+    from { opacity: 0; transform: translateY(.35rem); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
 @media (max-width: 850px) {
   .ap-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ap-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }

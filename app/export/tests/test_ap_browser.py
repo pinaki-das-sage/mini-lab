@@ -154,11 +154,19 @@ def check_http(base):
     admin = build_opener(HTTPCookieProcessor(jar))
     restricted = build_opener(HTTPCookieProcessor(CookieJar()))
     assert request(admin, base, api + "/export/dashboard")[0] == 401
+    docs = "/export/index.php?view=api-docs"
+    spec = "/export/index.php/spec/export/openapi.yaml"
+    assert "Sign in" in request(admin, base, docs)[1]
     for username, opener in [("admin", admin), ("blocked", restricted)]:
         assert request(opener, base, api + "/session",
                        {"username": username, "password": "dashboard-test"})[0] == 200
     for path in ["dashboard", "dashboard/csv", "invoices/1"]:
         assert request(restricted, base, api + "/export/" + path)[0] == 403
+    assert request(restricted, base, docs)[0] == 403
+    assert request(restricted, base, spec)[0] == 403
+    assert "swagger-ui-dist@5.34.1" in request(admin, base, docs)[1]
+    assert "openapi: 3.1.0" in request(admin, base, spec)[1]
+    assert request(admin, base, "/export/index.php/spec/common/starter-api.yaml")[0] == 404
     assert request(admin, base, api + "/export/dashboard?from=2025-05-05&to=2025-05-04")[0] == 422
     assert request(admin, base, api + "/export/invoices/999")[0] == 404
     code, report = request(admin, base, api + "/export/dashboard?gl=1")
@@ -167,6 +175,8 @@ def check_http(base):
     assert code == 200 and len(invoice["items"]) == 3 and invoice["history"][0]["ACTION_TYPE"] == "APPROVED"
     code, csv = request(admin, base, api + "/export/dashboard/csv?status=PENDING_APPROVAL")
     assert code == 200 and "'=FORMULA" in csv
+    code, csv = request(admin, base, api + "/export/dashboard/csv?currency=all&vendor=1")
+    assert code == 200 and len(csv.splitlines()) == 4 and "Birch Services" not in csv
     print("AP permissions, report, invoice details and CSV HTTP checks passed.")
     return next(iter(jar))
 
@@ -184,6 +194,9 @@ def check_browser(cdp, base, cookie):
 
     cdp.change("select[name=gl]", "1")
     cdp.wait("document.querySelector('#ap-result-count').textContent === '2 bills'")
+    assert cdp.evaluate("document.querySelector('#ap-toast-text').textContent.startsWith('Filtered by GL account:')")
+    cdp.click("#ap-toast-close")
+    assert cdp.evaluate("document.querySelector('#ap-toast').hidden")
     row = cdp.evaluate("document.querySelector('#ap-rows').innerText")
     dashboard_requests = len(cdp.requests(base + "/api/index.php/export/dashboard?"))
     for index, (engine, url_fragment) in enumerate([
@@ -199,6 +212,7 @@ def check_browser(cdp, base, cookie):
     cdp.change("#ap-engine", "d3")
     cdp.wait("document.querySelectorAll('[data-chart-engine=d3]').length === 4")
     assert len(cdp.requests()) == 4, cdp.requests()
+    assert cdp.evaluate("document.querySelector('#ap-toast-text').textContent === 'Chart library switched to D3.js'")
     print("Chromium Network: only the default library loaded initially, and each dropdown switch loaded only its uncached library.")
 
     cdp.call("Network.emulateNetworkConditions", offline=False, latency=0, downloadThroughput=-1, uploadThroughput=-1)
@@ -286,6 +300,17 @@ def check_browser(cdp, base, cookie):
     for position, bills in [(2, "1 bill"), (3, "1 bill"), (4, "20 bills"), (1, "22 bills")]:
         cdp.click(f"#ap-kpis .ap-kpi:nth-child({position})")
         count(bills)
+        expected = {1: "", 2: "PENDING_APPROVAL", 3: "queue:ready", 4: "queue:exceptions"}[position]
+        assert cdp.evaluate("document.querySelector('#ap-status').value") == expected
+    cdp.change("#ap-status", "queue:exceptions")
+    count("20 bills")
+    cdp.evaluate("""[...document.querySelectorAll('[data-widget=approval] .ap-plot [role=button]')]
+      .find(item => item.getAttribute('aria-label').startsWith('Draft'))
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }))""")
+    count("17 bills")
+    assert cdp.evaluate("document.querySelector('#ap-status').value") == "DRAFT"
+    assert "flag=" not in cdp.requests(base + "/api/index.php/export/dashboard?")[-1]
+    reset()
     for position, bills in [(1, "0 bills"), (2, "20 bills"), (3, "1 bill"), (4, "1 bill")]:
         cdp.click(f"#ap-attention button:nth-child({position})")
         count(bills)
@@ -300,7 +325,49 @@ def check_browser(cdp, base, cookie):
           .find(item => item.getAttribute('aria-label').startsWith({json.dumps(label)}))
           .dispatchEvent(new MouseEvent('click', {{ bubbles: true }}))""")
         count(bills)
+        if widget == "vendor":
+            assert cdp.evaluate("document.querySelector('select[name=vendor]').value") == "1"
+            assert cdp.evaluate("document.querySelector('#ap-kpis strong').textContent") == "3"
+            assert cdp.evaluate("document.querySelector('#ap-chips').textContent.includes('Apex Office')")
+            assert cdp.evaluate("document.querySelector('#ap-toast-text').textContent.startsWith('Filtered by vendor: Apex Office')")
+            assert cdp.evaluate("""[...document.querySelectorAll('#ap-rows tr')]
+              .every(row => row.cells[1].textContent === 'Apex Office')""")
+            assert cdp.evaluate("document.querySelectorAll('.ap-chart-options select').length") == 4
+            cdp.click("#ap-csv")
+            cdp.wait("document.querySelector('#ap-message').textContent === 'Filtered CSV downloaded.'")
+            assert "vendor=1" in cdp.requests(base + "/api/index.php/export/dashboard/csv?")[-1]
         reset()
+    cdp.click("#ap-clear")
+    assert cdp.evaluate("document.querySelectorAll('#ap-toast:not([hidden])').length === 1")
+    assert cdp.evaluate("document.querySelector('#ap-toast-text').textContent === 'All filters cleared'")
+    cdp.wait("document.querySelector('#ap-toast').hidden")
+    cdp.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+    cdp.click("#ap-clear")
+    assert cdp.evaluate("getComputedStyle(document.querySelector('#ap-toast')).animationName") == "none"
+
+    for engine, get_point in [
+        ("echarts", """const [x, y] = echarts.getInstanceByDom(layer).convertToPixel({gridIndex: 0}, [2, 0]);
+            const rect = layer.getBoundingClientRect(); return [rect.left + x, rect.top + y];"""),
+        ("chartjs", """const canvas = layer.querySelector('canvas');
+            const point = Chart.getChart(canvas).getDatasetMeta(0).data[0].getCenterPoint();
+            const rect = canvas.getBoundingClientRect(); return [rect.left + point.x, rect.top + point.y];"""),
+        ("apexcharts", """const rect = layer.querySelector('.apexcharts-bar-area').getBoundingClientRect();
+            return [rect.left + rect.width / 2, rect.top + rect.height / 2];"""),
+    ]:
+        cdp.change("#ap-engine", engine)
+        cdp.wait(f"document.querySelectorAll('[data-chart-engine={engine}]').length === 4")
+        x, y = cdp.evaluate("""(() => {
+          const layer = document.querySelector('[data-widget=vendor] [data-chart-engine]');
+          layer.scrollIntoView({ block: 'center' });
+          """ + get_point + "})()")
+        for mouse_event in ("mousePressed", "mouseReleased"):
+            cdp.call("Input.dispatchMouseEvent", type=mouse_event, x=x, y=y, button="left", clickCount=1)
+        cdp.wait("document.querySelector('select[name=vendor]').value !== ''")
+        count("19 bills")
+        cdp.click("#ap-clear")
+        count("22 bills")
+    cdp.change("#ap-engine", "d3")
+    cdp.wait("document.querySelectorAll('[data-chart-engine=d3]').length === 4")
     print("Chromium: filters, chart cross-filtering, KPI and queue actions, sorting, pagination, details and CSV passed.")
 
     for width in (390, 320):
@@ -324,10 +391,31 @@ def check_browser(cdp, base, cookie):
     print("Chromium: failed CDN switch preserved the active engine and retry succeeded.")
 
 
+def check_swagger(cdp, base):
+    cdp.call("Page.navigate", url=base + "/export/index.php?view=api-docs")
+    cdp.wait("document.querySelectorAll('#export-swagger .opblock').length === 4")
+    assert cdp.evaluate("""[...document.querySelectorAll('.opblock-summary-path')]
+      .map(node => node.textContent).sort()""") == [
+        "/export/dashboard", "/export/dashboard/csv", "/export/invoices/{invoiceId}", "/export/vendor-spend",
+    ]
+    cdp.evaluate("""[...document.querySelectorAll('.opblock')].find(block =>
+      block.querySelector('.opblock-summary-path').textContent === '/export/dashboard')
+      .querySelector('.opblock-summary-control').click()""")
+    cdp.wait("document.querySelector('.opblock.is-open .try-out__btn') !== null")
+    cdp.click(".opblock.is-open .try-out__btn")
+    cdp.wait("document.querySelector('.opblock.is-open input[placeholder*=vendor]') !== null || "
+             "document.querySelector('.opblock.is-open .parameters')?.textContent.includes('vendor')")
+    cdp.click(".opblock.is-open .execute")
+    cdp.wait("document.querySelector('.live-responses-table tbody .response-col_status')?.textContent.trim() === '200'")
+    assert cdp.requests(base + "/api/index.php/export/dashboard")
+    assert not cdp.evaluate("Boolean(document.querySelector('#export-swagger .errors-wrapper'))")
+    print("Swagger renders all four Export operations, resolves their contracts, and executes the authenticated report.")
+
+
 def main():
     with ExitStack() as stack:
         temporary = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="intelliflow-ap-")))
-        for name in ("app", "public", "vendor"):
+        for name in ("app", "openapi", "public", "vendor"):
             shutil.copytree(ROOT / name, temporary / name)
         (temporary / "storage").mkdir()
         (temporary / "app/bootstrap.php").write_text(
@@ -352,7 +440,9 @@ def main():
             log.seek(0)
             raise RuntimeError(log.read())
         cookie = check_http(base)
-        check_browser(start_browser(stack, temporary / "chrome"), base, cookie)
+        cdp = start_browser(stack, temporary / "chrome")
+        check_browser(cdp, base, cookie)
+        check_swagger(cdp, base)
 
 
 if __name__ == "__main__":

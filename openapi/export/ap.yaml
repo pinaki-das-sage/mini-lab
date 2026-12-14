@@ -58,6 +58,13 @@ parameters:
     in: query
     schema: {type: string, default: desc, enum: [asc, desc]}
 
+responses:
+  MethodNotAllowed:
+    description: The operation accepts GET.
+    content:
+      application/json:
+        schema: {$ref: '../common/errors.yaml#/Error'}
+
 schemas:
   numeric:
     description: Oracle numeric value. OCI8 may supply it as a decimal string.
@@ -227,7 +234,7 @@ dashboard:
     tags: [Export]
     operationId: getInvoiceDashboard
     summary: Read the Finance overview dashboard
-    description: Returns aggregates, filter options and the requested page of 15 matching invoices.
+    description: Returns aggregates, filter options and the requested page of up to 15 matching invoices. Supplied filters are applied together.
     x-required-permission: exports.read
     security: [{sessionCookie: []}]
     parameters:
@@ -274,6 +281,7 @@ dashboard:
                 options: {$ref: '#/schemas/options'}
       '401': {$ref: '../common/errors.yaml#/Unauthorized'}
       '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
       '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
       '500': {$ref: '../common/errors.yaml#/ServerError'}
 
@@ -282,6 +290,7 @@ csv:
     tags: [Export]
     operationId: downloadApInvoicesCsv
     summary: Download all filtered invoices as CSV
+    description: Uses the report filters and requested sort order. The download covers all matching rows across pages.
     x-required-permission: exports.read
     security: [{sessionCookie: []}]
     parameters:
@@ -300,20 +309,21 @@ csv:
     responses:
       '200':
         description: CSV attachment. Empty results return column headers.
+        headers:
+          Content-Disposition:
+            schema: {type: string}
+            example: 'attachment; filename="ap-invoices.csv"'
         content:
           text/csv:
             schema: {type: string}
       '401': {$ref: '../common/errors.yaml#/Unauthorized'}
       '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
       '422':
         description: Invalid filter or more than 50,000 matching invoices.
         content:
           application/json:
-            schema:
-              type: object
-              required: [error]
-              properties:
-                error: {type: string}
+            schema: {$ref: '../common/errors.yaml#/Error'}
       '500': {$ref: '../common/errors.yaml#/ServerError'}
 
 invoice:
@@ -337,5 +347,6 @@ invoice:
       '401': {$ref: '../common/errors.yaml#/Unauthorized'}
       '403': {$ref: '../common/errors.yaml#/Forbidden'}
       '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
       '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
       '500': {$ref: '../common/errors.yaml#/ServerError'}

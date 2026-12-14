@@ -36,7 +36,7 @@ function filterOptions(container, model, selectFilter) {
   container.append(details);
 }
 
-export function createChartManager(widgets, selector, status, filter) {
+export function createChartManager(widgets, selector, status, filter, switched) {
   selector.replaceChildren(...Object.entries(engines).map(([key, engine]) => new Option(engine.label, key)));
   const slots = [...widgets].map(widget => ({
     kind: widget.dataset.widget, plot: widget.querySelector(".ap-plot"),
@@ -69,7 +69,7 @@ export function createChartManager(widgets, selector, status, filter) {
 
   async function replace(engine, snapshot) {
     const select = changes => {
-      if (rendered === snapshot && report === snapshot && active === engine) filter(changes);
+      if (rendered === snapshot && active === engine) filter(changes);
     };
     const version = selection;
     const staged = await Promise.allSettled(slots.map(async slot => {
@@ -106,8 +106,10 @@ export function createChartManager(widgets, selector, status, filter) {
       }
       slot.note.textContent = layer.note;
     });
+    const changedEngine = engine !== active;
     active = engine;
     rendered = snapshot;
+    if (changedEngine && engine.notify) switched(engine.label);
   }
 
   async function draw() {
@@ -132,7 +134,7 @@ export function createChartManager(widgets, selector, status, filter) {
     }
   }
 
-  async function choose() {
+  async function choose(event) {
     const key = selector.value;
     const engine = engines[key];
     if (!engine) return;
@@ -143,7 +145,7 @@ export function createChartManager(widgets, selector, status, filter) {
     try {
       const [{ renderChart }] = await Promise.all([engine.adapter(), loadChartLibrary(engine)]);
       if (version !== selection) return;
-      target = active?.key === key ? active : { key, label: engine.label, renderChart };
+      target = active?.key === key ? active : { key, label: engine.label, renderChart, notify: Boolean(event) };
     } catch (error) {
       if (version !== selection) return;
       target = active;

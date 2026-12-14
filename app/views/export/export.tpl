@@ -17,6 +17,7 @@
       </select>
       <button type="button" id="ap-clear">Clear filters</button>
       <button type="button" id="ap-refresh">Refresh</button>
+      <a class="ap-api-link" href="{$base_path|escape}/export/index.php?view=api-docs">API documentation</a>
     </div>
   </header>
 
@@ -121,6 +122,11 @@
     <header class="ap-row"><h2 id="ap-detail-title">Bill details</h2><form method="dialog"><button>Close</button></form></header>
     <div id="ap-detail-body"></div>
   </dialog>
+  <div id="ap-toast" class="ap-toast" hidden>
+    <span id="ap-toast-text"></span>
+    <button type="button" id="ap-toast-close" aria-label="Dismiss notification">&times;</button>
+  </div>
+  <div class="ap-sr" id="ap-toast-announcement" role="status"></div>
 </div>
 {/block}
 {block name='scripts'}

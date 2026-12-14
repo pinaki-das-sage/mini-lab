@@ -13,8 +13,19 @@ if (!intelliFlowCan($user, 'exports', 'read')) {
     intelliFlowRender('error.tpl', ['title' => 'Access denied', 'user' => $user, 'message' => 'Export read permission required.']);
     exit;
 }
-require_once dirname(__DIR__, 2) . '/app/export/services/vendor_spend.php';
+$pathInfo = $_SERVER['PATH_INFO'] ?? '';
+if ($pathInfo !== '') {
+    require_once dirname(__DIR__, 2) . '/app/export/api/openapi.php';
+    session_write_close();
+    intelliFlowServeExportOpenApi($pathInfo);
+    exit;
+}
 $view = $_GET['view'] ?? null;
+if ($view === 'api-docs') {
+    intelliFlowRender('export/api_docs.tpl', ['user' => $user, 'title' => 'Export API documentation']);
+    exit;
+}
+require_once dirname(__DIR__, 2) . '/app/export/services/vendor_spend.php';
 if (in_array($view, ['ap', 'overview', 'chartjs', 'echarts'], true)) {
     header('Location: ' . intelliFlowUrl('/export/index.php'), true, 302);
     exit;
