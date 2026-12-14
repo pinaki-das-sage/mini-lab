@@ -24,7 +24,7 @@ function intelliFlowBasePath(): string
     }
     $script = $_SERVER['SCRIPT_NAME'] ?? '/index.php';
     if ($script === '' || $script[0] !== '/') { $script = '/index.php'; }
-    $base = preg_replace('#/(?:api|login|logout|users|master_data|ingestion|approvals|export)/index\.php$#', '', $script);
+    $base = preg_replace('#/(?:api|docs|login|logout|users|master_data|ingestion|approvals|export)/index\.php$#', '', $script);
     if ($base === $script) { $base = preg_replace('#/index\.php$#', '', $script); }
     return rtrim($base ?? '', '/');
 }

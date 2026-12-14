@@ -28,6 +28,7 @@ public/<team>/index.php             Team page entry point
 openapi/<team>/                     Team API contracts
 openapi/openapi.yaml                Root OpenAPI document
 public/api/index.php                Shared JSON entry point
+public/docs/index.php               Shared Swagger UI and allowlisted OpenAPI documents
 app/bootstrap.php                   Shared startup and Oracle connection
 app/common/view/web.php             Smarty, sessions, and CSRF
 app/common/auth/permissions.php     Permission registry and checks

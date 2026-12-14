@@ -1,0 +1,18 @@
+openapi: 3.1.0
+info:
+  title: IntelliFlow Hub Ingestion API
+  version: 0.1.0
+  description: Operations marked planned are draft contracts and may be unavailable.
+servers:
+  - url: /api/index.php
+paths:
+  /ingestion/uploads:
+    $ref: './upload.yaml#/upload'
+  /ingestion/uploads/{uploadId}/extraction:
+    $ref: './extraction.yaml#/extraction'
+components:
+  securitySchemes:
+    sessionCookie:
+      $ref: '../common/security.yaml#/sessionCookie'
+    csrfToken:
+      $ref: '../common/security.yaml#/csrfToken'

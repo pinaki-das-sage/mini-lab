@@ -392,12 +392,36 @@ def check_browser(cdp, base, cookie):
 
 
 def check_swagger(cdp, base):
-    cdp.call("Page.navigate", url=base + "/export/index.php?view=api-docs")
-    cdp.wait("document.querySelectorAll('#export-swagger .opblock').length === 4")
-    assert cdp.evaluate("""[...document.querySelectorAll('.opblock-summary-path')]
-      .map(node => node.textContent).sort()""") == [
-        "/export/dashboard", "/export/dashboard/csv", "/export/invoices/{invoiceId}", "/export/vendor-spend",
-    ]
+    docs = base + "/docs/index.php"
+    specs = docs + "/spec/"
+    chart_requests = len(cdp.requests())
+    cdp.call("Page.navigate", url=docs)
+    cdp.wait("document.querySelectorAll('#swagger-ui .opblock').length === 18")
+    assert cdp.evaluate("document.querySelector('#swagger-specification').selectedOptions[0].textContent") == "Complete API"
+    initial = cdp.requests(specs)
+    assert initial[0] == specs + "openapi.yaml"
+    assert len(initial) == len(set(initial)), initial
+    assert not any(url.endswith("/openapi.yaml") for url in initial[1:]), initial
+    assert len(cdp.requests()) == chart_requests + 2, cdp.requests()
+    for manifest, paths in [
+        ("master_data/openapi.yaml", ["/master_data/vendors"]),
+        ("ingestion/openapi.yaml", ["/ingestion/uploads", "/ingestion/uploads/{uploadId}/extraction"]),
+        ("approvals/openapi.yaml", ["/approvals/invoices/{invoiceId}/decision"]),
+        ("export/openapi.yaml", ["/export/dashboard", "/export/dashboard/csv", "/export/invoices/{invoiceId}",
+                                 "/export/invoices/{invoiceId}/intacct-preview", "/export/vendor-spend"]),
+    ]:
+        before = len(cdp.requests(specs))
+        cdp.change("#swagger-specification", "/docs/index.php/spec/" + manifest)
+        cdp.wait(f"document.querySelectorAll('#swagger-ui:not([hidden]) .opblock').length === {len(paths)}")
+        assert cdp.evaluate("""[...document.querySelectorAll('.opblock-summary-path')]
+          .map(node => node.textContent).sort()""") == paths
+        assert cdp.requests(specs)[before:] == [specs + manifest], cdp.requests(specs)[before:]
+    before = len(cdp.requests(specs))
+    cdp.change("#swagger-specification", "/docs/index.php/spec/master_data/openapi.yaml")
+    cdp.wait("document.querySelectorAll('#swagger-ui:not([hidden]) .opblock').length === 1")
+    cdp.change("#swagger-specification", "/docs/index.php/spec/export/openapi.yaml")
+    cdp.wait("document.querySelectorAll('#swagger-ui:not([hidden]) .opblock').length === 5")
+    assert len(cdp.requests(specs)) == before
     cdp.evaluate("""[...document.querySelectorAll('.opblock')].find(block =>
       block.querySelector('.opblock-summary-path').textContent === '/export/dashboard')
       .querySelector('.opblock-summary-control').click()""")
@@ -408,8 +432,16 @@ def check_swagger(cdp, base):
     cdp.click(".opblock.is-open .execute")
     cdp.wait("document.querySelector('.live-responses-table tbody .response-col_status')?.textContent.trim() === '200'")
     assert cdp.requests(base + "/api/index.php/export/dashboard")
-    assert not cdp.evaluate("Boolean(document.querySelector('#export-swagger .errors-wrapper'))")
-    print("Swagger renders all four Export operations, resolves their contracts, and executes the authenticated report.")
+    assert not cdp.evaluate("Boolean(document.querySelector('#swagger-ui .errors-wrapper'))")
+
+    before = len(cdp.requests(specs))
+    cdp.call("Page.navigate", url=base + "/export/index.php?view=api-docs")
+    cdp.wait("location.search === '?spec=export' && document.querySelectorAll('#swagger-ui .opblock').length === 5")
+    direct_export = cdp.requests(specs)[before:]
+    assert direct_export[0] == specs + "export/openapi.yaml"
+    assert all(url.startswith((specs + "export/", specs + "common/")) for url in direct_export), direct_export
+    assert len(direct_export) == len(set(direct_export)), direct_export
+    print("Shared Swagger renders all five selections, loads only their dependencies, reuses requests, and executes an authenticated report.")
 
 
 def main():

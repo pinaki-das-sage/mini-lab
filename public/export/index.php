@@ -15,14 +15,19 @@ if (!intelliFlowCan($user, 'exports', 'read')) {
 }
 $pathInfo = $_SERVER['PATH_INFO'] ?? '';
 if ($pathInfo !== '') {
-    require_once dirname(__DIR__, 2) . '/app/export/api/openapi.php';
-    session_write_close();
-    intelliFlowServeExportOpenApi($pathInfo);
+    if (in_array($pathInfo, [
+        '/spec/export/openapi.yaml', '/spec/export/ap.yaml', '/spec/export/dashboards.yaml', '/spec/export/intacct-preview.yaml',
+        '/spec/common/security.yaml', '/spec/common/errors.yaml',
+    ], true)) {
+        header('Location: ' . intelliFlowUrl('/docs/index.php') . $pathInfo, true, 307);
+    } else {
+        http_response_code(404);
+    }
     exit;
 }
 $view = $_GET['view'] ?? null;
 if ($view === 'api-docs') {
-    intelliFlowRender('export/api_docs.tpl', ['user' => $user, 'title' => 'Export API documentation']);
+    header('Location: ' . intelliFlowUrl('/docs/index.php?spec=export'), true, 302);
     exit;
 }
 require_once dirname(__DIR__, 2) . '/app/export/services/vendor_spend.php';

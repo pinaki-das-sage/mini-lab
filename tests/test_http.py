@@ -48,6 +48,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='intelliflow-http-') as directory:
         temp = Path(directory)
         shutil.copytree(ROOT / 'app', temp / 'app')
+        shutil.copytree(ROOT / 'openapi', temp / 'openapi')
         shutil.copytree(ROOT / 'public', temp / 'public')
         shutil.copy2(ROOT / 'tests/support/sqlite_bootstrap.php', temp / 'app/bootstrap.php')
         (temp / 'vendor').symlink_to(ROOT / 'vendor', target_is_directory=True)
@@ -91,6 +92,14 @@ def main():
             for filename in ('ap/dashboard.js', 'ap/dashboard.css', 'ap/charts/manager.js', 'chart-loader.js'):
                 status, asset = request(mounted, base, '/mini/public/assets/export/' + filename)
                 assert status == 200 and asset, filename
+            docs = '/docs/index.php'
+            specs = docs + '/spec/'
+            status, mounted_docs = request(mounted, base, '/mini/public' + docs)
+            assert status == 200 and '/mini/public/assets/js/swagger.js' in mounted_docs
+            status, mounted_spec = request(mounted, base, '/mini/public' + specs + 'openapi.yaml')
+            assert status == 200 and 'url: /mini/public/api/index.php' in mounted_spec
+            assert request(admin, base, specs + 'openapi.yaml')[0] == 401
+            assert '<h1>Sign in</h1>' in request(admin, base, docs)[1]
             status, login_page = request(browser, base, '/login/index.php')
             login_token = re.search(r'name="csrf" value="([a-f0-9]+)"', login_page).group(1)
             body = urllib.parse.urlencode({'username': 'admin', 'password': 'admin', 'csrf': login_token}).encode()
@@ -108,6 +117,10 @@ def main():
             status, data = request(admin, base, '/api/index.php/session', 'POST', {'username': 'admin', 'password': 'admin'})
             assert status == 200 and data['user']['role'] == 'admin' and data['user']['permissions'] == {}
             csrf = data['csrf_token']
+            assert request(admin, base, specs + 'openapi.yaml', 'HEAD') == (200, '')
+            assert request(admin, base, specs + 'openapi.yaml', 'POST')[0] == 405
+            for path in ['unknown.yaml', 'export/%2e%2e/%2e%2e/%2e%2e/.env', 'common/../../index.php']:
+                assert request(admin, base, specs + path)[0] == 404
             with closing(sqlite3.connect(temp / 'test.sqlite')) as db, db:
                 db.executescript('''
                     CREATE TABLE VENDORS (VENDOR_ID INTEGER PRIMARY KEY, VENDOR_NAME TEXT NOT NULL);
@@ -158,6 +171,12 @@ def main():
             assert status == 403
             status, _ = request(graduate, base, '/export/index.php')
             assert status == 403
+            status, page = request(graduate, base, docs)
+            assert status == 200 and 'Master Data</option>' in page and 'Complete API</option>' not in page
+            assert request(graduate, base, specs + 'master_data/master-data.yaml')[0] == 200
+            assert request(graduate, base, specs + 'export/ap.yaml')[0] == 403
+            assert request(graduate, base, specs + 'common/starter-api.yaml')[0] == 403
+            assert request(graduate, base, docs + '?spec=complete')[0] == 403
             payload['permissions'] = {'exports': {'read': True}}
             payload.pop('password')
             status, _ = request(admin, base, f'/api/index.php/users/{user_id}', 'PUT', payload, csrf)
@@ -166,6 +185,9 @@ def main():
             assert status == 200 and len(data['vendors']) == 2
             status, _ = request(graduate, base, '/export/index.php')
             assert status == 200
+            assert request(graduate, base, docs + '?spec=export')[0] == 200
+            assert request(graduate, base, specs + 'export/intacct-preview.yaml')[0] == 200
+            assert request(graduate, base, specs + 'openapi.yaml')[0] == 403
             status, _ = request(graduate, base, '/users/index.php')
             assert status == 403
             payload['permissions'] = {'invoices': {'read': True}}

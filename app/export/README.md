@@ -2,7 +2,7 @@
 
 Open `/export/index.php` as a user with export read permission. The **Finance overview** is the single Export dashboard. Previous view links redirect to this URL.
 
-Open **API documentation** on Finance overview or visit `/export/index.php?view=api-docs` for Swagger UI. It uses Swagger UI 5.34.1 from jsDelivr and the [Export OpenAPI entry point](../../openapi/export/openapi.yaml), which references the same contracts as the root specification. Sign in with Export read permission before using **Try it out**. The browser sends the current session cookie to the API.
+Open **API documentation** on Finance overview or visit `/docs/index.php?spec=export` to select Export in the shared Swagger UI. The [Export OpenAPI entry point](../../openapi/export/openapi.yaml) references the same contracts as the Complete API. The [shared Swagger setup](../../README.md#swagger-ui) lists the CDN version, team selections, and access rules.
 
 The dashboard includes Finance overview, Processing volume, Workflow status, Processed by vendor, Currency mix, What needs a closer look, Cycle time snapshot, and Recent bills. The shared application shell provides navigation and sign-in.
 

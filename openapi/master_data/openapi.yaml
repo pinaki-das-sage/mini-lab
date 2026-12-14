@@ -1,0 +1,14 @@
+openapi: 3.1.0
+info:
+  title: IntelliFlow Hub Master Data API
+  version: 0.1.0
+  description: Operations marked planned are draft contracts and may be unavailable.
+servers:
+  - url: /api/index.php
+paths:
+  /master_data/vendors:
+    $ref: './master-data.yaml#/vendors'
+components:
+  securitySchemes:
+    sessionCookie:
+      $ref: '../common/security.yaml#/sessionCookie'
