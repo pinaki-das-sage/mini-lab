@@ -89,6 +89,7 @@ def main():
             status, mounted_export = request(mounted, base, mounted_export_path)
             assert status == 200 and '/mini/public/assets/export/ap/dashboard.js' in mounted_export
             assert 'data-api="/mini/public/api/index.php/export"' in mounted_export
+            assert 'API documentation' not in mounted_export and '/docs/index.php' not in mounted_export
             for filename in ('ap/dashboard.js', 'ap/dashboard.css', 'ap/charts/manager.js', 'chart-loader.js'):
                 status, asset = request(mounted, base, '/mini/public/assets/export/' + filename)
                 assert status == 200 and asset, filename
@@ -98,6 +99,8 @@ def main():
             assert status == 200 and '/mini/public/assets/js/swagger.js' in mounted_docs
             status, mounted_spec = request(mounted, base, '/mini/public' + specs + 'openapi.yaml')
             assert status == 200 and 'url: /mini/public/api/index.php' in mounted_spec
+            assert request(mounted, base, mounted_export_path + '?view=api-docs')[0] == 404
+            assert request(mounted, base, mounted_export_path + '/spec/export/openapi.yaml')[0] == 404
             assert request(admin, base, specs + 'openapi.yaml')[0] == 401
             assert '<h1>Sign in</h1>' in request(admin, base, docs)[1]
             status, login_page = request(browser, base, '/login/index.php')

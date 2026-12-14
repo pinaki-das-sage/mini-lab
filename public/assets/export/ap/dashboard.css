@@ -32,7 +32,6 @@
 .ap button:hover:not(:disabled), .ap button[aria-pressed=true] { background: var(--ap-wash); border-color: #84bdb4; }
 .ap :focus-visible { outline: 2px solid #167e77; outline-offset: 2px; }
 .ap button:disabled { cursor: default; opacity: .55; }
-.ap-api-link { padding: .35rem .25rem; color: var(--ap-accent); font-size: .85rem; font-weight: 650; }
 .ap .ap-primary { background: var(--ap-accent); color: #fff; border-color: var(--ap-accent); }
 .ap .ap-primary:hover:not(:disabled) { background: #205c4e; }
 .ap-panel {

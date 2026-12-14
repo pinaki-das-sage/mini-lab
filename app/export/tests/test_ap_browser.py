@@ -154,8 +154,8 @@ def check_http(base):
     admin = build_opener(HTTPCookieProcessor(jar))
     restricted = build_opener(HTTPCookieProcessor(CookieJar()))
     assert request(admin, base, api + "/export/dashboard")[0] == 401
-    docs = "/export/index.php?view=api-docs"
-    spec = "/export/index.php/spec/export/openapi.yaml"
+    docs = "/docs/index.php?spec=export"
+    spec = "/docs/index.php/spec/export/openapi.yaml"
     assert "Sign in" in request(admin, base, docs)[1]
     for username, opener in [("admin", admin), ("blocked", restricted)]:
         assert request(opener, base, api + "/session",
@@ -166,6 +166,8 @@ def check_http(base):
     assert request(restricted, base, spec)[0] == 403
     assert "swagger-ui-dist@5.34.1" in request(admin, base, docs)[1]
     assert "openapi: 3.1.0" in request(admin, base, spec)[1]
+    assert request(admin, base, "/export/index.php?view=api-docs")[0] == 404
+    assert request(admin, base, "/export/index.php/spec/export/openapi.yaml")[0] == 404
     assert request(admin, base, "/export/index.php/spec/common/starter-api.yaml")[0] == 404
     assert request(admin, base, api + "/export/dashboard?from=2025-05-05&to=2025-05-04")[0] == 422
     assert request(admin, base, api + "/export/invoices/999")[0] == 404
@@ -435,7 +437,7 @@ def check_swagger(cdp, base):
     assert not cdp.evaluate("Boolean(document.querySelector('#swagger-ui .errors-wrapper'))")
 
     before = len(cdp.requests(specs))
-    cdp.call("Page.navigate", url=base + "/export/index.php?view=api-docs")
+    cdp.call("Page.navigate", url=docs + "?spec=export")
     cdp.wait("location.search === '?spec=export' && document.querySelectorAll('#swagger-ui .opblock').length === 5")
     direct_export = cdp.requests(specs)[before:]
     assert direct_export[0] == specs + "export/openapi.yaml"

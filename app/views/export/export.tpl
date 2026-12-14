@@ -17,7 +17,6 @@
       </select>
       <button type="button" id="ap-clear">Clear filters</button>
       <button type="button" id="ap-refresh">Refresh</button>
-      <a class="ap-api-link" href="{$base_path|escape}/docs/index.php?spec=export">API documentation</a>
     </div>
   </header>
 
