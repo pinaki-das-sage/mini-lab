@@ -113,13 +113,13 @@ def main():
             assert status == 403
             payload['permissions'] = {'invoices': {'read': True}}
             payload.pop('password')
-            status, data = request(admin, base, f'/api/index.php/users/{user_id}', 'PUT', payload, csrf)
+            status, data = request(admin, base, f'/api/index.php/users/{user_id}', 'POST', payload, csrf)
             assert status == 200 and data['user']['permissions']['invoices']['read'] is True and 'vendors' not in data['user']['permissions']
             status, data = request(graduate, base, '/api/index.php/session')
             assert status == 200 and data['user']['permissions']['invoices']['read'] is True
-            status, _ = request(admin, base, '/api/index.php/users/1', 'DELETE', csrf=csrf)
+            status, _ = request(admin, base, '/api/index.php/users/1/delete', 'POST', csrf=csrf)
             assert status == 422
-            status, _ = request(admin, base, f'/api/index.php/users/{user_id}', 'DELETE', csrf=csrf)
+            status, _ = request(admin, base, f'/api/index.php/users/{user_id}/delete', 'POST', csrf=csrf)
             assert status == 200
             status, _ = request(graduate, base, '/api/index.php/session')
             assert status == 401

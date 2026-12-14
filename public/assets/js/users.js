@@ -106,7 +106,7 @@
             remove.addEventListener('click', async () => {
                 if (!window.confirm(`Delete user ${user.username}?`)) return;
                 try {
-                    await request('/users/' + user.id, { method: 'DELETE' });
+                    await request('/users/' + user.id + '/delete', { method: 'POST' });
                     editor.hidden = true;
                     await loadUsers();
                     showMessage('User deleted.');
@@ -154,7 +154,7 @@
         };
         if (form.elements.password.value) payload.password = form.elements.password.value;
         try {
-            await request(id ? '/users/' + id : '/users', { method: id ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+            await request(id ? '/users/' + id : '/users', { method: 'POST', body: JSON.stringify(payload) });
             editor.hidden = true;
             await loadUsers();
             showMessage(id ? 'User updated.' : 'User created.');

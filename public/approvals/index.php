@@ -158,12 +158,10 @@ try {
         $invoice = $detail['invoice'];
         // Decision form: level 1 for a bill waiting at level 1, level 2 for one level 1 has approved.
         $decideLevel = null;
-        if (!$invoice['is_legacy'] && $invoice['created_by'] !== (int) $user['id']) {
-            if ($invoice['status'] === 'PENDING_APPROVAL' && $invoice['current_level'] === 0 && approvalsCanUseLevel($user, 1)) {
-                $decideLevel = 1;
-            } elseif ($invoice['status'] === 'PARTIALLY_APPROVED' && $invoice['current_level'] === 1 && approvalsCanUseLevel($user, 2)) {
-                $decideLevel = 2;
-            }
+        if ($invoice['status'] === 'PENDING_APPROVAL' && $invoice['current_level'] === 0 && approvalsCanUseLevel($user, 1)) {
+            $decideLevel = 1;
+        } elseif ($invoice['status'] === 'PARTIALLY_APPROVED' && $invoice['current_level'] === 1 && approvalsCanUseLevel($user, 2)) {
+            $decideLevel = 2;
         }
         intelliFlowRender('approvals/invoice.tpl', [
             'user' => $user,
@@ -183,7 +181,7 @@ try {
         intelliFlowRender('approvals/queue.tpl', [
             'user' => $user,
             'title' => 'Level ' . $level . ' approvals',
-            'sections' => [['level' => $level, 'invoices' => (new ApprovalQueueReader($db))->listForLevel($level, (int) $user['id'])]],
+            'sections' => [['level' => $level, 'invoices' => (new ApprovalQueueReader($db))->listForLevel($level)]],
             'active_view' => $view,
             'approval_levels' => $approvalLevels,
             'flash' => $flash,

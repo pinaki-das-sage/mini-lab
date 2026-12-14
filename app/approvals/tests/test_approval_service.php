@@ -48,10 +48,11 @@ $db->addInvoice(11, 1500.00, $creator);
 $service->approve(11, $admin, 0);
 checkApproval($service->approve(11, $admin, 1)['status'] === 'APPROVED', 'An admin must be able to approve at both levels.');
 
-// Level order, self-approval and a missing user.
+// Level order and a missing user; the submitter may approve their own bill when they hold the level flag.
 $db->addInvoice(3, 1500.00, $creator);
 expectApprovalFailure(ApprovalForbiddenException::class, fn () => $service->approve(3, $levelTwo, 0), $db, 3, 'Level 2 must not approve before level 1.');
-expectApprovalFailure(ApprovalForbiddenException::class, fn () => $service->approve(3, $creator, 0), $db, 3, 'The creator must not approve their own invoice.');
+$db->addInvoice(12, 500.00, $creator);
+checkApproval($service->approve(12, $creator, 0)['status'] === 'APPROVED', 'A submitter with the level 1 flag must be able to approve their own bill.');
 expectApprovalFailure(ApprovalForbiddenException::class, fn () => $service->approve(3, ['username' => ''] + $levelOne, 0), $db, 3, 'A request without a user must be refused.');
 
 // Rejection needs a reason, resets the level, and logs the reason at the rejecting level.
@@ -81,24 +82,24 @@ catch (ApprovalValidationException $error) {
 checkApproval($db->status(5) === 'PENDING_APPROVAL' && $db->logCount(5) === 1, 'A failed approval must roll back.');
 checkApproval($service->reject(5, $levelOne, 0, 'Fix the GL codes')['status'] === 'REJECTED', 'Invalid GL coding must not block rejection.');
 
-// Legacy invoices have no owner and are read-only.
+// Bills without an uploader or a SUBMITTED row (seed bills) are decided like any other.
 $db->addInvoice(6, 200.00, null);
-expectApprovalFailure(ApprovalStaleException::class, fn () => $service->approve(6, $levelOne, 0), $db, 6, 'A legacy invoice must not be approvable.');
+checkApproval($service->approve(6, $levelOne, 0)['status'] === 'APPROVED', 'A bill without an uploader must be approvable.');
 expectApprovalFailure(ApprovalNotFoundException::class, fn () => $service->approve(999, $levelOne, 0), $db, 1, 'A missing invoice must be reported as not found.');
 
-// Queues list waiting invoices at the caller's level only, skip legacy invoices, and flag invoices the caller may not decide on.
+// Queues list every bill waiting at the caller's level, oldest first, whoever submitted it.
 $db->addInvoice(7, 500.00, $levelOne);
 $db->addInvoice(8, 1500.00, $creator);
 $service->approve(8, $levelOne, 0);
 $db->addInvoice(9, 1500.00, $creator);
 $levelOneQueue = $service->queue($levelOne, 1);
-checkApproval(array_column($levelOneQueue, 'invoiceId') === [7, 9], 'The level 1 queue must list only owned invoices waiting at level 1, oldest first.');
+checkApproval(array_column($levelOneQueue, 'invoiceId') === [7, 9], 'The level 1 queue must list every invoice waiting at level 1, oldest first.');
 checkApproval($levelOneQueue[1]['invoiceNumber'] === 'INV-9' && $levelOneQueue[1]['vendorName'] === 'Acme Supplies'
-    && $levelOneQueue[1]['requiredLevels'] === 2 && $levelOneQueue[1]['submittedBy'] === 'creator' && $levelOneQueue[1]['blockedReason'] === null, 'Queue rows must carry invoice details.');
-checkApproval($levelOneQueue[0]['blockedReason'] === 'You submitted this invoice.', 'The creator must see their own invoice as blocked.');
+    && $levelOneQueue[1]['requiredLevels'] === 2 && $levelOneQueue[1]['submittedBy'] === 'creator', 'Queue rows must carry invoice details.');
+checkApproval($levelOneQueue[0]['submittedBy'] === 'level.one', 'The submitter must still see their own bill in the queue.');
 $levelTwoQueue = $service->queue($levelTwo, 2);
 checkApproval(array_column($levelTwoQueue, 'invoiceId') === [8] && $levelTwoQueue[0]['level1ApprovedBy'] === 'level.one', 'The level 2 queue must list invoices approved at level 1.');
-checkApproval($service->queue($movedUser, 2)[0]['blockedReason'] === null, 'A level 1 approver may approve level 2 of the same invoice.');
+checkApproval(array_column($service->queue($movedUser, 2), 'invoiceId') === [8], 'A level 1 approver may approve level 2 of the same invoice.');
 foreach ([[ApprovalForbiddenException::class, $levelOne, 2], [ApprovalValidationException::class, $levelOne, 3]] as [$class, $queueUser, $queueLevel]) {
     try { $service->queue($queueUser, $queueLevel); throw new RuntimeException('Queue access was not refused.'); }
     catch (ApprovalException $error) { checkApproval($error instanceof $class, 'Queue refusal must raise ' . $class . '.'); }

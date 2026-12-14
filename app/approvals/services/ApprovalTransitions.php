@@ -9,9 +9,9 @@ declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/common/auth/permissions.php';
 
 /**
- * Invoice arrays passed to these helpers use the keys status, approval_level, required_levels and created_by.
+ * Invoice arrays passed to these helpers use the keys status, approval_level and required_levels.
  * approval_level counts the levels already approved in the current cycle (0 after submit or rejection).
- * Locking, stale checks and separation of duties between approvers belong to the approval service.
+ * Locking and stale checks belong to the approval service; any employee with the right permission may act on any invoice.
  */
 final class ApprovalTransitions
 {
@@ -24,12 +24,12 @@ final class ApprovalTransitions
         $levels = intelliFlowApprovalLevelObjects();
         $flag = intelliFlowApprovalLevelAction();
         $submit = ['action' => self::SUBMIT, 'to_status' => 'PENDING_APPROVAL', 'to_level' => 0,
-            'permission' => ['invoices', 'update'], 'creator_only' => true, 'reason_required' => false,
+            'permission' => ['invoices', 'update'], 'reason_required' => false,
             'sets_required_levels' => true, 'log_action' => 'SUBMITTED', 'log_level' => 1];
-        $approve = ['action' => self::APPROVE, 'creator_only' => false,
+        $approve = ['action' => self::APPROVE,
             'reason_required' => false, 'sets_required_levels' => false, 'log_action' => 'APPROVED'];
         $reject = ['action' => self::REJECT, 'to_status' => 'REJECTED', 'to_level' => 0,
-            'creator_only' => false, 'reason_required' => true,
+            'reason_required' => true,
             'sets_required_levels' => false, 'log_action' => 'REJECTED'];
 
         return [
@@ -84,8 +84,7 @@ final class ApprovalTransitions
         [$object, $action] = $transition['permission'];
         $level = array_search($object, intelliFlowApprovalLevelObjects(), true);
         $allowed = $level !== false ? intelliFlowCanApproveAtLevel($user, $level) : intelliFlowCan($user, $object, $action);
-        if (!$allowed) { return false; }
-        return !$transition['creator_only'] || (isset($invoice['created_by'], $user['id']) && (int) $invoice['created_by'] === (int) $user['id']);
+        return $allowed;
     }
 
     /** Transitions the user may start from the invoice's current state, for deciding which buttons to show. */

@@ -14,7 +14,7 @@ Callers check access first. Styles live in invoice.tpl.
 <h1>{$inv.invoice_number|escape}</h1>
 <p class="rv-sub">{$inv.vendor_name|escape}</p>
 <p style="margin:10px 0 0"><span class="rv-badge rv-badge--{$inv.status|lower|replace:'_':'-'|escape}">{$inv.status_text|escape}</span></p>
-{if $req > 0 && !$inv.is_legacy && $inv.status != 'REJECTED'}
+{if $req > 0 && $inv.status != 'REJECTED'}
 <ul class="rv-steps">
 <li class="{if $isApproved || $cur >= 1}is-done{elseif $inv.status == 'PENDING_APPROVAL'}is-current{/if}">Level 1 approval</li>
 {if $req == 2}<li class="{if $isApproved || $cur >= 2}is-done{elseif $inv.status == 'PARTIALLY_APPROVED'}is-current{/if}">Level 2 approval</li>{/if}
@@ -24,8 +24,6 @@ Callers check access first. Styles live in invoice.tpl.
 </div>
 <div class="rv-total"><small>Total</small><strong>{$inv.total_amount|escape}</strong><span>{$inv.currency_code|escape}</span></div>
 </section>
-
-{if $inv.is_legacy}<div class="rv-notice">Legacy invoice: read-only, not part of the approval workflow.</div>{/if}
 
 <div class="rv-grid">
 <section class="rv-card">
@@ -53,7 +51,7 @@ Callers check access first. Styles live in invoice.tpl.
 <h2>Approval</h2>
 <dl class="rv-fields">
 <div><dt>Status</dt><dd>{$inv.status|escape}</dd></div>
-<div><dt>Submitted by</dt><dd{if empty($inv.created_by_name)} class="is-empty"{/if}>{$inv.created_by_name|default:'Unassigned'|escape}</dd></div>
+<div><dt>Submitted by</dt><dd{if empty($inv.submitted_by)} class="is-empty"{/if}>{$inv.submitted_by|default:'Not submitted'|escape}</dd></div>
 <div><dt>Levels required</dt><dd{if empty($inv.required_levels)} class="is-empty"{/if}>{$inv.required_levels|default:'Not set'|escape}</dd></div>
 <div><dt>Levels approved</dt><dd>{$cur|escape}</dd></div>
 </dl>

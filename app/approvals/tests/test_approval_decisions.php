@@ -66,11 +66,11 @@ checkApproval($result['ok'] && $result['code'] === 'approved' && $db->status(1) 
 
 // 2. A total of 500.01 needs two levels: level 1 approval makes it PARTIALLY_APPROVED and moves it to the level 2 queue.
 checkApproval(submitted($db, $submitter, 2, 500.01, $alice)['required_levels'] === 2, 'A total of 500.01 must need two approval levels.');
-checkApproval(in_array(2, array_column($queue->listForLevel(1, 20), 'id'), true), 'A submitted invoice must wait in the level 1 queue.');
+checkApproval(in_array(2, array_column($queue->listForLevel(1), 'id'), true), 'A submitted invoice must wait in the level 1 queue.');
 $result = $decisions->approve($approver, 2, 1);
 checkApproval($result['ok'] && $result['code'] === 'partially_approved' && $db->status(2) === 'PARTIALLY_APPROVED' && $db->level(2) === 1,
     'Level 1 approval of a 500.01 invoice must leave it PARTIALLY_APPROVED at level 1.');
-checkApproval(!in_array(2, array_column($queue->listForLevel(1, 20), 'id'), true) && array_column($queue->listForLevel(2, 30), 'id') === [2],
+checkApproval(!in_array(2, array_column($queue->listForLevel(1), 'id'), true) && array_column($queue->listForLevel(2), 'id') === [2],
     'A partially approved invoice must leave the level 1 queue and wait in the level 2 queue.');
 
 // 3. Rejection needs a reason of 1 to 1000 characters; a valid rejection resets the level and logs the reason.
@@ -98,13 +98,13 @@ checkApproval(!$result['ok'] && $result['code'] === 'gl_errors' && snapshot($db,
 $result = $decisions->approve($approver, 1, 1);
 checkApproval(!$result['ok'] && $result['code'] === 'stale' && approvedLogs($db, 1, 1) === 1, 'A repeated approval must be stale with only one log row.');
 
-// 6. The submitter neither sees nor decides their own invoice, even with the level 1 flag.
+// 6. Every bill is in the queue for every level 1 approver, including the one who submitted it, and that approver may decide it.
 submitted($db, $submitter, 6, 50.00, $carol);
-checkApproval(!in_array(6, array_column($queue->listForLevel(1, 12), 'id'), true) && in_array(6, array_column($queue->listForLevel(1, 20), 'id'), true),
-    'The submitter must not see their own invoice in the queue.');
+checkApproval(in_array(6, array_column($queue->listForLevel(1), 'id'), true), 'A submitted invoice must be in the queue for everyone with the level 1 flag.');
+submitted($db, $submitter, 60, 50.00, $carol);
+$result = $decisions->approve($carol, 60, 1);
+checkApproval($result['ok'] && $db->status(60) === 'APPROVED', 'A submitter with the level 1 flag must be able to approve their own bill.');
 $before = snapshot($db, 6);
-$result = $decisions->approve($carol, 6, 1);
-checkApproval(!$result['ok'] && $result['code'] === 'own_invoice' && snapshot($db, 6) === $before, 'The submitter must not approve their own invoice.');
 
 // 7. Users without the level 1 flag are refused, admins included; a level 2 approver cannot act at level 1.
 foreach ([$normal, $admin, $approverTwo] as $outsider) {
@@ -113,23 +113,16 @@ foreach ([$normal, $admin, $approverTwo] as $outsider) {
 }
 checkApproval($decisions->approve($approver, 6, 3)['code'] === 'invalid', 'An unknown approval level must be refused.');
 
-// 8. The queue shows the newest confirmed upload, one row per invoice, and still lists invoices without an upload.
+// 8. The queue shows one row per invoice with the submitter from the SUBMITTED log and a line summary, even for a bill nobody submitted.
 $db->addInvoice(7, 300.00, $bob);
-$db->addUpload(70, 7, 'CONFIRMED', 'first.pdf', 80.0);
-$db->addUpload(71, 7, 'CONFIRMED', 'second.pdf', 91.25);
-$db->addUpload(72, 7, 'DISCARDED', 'discarded.pdf', 99.0);
 $db->addInvoice(8, 300.00, $bob);
 $db->addInvoice(9, 300.00, $bob);
-$db->addUpload(90, 9, 'EXTRACTED', 'unconfirmed.pdf', 75.0);
 $db->addInvoice(10, 300.00, null);
-$rows = array_column($queue->listForLevel(1, 20), null, 'id');
-checkApproval(count(array_keys(array_column($queue->listForLevel(1, 20), 'id'), 7)) === 1, 'An invoice with several uploads must appear once.');
-checkApproval($rows[7]['source_filename'] === 'second.pdf' && $rows[7]['ocr_confidence'] === 91.25 && $rows[7]['uploaded_at'] === '2026-01-02 09:30'
-    && $rows[7]['text_source'] === 'ocr', 'The queue must show the newest confirmed upload.');
-checkApproval(isset($rows[8], $rows[9]) && $rows[8]['source_filename'] === null && $rows[9]['source_filename'] === null && $rows[9]['ocr_confidence'] === null,
-    'Invoices without a confirmed upload must still appear, without upload details.');
-checkApproval(!isset($rows[10]) && $rows[7]['submitted_by'] === 'Bob' && $rows[7]['total_amount'] === '300.00' && $rows[7]['required_levels'] === 1
-    && !array_key_exists('stored_filename', $rows[7]), 'The queue must skip legacy invoices, show display names and never expose stored file names.');
+$rows = array_column($queue->listForLevel(1), null, 'id');
+checkApproval(count(array_keys(array_column($queue->listForLevel(1), 'id'), 7)) === 1, 'An invoice must appear once in the queue.');
+checkApproval(isset($rows[7], $rows[8], $rows[9], $rows[10]) && $rows[7]['submitted_by'] === 'bob' && $rows[10]['submitted_by'] === null
+    && $rows[7]['total_amount'] === '300.00' && $rows[7]['required_levels'] === 1 && $rows[7]['line_count'] === 2,
+    'The queue must show the submitter from the log, the totals and the line summary, and include bills nobody submitted.');
 
 // 9. Bulk approve runs one transaction per invoice and reports each result.
 submitted($db, $submitter, 11, 120.00, $bob);

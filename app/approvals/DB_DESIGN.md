@@ -6,7 +6,7 @@
 
 | Column | Type | Rule | Why |
 |---|---|---|---|
-| CREATED_BY | NUMBER(12) | FK to APP_USERS through FK_INVOICES_CREATED_BY | Owner of the invoice. Drives My invoices, only-the-creator-can-submit, and cannot-approve-your-own-invoice rules. Nullable for existing rows. |
+| CREATED_BY | NUMBER(12) | FK to APP_USERS through FK_INVOICES_CREATED_BY | Uploader of the invoice, for display only. No approval, queue, submit or edit rule uses it. Nullable, and empty for seed invoices. |
 | REQUIRED_APPROVAL_LEVELS | NUMBER(3) | Must be 1 or 2 | Set at submit: 1 if total is at most X, otherwise 2. Stored on the invoice so later threshold changes do not alter in-flight invoices. Empty until first submit. |
 | CURRENT_APPROVAL_LEVEL | NUMBER(3) | Must be 0, 1, or 2 | Tracks how many levels have approved in the current cycle. Enforces level ordering and drives queue queries. Reset to 0 on rejection. |
 
@@ -39,7 +39,7 @@ Both actor columns are filled from the server session, never from form or reques
 
 | Index | Table and columns | Query it serves |
 |---|---|---|
-| IX_INVOICES_CREATED_BY_STATUS | INVOICES (CREATED_BY, STATUS) | My invoices, filtered by owner and status |
+| IX_INVOICES_CREATED_BY_STATUS | INVOICES (CREATED_BY, STATUS) | Not used by approvals; kept from the original design |
 | IX_INVOICES_APPROVAL_QUEUE | INVOICES (STATUS, CURRENT_APPROVAL_LEVEL, REQUIRED_APPROVAL_LEVELS) | Level 1 and level 2 approver queues |
 | IX_APPROVAL_LOGS_USER | APPROVAL_LOGS (MODIFIED_BY_USER_ID) | Foreign key lookups, including deleting or deactivating a user |
 
@@ -81,14 +81,12 @@ SUBMITTED rows use level 1 because the existing check on `APPROVAL_LOGS` require
 
 APPROVED is final. The approval code never sets EXPORTED, INTACCT_BILL_ID or EXPORTED_AT. Team 4 reads APPROVED only.
 
-## 5. Legacy rows
+## 5. Seed bills and CREATED_BY
 
-An invoice with an empty `CREATED_BY` is legacy and read-only. Only that column decides it. An empty `REQUIRED_APPROVAL_LEVELS` is normal for any invoice that has not been submitted yet.
+Bills are shared. An empty `CREATED_BY` makes no difference: seed invoices can be submitted, listed in the queues and decided like any other. An empty `REQUIRED_APPROVAL_LEVELS` is normal for any invoice that has not been submitted through the app.
 
-- The 50 seed invoices have no owner, so they are legacy and cannot be submitted or approved.
-- The mock script and the Ingestion handoff must set `CREATED_BY` to the uploading user. Otherwise a new invoice would be treated as legacy.
-- Approver queues exclude legacy rows with an explicit `CREATED_BY IS NOT NULL`.
-- In development, a dev-only script assigns owners to the seed invoices. No migration does, because migrations also run in production.
+- The submitter shown in the lists and on the detail page comes from the latest `SUBMITTED` log row, not from `CREATED_BY`.
+- Seed invoices that were already `PENDING_APPROVAL`, `APPROVED` or `REJECTED` have no required levels and no log rows, so they show dashes in the approver columns.
 
 ## 6. User types and stored permissions
 

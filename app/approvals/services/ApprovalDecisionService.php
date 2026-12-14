@@ -104,7 +104,7 @@ final class ApprovalDecisionService
         try {
             // Locking the invoice row serialises concurrent decisions on the same invoice.
             $invoice = $this->db->selectOne(
-                'SELECT INVOICE_ID, INVOICE_NUMBER, STATUS, CREATED_BY, REQUIRED_APPROVAL_LEVELS, CURRENT_APPROVAL_LEVEL FROM INVOICES WHERE INVOICE_ID = :id FOR UPDATE',
+                'SELECT INVOICE_ID, INVOICE_NUMBER, STATUS, REQUIRED_APPROVAL_LEVELS, CURRENT_APPROVAL_LEVEL FROM INVOICES WHERE INVOICE_ID = :id FOR UPDATE',
                 ['id' => $invoiceId]
             );
             if ($invoice === null) {
@@ -124,12 +124,6 @@ final class ApprovalDecisionService
             }
             if (!intelliFlowCanApproveAtLevel($user, $level)) {
                 return $this->abort($invoiceId, $number, 'forbidden', 'You do not have permission to decide at approval level ' . $level . '.');
-            }
-            if ($invoice['CREATED_BY'] !== null && (int) $invoice['CREATED_BY'] === $userId) {
-                return $this->abort($invoiceId, $number, 'own_invoice', 'You cannot approve or reject an invoice you submitted.');
-            }
-            if ($invoice['CREATED_BY'] === null) {
-                return $this->abort($invoiceId, $number, 'legacy', 'Legacy invoices are read-only and cannot be approved or rejected.');
             }
             if ($action === ApprovalTransitions::APPROVE) {
                 $lineErrors = array_map(

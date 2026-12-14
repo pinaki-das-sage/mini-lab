@@ -185,9 +185,9 @@ final class ApprovalInvoiceReader
     {
         $row = $this->db->selectOne(
             'SELECT i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.INVOICE_DATE, i.DUE_DATE, i.CURRENCY_CODE, i.SUBTOTAL_AMOUNT, '
-            . 'i.TAX_AMOUNT, i.TOTAL_AMOUNT, i.STATUS, i.CREATED_BY, u.DISPLAY_NAME AS CREATED_BY_NAME, i.REQUIRED_APPROVAL_LEVELS, '
+            . 'i.TAX_AMOUNT, i.TOTAL_AMOUNT, i.STATUS, i.REQUIRED_APPROVAL_LEVELS, '
             . 'i.CURRENT_APPROVAL_LEVEL, i.UPDATED_AT, rl.APPROVAL_LEVEL AS REJECT_LEVEL, rl.COMMENTS AS REJECT_REASON '
-            . 'FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID LEFT JOIN APP_USERS u ON u.USER_ID = i.CREATED_BY '
+            . 'FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID '
             . self::LATEST_REJECTION_JOIN . ' WHERE i.INVOICE_ID = :id',
             ['id' => $invoiceId]
         );
@@ -208,6 +208,8 @@ final class ApprovalInvoiceReader
             ['id' => $invoiceId]
         );
 
+        $submitters = array_column(array_filter($logs, static fn (array $log): bool => $log['ACTION_TYPE'] === 'SUBMITTED'), 'MODIFIED_BY');
+
         return [
             'invoice' => [
                 'id' => (int) $row['INVOICE_ID'],
@@ -224,12 +226,10 @@ final class ApprovalInvoiceReader
                 'status_text' => $row['STATUS'] === 'REJECTED' && $row['REJECT_LEVEL'] !== null
                     ? 'Rejected at level ' . (int) $row['REJECT_LEVEL'] . ': ' . (string) $row['REJECT_REASON']
                     : self::statusLabel((string) $row['STATUS']),
-                'is_legacy' => $row['CREATED_BY'] === null,
                 'rejection' => $row['STATUS'] === 'REJECTED' && $row['REJECT_LEVEL'] !== null
                     ? ['level' => (int) $row['REJECT_LEVEL'], 'reason' => (string) $row['REJECT_REASON']]
                     : null,
-                'created_by' => $row['CREATED_BY'] === null ? null : (int) $row['CREATED_BY'],
-                'created_by_name' => $row['CREATED_BY_NAME'],
+                'submitted_by' => $submitters === [] ? null : end($submitters),
                 'required_levels' => $row['REQUIRED_APPROVAL_LEVELS'] === null ? null : (int) $row['REQUIRED_APPROVAL_LEVELS'],
                 'current_level' => (int) $row['CURRENT_APPROVAL_LEVEL'],
                 'updated_at' => $row['UPDATED_AT'],

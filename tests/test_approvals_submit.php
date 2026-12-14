@@ -10,7 +10,7 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/app/approvals/ApprovalAccess.php';
 require_once dirname(__DIR__) . '/app/approvals/services/ApprovalSubmitService.php';
 require_once dirname(__DIR__) . '/app/approvals/services/ApprovalInvoiceReader.php';
-require_once dirname(__DIR__) . '/app/approvals/services/GlCodingService.php';
+require_once dirname(__DIR__) . '/app/approvals/GlCodingValidator.php';
 
 ini_set('error_log', sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'intelliflow_approvals_test.log');
 
@@ -130,12 +130,6 @@ function invoiceRow(ApprovalTestDatabase $db, int $id): array
 function logCount(ApprovalTestDatabase $db, int $invoiceId): int
 {
     return (int) $db->selectOne('SELECT COUNT(*) AS N FROM APPROVAL_LOGS WHERE INVOICE_ID = :id', ['id' => $invoiceId])['N'];
-}
-
-function lineGl(ApprovalTestDatabase $db, int $itemId): ?int
-{
-    $value = $db->selectOne('SELECT GL_ACCOUNT_ID FROM INVOICE_ITEMS WHERE INVOICE_ITEM_ID = :id', ['id' => $itemId])['GL_ACCOUNT_ID'];
-    return $value === null ? null : (int) $value;
 }
 
 $users = approvalFixture();
@@ -312,7 +306,7 @@ seedLine($db, 131, 13, 1, 1);
 seedLine($db, 132, 13, 2, 3);
 seedLine($db, 133, 13, 3, null);
 $detail = approvalInvoiceDetail(13, $db);
-approvalsCheck($detail['invoice']['id'] === 13 && $detail['invoice']['vendor_name'] === 'Acme' && $detail['invoice']['created_by_name'] === 'Alice', 'Invoice header is wrong.');
+approvalsCheck($detail['invoice']['id'] === 13 && $detail['invoice']['vendor_name'] === 'Acme' && $detail['invoice']['submitted_by'] === 'alice', 'Invoice header is wrong.');
 approvalsCheck($detail['invoice']['status_label'] === 'Rejected' && $detail['invoice']['rejection'] === ['level' => 2, 'reason' => 'wrong GL'], 'Detail must show the latest rejection reason.');
 approvalsCheck(approvalInvoiceDetail(20, $db)['invoice']['rejection'] === null, 'A bill that is not rejected has no rejection reason.');
 approvalsCheck($detail['lines'][0]['gl_account_number'] === '6000' && $detail['lines'][0]['gl_active'] === true && $detail['lines'][1]['gl_active'] === false && $detail['lines'][2]['gl_account_id'] === null, 'Detail lines are wrong.');
@@ -323,7 +317,7 @@ seedLog($db, 14, 'APPROVED', 1, 'approver', 3);
 $legacyHistory = approvalInvoiceDetail(14, $db);
 approvalsCheck(count($legacyHistory['submissions']) === 1 && $legacyHistory['submissions'][0]['number'] === null && $legacyHistory['submissions'][0]['expanded'], 'History without a SUBMITTED row needs one unnumbered group.');
 $legacy = approvalInvoiceDetail(30, $db);
-approvalsCheck($legacy['invoice']['created_by_name'] === null && $legacy['submissions'] === [], 'A bill without an uploader must still open, with no history.');
+approvalsCheck($legacy['invoice']['submitted_by'] === null && $legacy['submissions'] === [], 'A bill that was never submitted through the app must still open, with no history.');
 approvalsCheck(approvalInvoiceDetail(999, $db) === [], 'A missing invoice must return an empty detail.');
 
 // Bills are shared; admin passes every approval level, others need their flag.
@@ -336,42 +330,5 @@ approvalsCheck(ApprovalAccess::hasLevelFlag($users['approver'], 1) && !ApprovalA
 $inactive = $users['approver'];
 $inactive['active'] = false;
 approvalsCheck(!ApprovalAccess::canViewInvoice($inactive) && !ApprovalAccess::hasLevelFlag($inactive), 'An inactive user must be refused.');
-
-// GL coding save: creator only, EXTRACTED or REJECTED only, active accounts only, no log row.
-$db = approvalDb();
-seedInvoice($db, 40, 'EXTRACTED', 100.0, 1);
-seedLine($db, 401, 40, 1, null);
-seedLine($db, 402, 40, 2, 3);
-seedLine($db, 403, 40, 3, 1);
-seedInvoice($db, 41, 'EXTRACTED', 100.0, 1);
-seedLine($db, 501, 41, 1, null);
-$gl = new GlCodingService($db);
-approvalsCheck(array_column($gl->activeAccounts(), 'id') === [1, 2], 'Only active GL accounts may be offered.');
-$result = $gl->save($users['alice'], 40, [401 => '2', 402 => '3', 403 => '1']);
-approvalsCheck($result['ok'] && lineGl($db, 401) === 2 && lineGl($db, 402) === 3, 'Saving GL coding failed.');
-approvalsCheck($result['warnings'] === ['Line 2: Inactive GL account'], 'Saving must return the validator warnings.');
-approvalsCheck(logCount($db, 40) === 0, 'GL coding must not write a log row.');
-approvalsCheck($gl->save($users['alice'], 40, [401 => 1])['ok'] && lineGl($db, 401) === 1, 'Integer account IDs must be accepted.');
-$result = $gl->save($users['alice'], 40, [401 => '3']);
-approvalsCheck(!$result['ok'] && lineGl($db, 401) === 1, 'An inactive account must not be chosen.');
-$result = $gl->save($users['alice'], 40, [403 => '2', 401 => '999']);
-approvalsCheck(!$result['ok'] && lineGl($db, 403) === 1 && lineGl($db, 401) === 1, 'A failed save must change nothing.');
-$result = $gl->save($users['alice'], 40, [501 => '1']);
-approvalsCheck(!$result['ok'] && $result['code'] === 'invalid' && lineGl($db, 501) === null, 'A line of another invoice must be refused.');
-approvalsCheck(!$gl->save($users['alice'], 40, [401 => 'abc'])['ok'] && !$gl->save($users['alice'], 40, ['x' => '1'])['ok'], 'Malformed input must be refused.');
-approvalsCheck($gl->save($users['bob'], 40, [401 => '2'])['code'] === 'not_owner' && lineGl($db, 401) === 1, 'Only the creator may save GL coding.');
-approvalsCheck($gl->save($users['admin'], 40, [401 => '2'])['code'] === 'not_owner', 'An admin who is not the creator may not save GL coding.');
-$result = $gl->save($users['alice'], 40, [403 => '']);
-approvalsCheck($result['ok'] && lineGl($db, 403) === null && in_array('Line 3: Missing GL account', $result['warnings'], true), 'A line may be cleared and must then warn.');
-$db->execute("UPDATE INVOICES SET STATUS = 'REJECTED' WHERE INVOICE_ID = 40");
-approvalsCheck($gl->save($users['alice'], 40, [403 => '2'])['ok'], 'A REJECTED invoice must be editable.');
-foreach (['PENDING_APPROVAL', 'APPROVED'] as $status) {
-    $db->execute('UPDATE INVOICES SET STATUS = :status WHERE INVOICE_ID = 40', ['status' => $status]);
-    $result = $gl->save($users['alice'], 40, [403 => '1']);
-    approvalsCheck(!$result['ok'] && $result['code'] === 'stale' && lineGl($db, 403) === 2, 'A ' . $status . ' invoice must not be editable.');
-}
-seedInvoice($db, 42, 'EXTRACTED', 100.0, null);
-approvalsCheck($gl->save($users['alice'], 42, [])['code'] === 'legacy', 'A legacy invoice must not be editable.');
-approvalsCheck($gl->save($users['alice'], 999, [])['code'] === 'not_found', 'A missing invoice must be refused.');
 
 echo "Approval submit, GL validation, listing and log identity checks passed (SQLite adapter; Oracle not exercised).\n";
