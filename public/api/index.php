@@ -1,6 +1,6 @@
 <?php
 /**
- * Purpose: Exposes session authentication and administrator-only JSON user CRUD.
+ * Purpose: Exposes session authentication, administrator-only JSON user CRUD, and team API routes.
  *
  * @author    Pinaki Das <pinaki.das@sage.com>
  * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
@@ -60,6 +60,13 @@ try {
         if (!intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) { apiReply(403, ['error' => 'Invalid CSRF token.']); }
         intelliFlowSignOut();
         apiReply(200, ['message' => 'Signed out.']);
+    }
+    // Team routes check their own permissions, so they run before the administrator-only user API below.
+    if (str_starts_with($path, 'approvals/')) {
+        require_once dirname(__DIR__, 2) . '/app/approvals/api/routes.php';
+        [$status, $reply] = intelliFlowApprovalsApi(intelliFlowApprovalService(), $method, $path, $_GET, $user,
+            intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null), 'apiBody');
+        apiReply($status, $reply);
     }
     if (!intelliFlowCan($user, 'users', 'read')) { apiReply(403, ['error' => 'Only administrators can manage users.']); }
     if (in_array($method, ['POST', 'PUT', 'DELETE'], true) && !intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {

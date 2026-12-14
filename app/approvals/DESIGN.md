@@ -40,7 +40,7 @@ Decisions:
 - APPROVED is final and read-only. There is no admin cancel or correction.
 - Every action is logged (SUBMITTED, APPROVED per level, REJECTED with reason).
 - `MODIFIED_BY` comes from the server session, never from request input.
-- Admin creates users and permissions and has no separate approval path.
+- Admin creates users and permissions. Admins may approve at either level, and the same person may approve both levels.
 
 ## 4. Screens
 
@@ -127,7 +127,7 @@ For every decision:
 2. `beginTransaction()`.
 3. `SELECT ... FROM INVOICES WHERE INVOICE_ID = :id FOR UPDATE`.
 4. Confirm status and level are still what the transition expects. Otherwise roll back with a "stale action" message.
-5. Check rules: not the submitter, different from the level 1 approver, every line has an active GL account (approve), reason present (reject).
+5. Check rules: not the submitter, every line has an active GL account (approve), reason present (reject).
 6. `UPDATE INVOICES` with named binds.
 7. Insert exactly one `APPROVAL_LOGS` row.
 8. `commit()`. On any error, `rollback()` and show a safe retry message.

@@ -82,7 +82,9 @@ final class ApprovalTransitions
     public static function isPermitted(array $transition, array $user, array $invoice): bool
     {
         [$object, $action] = $transition['permission'];
-        if (!intelliFlowCan($user, $object, $action)) { return false; }
+        $level = array_search($object, intelliFlowApprovalLevelObjects(), true);
+        $allowed = $level !== false ? intelliFlowCanApproveAtLevel($user, $level) : intelliFlowCan($user, $object, $action);
+        if (!$allowed) { return false; }
         return !$transition['creator_only'] || (isset($invoice['created_by'], $user['id']) && (int) $invoice['created_by'] === (int) $user['id']);
     }
 

@@ -1,6 +1,6 @@
 <?php
 /**
- * Purpose: Entry point for Bill approvals (?view=all|waiting|detail|level1|level2) and its POST actions.
+ * Purpose: Entry point for Bill approvals (?view=all|waiting|detail|level1|level2) and its POST actions, including level 1 and 2 decisions.
  *
  * @author    Pinaki Das <pinaki.das@sage.com>
  * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
@@ -10,6 +10,8 @@ require_once dirname(__DIR__, 2) . '/app/common/view/web.php';
 require_once dirname(__DIR__, 2) . '/app/approvals/ApprovalAccess.php';
 require_once dirname(__DIR__, 2) . '/app/approvals/services/ApprovalSubmitService.php';
 require_once dirname(__DIR__, 2) . '/app/approvals/services/ApprovalInvoiceReader.php';
+require_once dirname(__DIR__, 2) . '/app/approvals/services/ApprovalQueueReader.php';
+require_once dirname(__DIR__, 2) . '/app/approvals/services/ApprovalDecisionService.php';
 
 function approvalsFail(array $user, int $status, string $message): void
 {
@@ -25,10 +27,34 @@ function approvalsRedirect(string $query, array $flash): void
     exit;
 }
 
+/** Opens an invoice's detail page. The id is kept in the session so it stays out of the URL. */
+function approvalsOpenDetail(int $invoiceId, ?array $flash = null): void
+{
+    $_SESSION['approvals_detail_id'] = $invoiceId;
+    if ($flash !== null) {
+        $_SESSION['approvals_flash'] = $flash;
+    }
+    header('Location: ' . intelliFlowUrl('/approvals/index.php?view=detail'));
+    exit;
+}
+
+/** Approval screens and decisions need Approvals: Read plus the level flag, or the admin role. */
+function approvalsCanUseLevel(array $user, int $level): bool
+{
+    return intelliFlowCan($user, 'approvals', 'read') && ApprovalAccess::hasLevelFlag($user, $level);
+}
+
+/** Levels (1 and or 2) the user may decide. Empty for everyone else. */
+function approvalsUserLevels(array $user): array
+{
+    return array_values(array_filter([1, 2], fn (int $level) => approvalsCanUseLevel($user, $level)));
+}
+
 $user = intelliFlowRequireUser();
 
 try {
     $db = intelliFlowDatabase();
+    $approvalLevels = approvalsUserLevels($user);
 
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         if (!intelliFlowValidCsrf($_POST['csrf'] ?? null)) {
@@ -47,6 +73,20 @@ try {
                 $result = ['ok' => false, 'message' => $error->getMessage()];
             }
             approvalsRedirect('view=all', $result);
+        }
+        if ($action === 'open_detail') {
+            approvalsOpenDetail($invoiceId);
+        }
+        if (preg_match('/^level([12])_(approve|reject)$/', $action, $match) === 1) {
+            $level = (int) $match[1];
+            $decisions = new ApprovalDecisionService($db);
+            if ($match[2] === 'approve') {
+                $result = $decisions->approve($user, $invoiceId, $level);
+            } else {
+                $reason = is_string($_POST['reason'] ?? null) ? $_POST['reason'] : '';
+                $result = $decisions->reject($user, $invoiceId, $level, $reason);
+            }
+            approvalsOpenDetail($invoiceId, $result);
         }
         approvalsFail($user, 400, 'Unknown action.');
     }
@@ -100,13 +140,14 @@ try {
             'status_options' => array_combine($statuses, array_map([ApprovalInvoiceReader::class, 'statusLabel'], $statuses)),
             'page_sizes' => ApprovalInvoiceReader::PAGE_SIZES,
             'can_submit' => intelliFlowCan($user, 'invoices', 'update'),
+            'approval_levels' => $approvalLevels,
             'flash' => $flash,
         ]);
         exit;
     }
 
     if ($view === 'detail') {
-        $invoiceId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
+        $invoiceId = filter_var($_GET['id'] ?? $_SESSION['approvals_detail_id'] ?? null, FILTER_VALIDATE_INT);
         $detail = $invoiceId === false ? [] : $reader->detail($invoiceId);
         if ($detail === []) {
             approvalsFail($user, 404, 'Invoice not found.');
@@ -114,18 +155,40 @@ try {
         if (!ApprovalAccess::canViewInvoice($user)) {
             approvalsFail($user, 403, 'You do not have permission to view invoices.');
         }
+        $invoice = $detail['invoice'];
+        // Decision form: level 1 for a bill waiting at level 1, level 2 for one level 1 has approved.
+        $decideLevel = null;
+        if (!$invoice['is_legacy'] && $invoice['created_by'] !== (int) $user['id']) {
+            if ($invoice['status'] === 'PENDING_APPROVAL' && $invoice['current_level'] === 0 && approvalsCanUseLevel($user, 1)) {
+                $decideLevel = 1;
+            } elseif ($invoice['status'] === 'PARTIALLY_APPROVED' && $invoice['current_level'] === 1 && approvalsCanUseLevel($user, 2)) {
+                $decideLevel = 2;
+            }
+        }
         intelliFlowRender('approvals/invoice.tpl', [
             'user' => $user,
-            'title' => 'Invoice ' . $detail['invoice']['invoice_number'],
+            'title' => 'Invoice ' . $invoice['invoice_number'],
             'detail' => $detail,
+            'decide_level' => $decideLevel,
             'flash' => $flash,
         ]);
         exit;
     }
 
-    // Dev B: replace this stub with the level 1 and level 2 queue screens.
     if ($view === 'level1' || $view === 'level2') {
-        approvalsFail($user, 501, 'The ' . ($view === 'level1' ? 'level 1' : 'level 2') . ' approval screen is not available yet.');
+        $level = $view === 'level1' ? 1 : 2;
+        if (!in_array($level, $approvalLevels, true)) {
+            approvalsFail($user, 403, 'You do not have access to level ' . $level . ' approvals.');
+        }
+        intelliFlowRender('approvals/queue.tpl', [
+            'user' => $user,
+            'title' => 'Level ' . $level . ' approvals',
+            'sections' => [['level' => $level, 'invoices' => (new ApprovalQueueReader($db))->listForLevel($level, (int) $user['id'])]],
+            'active_view' => $view,
+            'approval_levels' => $approvalLevels,
+            'flash' => $flash,
+        ]);
+        exit;
     }
 
     approvalsFail($user, 404, 'Page not found.');

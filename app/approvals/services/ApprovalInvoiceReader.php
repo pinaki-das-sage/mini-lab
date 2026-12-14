@@ -221,6 +221,10 @@ final class ApprovalInvoiceReader
                 'total_amount' => $row['TOTAL_AMOUNT'],
                 'status' => $row['STATUS'],
                 'status_label' => self::statusLabel((string) $row['STATUS']),
+                'status_text' => $row['STATUS'] === 'REJECTED' && $row['REJECT_LEVEL'] !== null
+                    ? 'Rejected at level ' . (int) $row['REJECT_LEVEL'] . ': ' . (string) $row['REJECT_REASON']
+                    : self::statusLabel((string) $row['STATUS']),
+                'is_legacy' => $row['CREATED_BY'] === null,
                 'rejection' => $row['STATUS'] === 'REJECTED' && $row['REJECT_LEVEL'] !== null
                     ? ['level' => (int) $row['REJECT_LEVEL'], 'reason' => (string) $row['REJECT_REASON']]
                     : null,

@@ -12,7 +12,7 @@ require_once dirname(__DIR__) . '/common/auth/permissions.php';
 
 final class ApprovalAccess
 {
-    /** Delegates to intelliFlowCanApproveAtLevel(): the stored flag, or any active admin. */
+    /** Delegates to intelliFlowCanApproveAtLevel(), which allows admins and users with the stored level flag. */
     public static function hasLevelFlag(array $user, ?int $level = null): bool
     {
         foreach ($level === null ? [1, 2] : [$level] as $number) {
