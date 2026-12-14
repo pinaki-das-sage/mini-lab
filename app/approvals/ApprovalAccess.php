@@ -1,6 +1,6 @@
 <?php
 /**
- * Purpose: Decides who may open an approval invoice and reads approval-level flags directly from the session user.
+ * Purpose: Decides who may open an approval invoice and checks approval-level rights through the shared permission helpers.
  *
  * @author    Pinaki Das <pinaki.das@sage.com>
  * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
@@ -23,14 +23,9 @@ final class ApprovalAccess
         return false;
     }
 
-    /** The creator, any user with a level flag, or an admin may open an invoice. */
-    public static function canViewInvoice(array $user, ?int $creatorId): bool
+    /** Bills are shared: anyone with invoices read may open any of them. */
+    public static function canViewInvoice(array $user): bool
     {
-        if (($user['active'] ?? false) !== true) {
-            return false;
-        }
-        return ($user['role'] ?? '') === 'admin'
-            || self::hasLevelFlag($user)
-            || ($creatorId !== null && $creatorId === (int) $user['id']);
+        return intelliFlowCan($user, 'invoices', 'read');
     }
 }

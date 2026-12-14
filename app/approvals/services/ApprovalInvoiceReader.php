@@ -1,6 +1,6 @@
 <?php
 /**
- * Purpose: Reads approval invoice data for the My invoices list and the shared invoice detail partial.
+ * Purpose: Reads approval invoice data for the All bills and Waiting approvals lists and the shared invoice detail partial.
  *
  * @author    Pinaki Das <pinaki.das@sage.com>
  * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
@@ -19,46 +19,161 @@ final class ApprovalInvoiceReader
     {
     }
 
-    /** User-facing status text; the rejection level and reason come from the latest REJECTED log row. */
-    public static function statusText(string $status, int $currentLevel, ?int $rejectedLevel, ?string $reason): string
+    /** Label shown in the bill lists. */
+    public static function statusLabel(string $status): string
     {
         return match ($status) {
-            'EXTRACTED' => 'Not submitted',
-            'PENDING_APPROVAL' => 'Waiting for level 1',
-            'PARTIALLY_APPROVED' => 'Waiting for level 2',
+            'EXTRACTED' => 'Extracted',
+            'PENDING_APPROVAL' => 'Submitted',
+            'PARTIALLY_APPROVED' => 'Partially approved',
             'APPROVED' => 'Approved',
-            'REJECTED' => $rejectedLevel === null ? 'Rejected' : 'Rejected at level ' . $rejectedLevel . ': ' . ($reason ?? ''),
+            'REJECTED' => 'Rejected',
             default => $status,
         };
     }
 
     /**
-     * Invoices created by the given user, newest first.
+     * Every bill, newest update first; bills are shared, so there is no owner filter.
      *
      * @return list<array<string, mixed>>
      */
-    public function listForOwner(int $userId): array
+    public function listAll(): array
     {
         $rows = $this->db->select(
-            'SELECT i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.TOTAL_AMOUNT, i.CURRENCY_CODE, i.STATUS, '
-            . 'i.CURRENT_APPROVAL_LEVEL, i.REQUIRED_APPROVAL_LEVELS, i.UPDATED_AT, rl.APPROVAL_LEVEL AS REJECT_LEVEL, rl.COMMENTS AS REJECT_REASON '
-            . 'FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID ' . self::LATEST_REJECTION_JOIN . ' '
-            . 'WHERE i.CREATED_BY = :user_id ORDER BY i.CREATED_AT DESC, i.INVOICE_ID DESC',
-            ['user_id' => $userId]
+            'SELECT i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.INVOICE_DATE, i.TOTAL_AMOUNT, i.CURRENCY_CODE, i.STATUS '
+            . 'FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID '
+            . 'ORDER BY i.UPDATED_AT DESC, i.INVOICE_ID DESC'
         );
 
-        return array_map(fn (array $row): array => [
+        return array_map(static fn (array $row): array => [
             'id' => (int) $row['INVOICE_ID'],
             'invoice_number' => $row['INVOICE_NUMBER'],
             'vendor_name' => $row['VENDOR_NAME'],
+            'invoice_date' => $row['INVOICE_DATE'],
             'total_amount' => $row['TOTAL_AMOUNT'],
             'currency_code' => $row['CURRENCY_CODE'],
             'status' => $row['STATUS'],
-            'status_text' => $this->textFor($row),
-            'can_submit' => $row['STATUS'] === 'EXTRACTED',
-            'can_resubmit' => $row['STATUS'] === 'REJECTED',
-            'updated_at' => $row['UPDATED_AT'],
+            'status_label' => self::statusLabel((string) $row['STATUS']),
         ], $rows);
+    }
+
+    /**
+     * Bills past the Extracted stage, with who submitted them and who decided each level of the latest submission.
+     * Seed bills that were never submitted through the app appear with empty submission and approver columns.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listWaiting(): array
+    {
+        $rows = $this->db->select(
+            'SELECT i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.TOTAL_AMOUNT, i.CURRENCY_CODE, i.STATUS, i.REQUIRED_APPROVAL_LEVELS, '
+            . 'sl.MODIFIED_BY AS SUBMITTED_BY, sl.MODIFIED_AT AS SUBMITTED_AT, '
+            . 'a1.MODIFIED_BY AS LEVEL1_BY, a1.MODIFIED_AT AS LEVEL1_AT, a2.MODIFIED_BY AS LEVEL2_BY, a2.MODIFIED_AT AS LEVEL2_AT, '
+            . 'rj.APPROVAL_LEVEL AS REJECT_LEVEL, rj.MODIFIED_BY AS REJECT_BY, rj.COMMENTS AS REJECT_REASON '
+            . 'FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID '
+            . 'LEFT JOIN (SELECT INVOICE_ID, MAX(APPROVAL_LOG_ID) AS LOG_ID FROM APPROVAL_LOGS WHERE ACTION_TYPE = \'SUBMITTED\' GROUP BY INVOICE_ID) ls ON ls.INVOICE_ID = i.INVOICE_ID '
+            . 'LEFT JOIN APPROVAL_LOGS sl ON sl.APPROVAL_LOG_ID = ls.LOG_ID '
+            . 'LEFT JOIN (SELECT INVOICE_ID, MAX(APPROVAL_LOG_ID) AS LOG_ID FROM APPROVAL_LOGS WHERE ACTION_TYPE = \'APPROVED\' AND APPROVAL_LEVEL = 1 GROUP BY INVOICE_ID) la1 '
+            . 'ON la1.INVOICE_ID = i.INVOICE_ID AND la1.LOG_ID > ls.LOG_ID '
+            . 'LEFT JOIN APPROVAL_LOGS a1 ON a1.APPROVAL_LOG_ID = la1.LOG_ID '
+            . 'LEFT JOIN (SELECT INVOICE_ID, MAX(APPROVAL_LOG_ID) AS LOG_ID FROM APPROVAL_LOGS WHERE ACTION_TYPE = \'APPROVED\' AND APPROVAL_LEVEL = 2 GROUP BY INVOICE_ID) la2 '
+            . 'ON la2.INVOICE_ID = i.INVOICE_ID AND la2.LOG_ID > ls.LOG_ID '
+            . 'LEFT JOIN APPROVAL_LOGS a2 ON a2.APPROVAL_LOG_ID = la2.LOG_ID '
+            . 'LEFT JOIN (SELECT INVOICE_ID, MAX(APPROVAL_LOG_ID) AS LOG_ID FROM APPROVAL_LOGS WHERE ACTION_TYPE = \'REJECTED\' GROUP BY INVOICE_ID) lrj ON lrj.INVOICE_ID = i.INVOICE_ID '
+            . 'LEFT JOIN APPROVAL_LOGS rj ON rj.APPROVAL_LOG_ID = lrj.LOG_ID '
+            . 'WHERE i.STATUS IN (\'PENDING_APPROVAL\', \'PARTIALLY_APPROVED\') '
+            . 'ORDER BY i.UPDATED_AT DESC, i.INVOICE_ID DESC'
+        );
+
+        return array_map(static function (array $row): array {
+            $status = (string) $row['STATUS'];
+            $decided = in_array($status, ['PARTIALLY_APPROVED', 'APPROVED'], true);
+            return [
+                'id' => (int) $row['INVOICE_ID'],
+                'invoice_number' => $row['INVOICE_NUMBER'],
+                'vendor_name' => $row['VENDOR_NAME'],
+                'total_amount' => $row['TOTAL_AMOUNT'],
+                'currency_code' => $row['CURRENCY_CODE'],
+                'required_levels' => $row['REQUIRED_APPROVAL_LEVELS'] === null ? null : (int) $row['REQUIRED_APPROVAL_LEVELS'],
+                'status' => $status,
+                'stage' => self::statusLabel($status),
+                'submitted_by' => $row['SUBMITTED_BY'],
+                'submitted_at' => $row['SUBMITTED_AT'],
+                'level1_by' => $decided ? $row['LEVEL1_BY'] : null,
+                'level1_at' => $decided ? $row['LEVEL1_AT'] : null,
+                'level2_by' => $status === 'APPROVED' ? $row['LEVEL2_BY'] : null,
+                'level2_at' => $status === 'APPROVED' ? $row['LEVEL2_AT'] : null,
+                'rejection' => $status === 'REJECTED' && $row['REJECT_LEVEL'] !== null
+                    ? ['level' => (int) $row['REJECT_LEVEL'], 'by' => $row['REJECT_BY'], 'reason' => (string) $row['REJECT_REASON']]
+                    : null,
+            ];
+        }, $rows);
+    }
+
+    /** One page of All bills; the search matches invoice number, vendor, status and invoice date. */
+    public function pageAll(string $search, string $status, int $page, int $perPage): array
+    {
+        $rows = self::filter($this->listAll(), $search, $status, ['invoice_number', 'vendor_name', 'status_label', 'invoice_date']);
+        return self::paginate($rows, $page, $perPage);
+    }
+
+    /** One page of Waiting approvals; the search also matches the people who acted. */
+    public function pageWaiting(string $search, string $status, int $page, int $perPage): array
+    {
+        $rows = self::filter($this->listWaiting(), $search, $status, ['invoice_number', 'vendor_name', 'stage', 'submitted_by', 'level1_by', 'level2_by']);
+        return self::paginate($rows, $page, $perPage);
+    }
+
+    public const PAGE_SIZES = [25, 50];
+
+    /**
+     * Slices rows into a page; an unknown page size falls back to 25 and the page is kept within range.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return array{rows: list<array<string, mixed>>, total: int, page: int, pages: int, per_page: int, from: int, to: int}
+     */
+    public static function paginate(array $rows, int $page, int $perPage): array
+    {
+        $perPage = in_array($perPage, self::PAGE_SIZES, true) ? $perPage : self::PAGE_SIZES[0];
+        $total = count($rows);
+        $pages = max(1, (int) ceil($total / $perPage));
+        $page = min(max(1, $page), $pages);
+        $offset = ($page - 1) * $perPage;
+        $slice = array_slice($rows, $offset, $perPage);
+
+        return [
+            'rows' => $slice,
+            'total' => $total,
+            'page' => $page,
+            'pages' => $pages,
+            'per_page' => $perPage,
+            'from' => $total === 0 ? 0 : $offset + 1,
+            'to' => $offset + count($slice),
+        ];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows
+     * @param list<string> $searchKeys
+     * @return list<array<string, mixed>>
+     */
+    private static function filter(array $rows, string $search, string $status, array $searchKeys): array
+    {
+        $term = mb_strtolower(trim($search));
+        return array_values(array_filter($rows, static function (array $row) use ($term, $status, $searchKeys): bool {
+            if ($status !== '' && $row['status'] !== $status) {
+                return false;
+            }
+            if ($term === '') {
+                return true;
+            }
+            foreach ($searchKeys as $key) {
+                if (isset($row[$key]) && str_contains(mb_strtolower((string) $row[$key]), $term)) {
+                    return true;
+                }
+            }
+            return false;
+        }));
     }
 
     /**
@@ -70,9 +185,9 @@ final class ApprovalInvoiceReader
     {
         $row = $this->db->selectOne(
             'SELECT i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.INVOICE_DATE, i.DUE_DATE, i.CURRENCY_CODE, i.SUBTOTAL_AMOUNT, '
-            . 'i.TAX_AMOUNT, i.TOTAL_AMOUNT, i.STATUS, i.CREATED_BY, u.DISPLAY_NAME AS CREATED_BY_NAME, i.REQUIRED_APPROVAL_LEVELS, '
+            . 'i.TAX_AMOUNT, i.TOTAL_AMOUNT, i.STATUS, i.REQUIRED_APPROVAL_LEVELS, '
             . 'i.CURRENT_APPROVAL_LEVEL, i.UPDATED_AT, rl.APPROVAL_LEVEL AS REJECT_LEVEL, rl.COMMENTS AS REJECT_REASON '
-            . 'FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID LEFT JOIN APP_USERS u ON u.USER_ID = i.CREATED_BY '
+            . 'FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID '
             . self::LATEST_REJECTION_JOIN . ' WHERE i.INVOICE_ID = :id',
             ['id' => $invoiceId]
         );
@@ -93,6 +208,8 @@ final class ApprovalInvoiceReader
             ['id' => $invoiceId]
         );
 
+        $submitters = array_column(array_filter($logs, static fn (array $log): bool => $log['ACTION_TYPE'] === 'SUBMITTED'), 'MODIFIED_BY');
+
         return [
             'invoice' => [
                 'id' => (int) $row['INVOICE_ID'],
@@ -105,10 +222,14 @@ final class ApprovalInvoiceReader
                 'tax_amount' => $row['TAX_AMOUNT'],
                 'total_amount' => $row['TOTAL_AMOUNT'],
                 'status' => $row['STATUS'],
-                'status_text' => $this->textFor($row),
-                'created_by' => $row['CREATED_BY'] === null ? null : (int) $row['CREATED_BY'],
-                'created_by_name' => $row['CREATED_BY_NAME'],
-                'is_legacy' => $row['CREATED_BY'] === null,
+                'status_label' => self::statusLabel((string) $row['STATUS']),
+                'status_text' => $row['STATUS'] === 'REJECTED' && $row['REJECT_LEVEL'] !== null
+                    ? 'Rejected at level ' . (int) $row['REJECT_LEVEL'] . ': ' . (string) $row['REJECT_REASON']
+                    : self::statusLabel((string) $row['STATUS']),
+                'rejection' => $row['STATUS'] === 'REJECTED' && $row['REJECT_LEVEL'] !== null
+                    ? ['level' => (int) $row['REJECT_LEVEL'], 'reason' => (string) $row['REJECT_REASON']]
+                    : null,
+                'submitted_by' => $submitters === [] ? null : end($submitters),
                 'required_levels' => $row['REQUIRED_APPROVAL_LEVELS'] === null ? null : (int) $row['REQUIRED_APPROVAL_LEVELS'],
                 'current_level' => (int) $row['CURRENT_APPROVAL_LEVEL'],
                 'updated_at' => $row['UPDATED_AT'],
@@ -125,16 +246,6 @@ final class ApprovalInvoiceReader
             ], $lines),
             'submissions' => $this->groupSubmissions($logs),
         ];
-    }
-
-    private function textFor(array $row): string
-    {
-        return self::statusText(
-            (string) $row['STATUS'],
-            (int) $row['CURRENT_APPROVAL_LEVEL'],
-            $row['REJECT_LEVEL'] === null ? null : (int) $row['REJECT_LEVEL'],
-            $row['REJECT_REASON']
-        );
     }
 
     /**

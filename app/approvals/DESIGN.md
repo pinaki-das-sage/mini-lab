@@ -35,7 +35,7 @@ Decisions:
 - Roles stay admin and non-admin. User types are defined by permission flags.
 - Exactly two chained levels. Total <= X needs level 1. Total > X needs level 1, then level 2. Level 2 acts only after level 1 approves.
 - Approver 1 covers every invoice <= X and also level 1 of invoices > X. Approver 2 is the additional level for invoices > X only and never acts on invoices <= X.
-- The level 1 and level 2 approvers of an invoice must be different people. The submitter cannot approve their own invoice.
+- The same person may approve both levels, and the submitter may approve their own bill. Anyone holding the level flag, or an admin, can decide any bill.
 - A rejection reason is mandatory and stored in `APPROVAL_LOGS.COMMENTS`. A rejected invoice goes back to the submitter, who fixes and resubmits. Approval restarts at level 1.
 - APPROVED is final and read-only. There is no admin cancel or correction.
 - Every action is logged (SUBMITTED, APPROVED per level, REJECTED with reason).
@@ -49,17 +49,19 @@ Each approval level has its own screen. Users with only one level flag see only 
 | Screen | Route (proposed) | Who | Content |
 |---|---|---|---|
 | Users and permissions | `public/users/index.php` (exists) | admin | Create users, tick permissions. Needs deactivate for users with history. |
-| My invoices | `public/approvals/my_invoices.php` | `invoices` read | Own invoices only. Status text, rejection reason, submit and resubmit, GL coding edit. |
-| Level 1 approvals | `public/approvals/level1.php` | `approval_level_1` update | Queue of invoices waiting for level 1. Invoice detail, approve, reject with reason, bulk approve. |
-| Level 2 approvals | `public/approvals/level2.php` | `approval_level_2` update | Queue of invoices already approved at level 1 and needing level 2. Shows the level 1 approver and time. Approve, reject with reason, bulk approve. |
+| All bills | `public/approvals/index.php?view=all` | `invoices` read | Every bill, shared by all employees, with search, status filter and paging. View, Submit (extracted bills) and Edit (extracted and rejected bills, done in Ingestion). |
+| Waiting approvals | `public/approvals/index.php?view=waiting` | `invoices` read | Submitted, partially approved, approved and rejected bills with who submitted and who decided each level. View, and Edit for submitted and rejected bills. |
+| Level 1 approvals | `public/approvals/index.php?view=level1` | `approval_level_1` update, or admin | Queue of invoices waiting for level 1. Invoice detail, approve, reject with reason. |
+| Level 2 approvals | `public/approvals/index.php?view=level2` | `approval_level_2` update, or admin | Queue of invoices already approved at level 1 and needing level 2. Shows the level 1 approver and time. Approve, reject with reason. |
 
 Notes:
 
 - Each screen has its own queue and its own action endpoint. A level 1 action posted to the level 2 endpoint (or the reverse) is refused.
 - Invoice detail (header, lines, GL accounts, history) is one shared Smarty partial used by all three invoice screens. Only the buttons differ.
-- Level 1 queue: `STATUS = 'PENDING_APPROVAL' AND CURRENT_APPROVAL_LEVEL = 0 AND CREATED_BY IS NOT NULL`.
-- Level 2 queue: `STATUS = 'PARTIALLY_APPROVED' AND CURRENT_APPROVAL_LEVEL = 1 AND REQUIRED_APPROVAL_LEVELS = 2 AND CREATED_BY IS NOT NULL`.
-- Status text for users: "Waiting for level 1", "Waiting for level 2", "Rejected at level N: reason", "Approved".
+- Level 1 queue: `STATUS = 'PENDING_APPROVAL' AND CURRENT_APPROVAL_LEVEL = 0`.
+- Level 2 queue: `STATUS = 'PARTIALLY_APPROVED' AND CURRENT_APPROVAL_LEVEL = 1 AND REQUIRED_APPROVAL_LEVELS = 2`.
+- Bills are shared. `CREATED_BY` is for display only; no queue, submit, edit or decision rule depends on it, and seed bills without an uploader are handled like any other.
+- Status labels in the lists: Extracted, Submitted, Partially approved, Approved, Rejected. The detail page also shows the latest rejection level and reason.
 
 User setups (all non-admin):
 
@@ -78,16 +80,16 @@ Out of scope: vendor and GL creation (Team 1), upload and extraction (Team 2), d
 | Team | Need |
 |---|---|
 | Team 1, Master Data | `GL_ACCOUNTS` has a reliable active/inactive flag. |
-| Team 2, Ingestion | Hands over invoices as EXTRACTED with `CREATED_BY` set. |
+| Team 2, Ingestion | Hands over invoices as EXTRACTED. `CREATED_BY` is for display only and approvals never uses it. Owns editing of header and GL coding. |
 | Team 4, Export | Reads APPROVED only. Approvals never writes EXPORTED, `INTACCT_BILL_ID`, or `EXPORTED_AT`. |
 | Shared foundation | Session login, CSRF, Smarty layout, permission registry, OracleDatabase transactions. |
 
 ## 6. Security
 
-- Every single and bulk action calls the permission check on the server. Approval actions check the `approval_level_N` flags of the session user directly. `intelliFlowCan()` returns true for admin on everything, so it must not be what makes an admin an approver.
+- Every single and bulk action calls the permission check on the server. Approval actions use `intelliFlowCanApproveAtLevel()`: the stored `approval_level_N` flag of the session user, or an admin.
 - Identity (`MODIFIED_BY`, `MODIFIED_BY_USER_ID`) comes only from the session.
-- Separation of duties is checked inside the transaction.
-- My invoices filters on `CREATED_BY`, because object-level permissions alone would show every invoice.
+- There is no self-approval block: any employee with the right permission may submit or decide any bill, and the log records who did.
+- Bills are shared: anyone with `invoices` read sees every bill.
 - All SQL values are named binds. All output is escaped. Every POST validates CSRF.
 - Log rows are never updated or deleted.
 
@@ -115,7 +117,7 @@ Approvals uses EXTRACTED, PENDING_APPROVAL, PARTIALLY_APPROVED, APPROVED, and RE
 
 SUBMITTED is logged with level 1 because the existing check constraint rejects level 0. Level 0 exists only in `CURRENT_APPROVAL_LEVEL`.
 
-Header and GL coding edits are allowed only in EXTRACTED or REJECTED, by the creator. Approvers see the coding but cannot edit it.
+Header and GL coding edits are allowed only in EXTRACTED, PENDING_APPROVAL (before a decision) or REJECTED, and happen in Ingestion. Approvers see the coding but cannot edit it here.
 
 A rejection by either level goes to the submitter, never to the other approver. If level 2 rejects, the level 1 approval stays in history but no longer counts.
 
@@ -127,7 +129,7 @@ For every decision:
 2. `beginTransaction()`.
 3. `SELECT ... FROM INVOICES WHERE INVOICE_ID = :id FOR UPDATE`.
 4. Confirm status and level are still what the transition expects. Otherwise roll back with a "stale action" message.
-5. Check rules: not the submitter, every line has an active GL account (approve), reason present (reject).
+5. Check rules: every line has an active GL account (approve), reason present (reject).
 6. `UPDATE INVOICES` with named binds.
 7. Insert exactly one `APPROVAL_LOGS` row.
 8. `commit()`. On any error, `rollback()` and show a safe retry message.
@@ -143,10 +145,10 @@ Bulk approve runs this once per invoice, each in its own transaction, and report
 - Total <= X is APPROVED after level 1. Total > X waits for level 2.
 - Resubmit after a level 2 rejection ignores the old level 1 approval.
 - Stale or double-click action is refused. Two concurrent decisions produce one winner and one log row.
-- Self-approval and same person at both levels are blocked.
-- A level 1 action sent to the level 2 endpoint (and the reverse) is refused. An admin without approval flags cannot approve.
+- Self-approval and the same person at both levels are allowed.
+- A level 1 action sent to the level 2 endpoint (and the reverse) is refused. An admin may approve at either level.
 - Bulk approve with one failing invoice reports per-invoice results.
-- A normal user cannot see another user's invoices.
+- Every bill is visible to every user with `invoices` read, and any such user with `invoices` update may submit it.
 - `MODIFIED_BY` ignores request input. Approval never writes export fields.
 
 ## 9. Workloads and execution paths

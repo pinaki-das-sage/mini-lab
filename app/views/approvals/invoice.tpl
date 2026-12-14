@@ -1,5 +1,5 @@
 {*
-Purpose: Approval invoice page: styled invoice detail, the creator's GL coding form, and the approver's decision form at the bottom.
+Purpose: Approval invoice page: styled invoice detail, readable by every employee with invoices read, and the approver's decision form at the bottom.
 @author    Pinaki Das <pinaki.das@sage.com>
 @copyright 2026 Sage Intacct Corporation, All Rights Reserved
 *}
@@ -77,12 +77,13 @@ Purpose: Approval invoice page: styled invoice detail, the creator's GL coding f
 <div class="rv">
 {if !empty($decide_level)}
 <a class="rv-back" href="{$base_path|escape}/approvals/index.php?view=level{$decide_level|escape}">&larr; Level {$decide_level|escape} approvals</a>
+{elseif $user.role != 'admin' && !empty($approval_levels)}
+<a class="rv-back" href="{$base_path|escape}/approvals/index.php?view=level{$approval_levels[0]|escape}">&larr; Awaiting level {$approval_levels[0]|escape}</a>
 {else}
-<a class="rv-back" href="{$base_path|escape}/approvals/index.php?view=my">&larr; My invoices</a>
+<a class="rv-back" href="{$base_path|escape}/approvals/index.php?view=all">&larr; All bills</a>
 {/if}
 {include file='approvals/flash.tpl'}
 {include file='approvals/invoice_detail.tpl' detail=$detail buttons=$buttons|default:''}
-{if $can_edit_gl}{include file='approvals/gl_coding_form.tpl'}{/if}
 {if !empty($decide_level)}{include file='approvals/decision.tpl' level=$decide_level detail=$detail}{/if}
 </div>
 {/block}

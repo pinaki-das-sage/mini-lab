@@ -52,7 +52,8 @@ checkTransition(ApprovalTransitions::get('level1_reject')['reason_required'] && 
 checkTransition(ApprovalTransitions::get('resubmit')['sets_required_levels'], 'Resubmission must recompute required levels.');
 
 checkTransition(ApprovalTransitions::isPermitted(ApprovalTransitions::get('submit'), $creator, $extracted), 'The creator must be able to submit.');
-checkTransition(!ApprovalTransitions::isPermitted(ApprovalTransitions::get('resubmit'), $otherEditor, $rejected), 'Only the creator may resubmit.');
+checkTransition(ApprovalTransitions::isPermitted(ApprovalTransitions::get('resubmit'), $otherEditor, $rejected), 'Any user with invoices update may resubmit.');
+checkTransition(!ApprovalTransitions::isPermitted(ApprovalTransitions::get('resubmit'), $levelOne, $rejected), 'A user without invoices update must not resubmit.');
 checkTransition(array_keys(ApprovalTransitions::availableFor($pendingLevel0, $levelOne)) === ['level1_approve', 'level1_reject'], 'Level 1 approver must be able to approve or reject at level 0.');
 checkTransition(ApprovalTransitions::availableFor($pendingLevel1, $levelOne) === [], 'Level 1 approver must not act at level 1.');
 checkTransition(array_keys(ApprovalTransitions::availableFor($pendingLevel1, $levelTwo)) === ['level2_approve', 'level2_reject'], 'Level 2 approver must be able to approve or reject at level 1.');

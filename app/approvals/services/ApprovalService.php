@@ -64,8 +64,7 @@ final class ApprovalService
     }
 
     /**
-     * Invoices waiting for a decision at the given level (1 or 2), oldest first; legacy invoices are excluded.
-     * Invoices the user may not decide on (their own invoice) are listed with a blocked reason.
+     * Invoices waiting for a decision at the given level (1 or 2), oldest first. Every bill is listed, whoever submitted it.
      */
     public function queue(array $user, int $level): array
     {
@@ -78,13 +77,20 @@ final class ApprovalService
             : "i.STATUS = 'PARTIALLY_APPROVED' AND i.CURRENT_APPROVAL_LEVEL = 1 AND i.REQUIRED_APPROVAL_LEVELS = 2";
 
         $invoices = $this->db->select(
-            "SELECT i.INVOICE_ID, i.INVOICE_NUMBER, i.TOTAL_AMOUNT, i.CURRENCY_CODE, i.CREATED_BY, i.REQUIRED_APPROVAL_LEVELS,
+            "SELECT i.INVOICE_ID, i.INVOICE_NUMBER, i.TOTAL_AMOUNT, i.CURRENCY_CODE, i.REQUIRED_APPROVAL_LEVELS,
                     TO_CHAR(i.INVOICE_DATE, 'YYYY-MM-DD') AS INVOICE_DATE, TO_CHAR(i.DUE_DATE, 'YYYY-MM-DD') AS DUE_DATE,
-                    v.VENDOR_NAME, u.USERNAME AS CREATED_BY_USERNAME
-             FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID LEFT JOIN APP_USERS u ON u.USER_ID = i.CREATED_BY
-             WHERE {$waiting} AND i.CREATED_BY IS NOT NULL
+                    v.VENDOR_NAME
+             FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID
+             WHERE {$waiting}
              ORDER BY i.INVOICE_DATE, i.INVOICE_ID"
         );
+        $submitters = [];
+        foreach ($this->db->select(
+            "SELECT l.INVOICE_ID, l.MODIFIED_BY FROM APPROVAL_LOGS l JOIN INVOICES i ON i.INVOICE_ID = l.INVOICE_ID
+             WHERE {$waiting} AND l.ACTION_TYPE = 'SUBMITTED' ORDER BY l.APPROVAL_LOG_ID"
+        ) as $row) {
+            $submitters[(int) $row['INVOICE_ID']] = $row['MODIFIED_BY'];
+        }
         $level1Approvers = [];
         if ($level === 2) {
             foreach ($this->db->select(
@@ -96,12 +102,10 @@ final class ApprovalService
             }
         }
 
-        $userId = (int) ($user['id'] ?? 0);
         $items = [];
         foreach ($invoices as $invoice) {
             $invoiceId = (int) $invoice['INVOICE_ID'];
             $approver = $level1Approvers[$invoiceId] ?? null;
-            $blockedReason = (int) $invoice['CREATED_BY'] === $userId ? 'You submitted this invoice.' : null;
             $items[] = [
                 'invoiceId' => $invoiceId,
                 'invoiceNumber' => $invoice['INVOICE_NUMBER'],
@@ -111,9 +115,8 @@ final class ApprovalService
                 'currencyCode' => $invoice['CURRENCY_CODE'],
                 'totalAmount' => (float) $invoice['TOTAL_AMOUNT'],
                 'requiredLevels' => (int) $invoice['REQUIRED_APPROVAL_LEVELS'],
-                'submittedBy' => $invoice['CREATED_BY_USERNAME'],
+                'submittedBy' => $submitters[$invoiceId] ?? null,
                 'level1ApprovedBy' => $approver['MODIFIED_BY'] ?? null,
-                'blockedReason' => $blockedReason,
             ];
         }
         return $items;
@@ -232,8 +235,8 @@ final class ApprovalService
         }
         throw match ($result['code']) {
             'not_found' => new ApprovalNotFoundException($result['message']),
-            'stale', 'legacy' => new ApprovalStaleException($result['message']),
-            'forbidden', 'own_invoice' => new ApprovalForbiddenException($result['message']),
+            'stale' => new ApprovalStaleException($result['message']),
+            'forbidden' => new ApprovalForbiddenException($result['message']),
             'gl_errors', 'reason_required', 'reason_too_long', 'invalid' => new ApprovalValidationException($result['message'], $result['warnings']),
             default => new RuntimeException('Approval decision failed: ' . $result['message']),
         };

@@ -81,9 +81,13 @@ try {
     if (preg_match('#^users/([1-9][0-9]{0,11})$#D', $path, $match)) {
         $id = (int) $match[1];
         if ($method === 'GET') { apiReply(200, ['user' => apiUser($service->getUser($id))]); }
-        if ($method === 'PUT') { apiReply(200, ['user' => apiUser($service->update($id, apiBody()))]); }
-        if ($method === 'DELETE') { $service->delete($id); apiReply(200, ['message' => 'User deleted.']); }
+        if ($method === 'POST') { apiReply(200, ['user' => apiUser($service->update($id, apiBody()))]); }
         apiReply(405, ['error' => 'Method not allowed.']);
+    }
+    if (preg_match('#^users/([1-9][0-9]{0,11})/delete$#D', $path, $match)) {
+        if ($method !== 'POST') { apiReply(405, ['error' => 'Method not allowed.']); }
+        $service->delete((int) $match[1]);
+        apiReply(200, ['message' => 'User deleted.']);
     }
     if ($path === 'users' || $path === 'session' || $path === 'objects') { apiReply(405, ['error' => 'Method not allowed.']); }
     apiReply(404, ['error' => 'Endpoint not found.']);

@@ -40,7 +40,7 @@ function intelliFlowApprovalLevelAction(): string
     return 'update';
 }
 
-/** Admins manage users and can perform every registered action except approval levels. */
+/** Admins manage users and can perform every registered action, including approving at any level. */
 function intelliFlowCan(array $user, string $object, string $action): bool
 {
     if (($user['active'] ?? false) !== true || !in_array($action, intelliFlowActions(), true)) {
@@ -52,7 +52,7 @@ function intelliFlowCan(array $user, string $object, string $action): bool
     if (!array_key_exists($object, intelliFlowObjects())) {
         return false;
     }
-    if (($user['role'] ?? '') === 'admin' && !in_array($object, intelliFlowApprovalLevelObjects(), true)) {
+    if (($user['role'] ?? '') === 'admin') {
         return true;
     }
     return ($user['permissions'][$object][$action] ?? false) === true;
