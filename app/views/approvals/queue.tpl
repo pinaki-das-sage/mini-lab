@@ -18,7 +18,7 @@ Purpose: Level approvals screen: one section per approval level the user holds, 
   <tbody>
   {foreach $section.invoices as $invoice}
   <tr>
-    <td>{$invoice.invoice_number|escape}</td>
+    <td>{$invoice.invoice_number|escape}<br><span class="hint">ID {$invoice.id|escape}</span></td>
     <td>{$invoice.vendor_name|escape}</td>
     <td>{$invoice.total_amount|escape} {$invoice.currency_code|escape}</td>
     <td>{$invoice.submitted_by|escape}</td>

@@ -11,19 +11,18 @@ Purpose: Bill approvals, Waiting approvals section: submitted, partially approve
 <div class="card">
   {include file='approvals/bills_filters.tpl' search_hint='Invoice, vendor, status or person'}
   <div class="table-wrap"><table>
-    <thead><tr><th>Invoice</th><th>Vendor</th><th>Total</th><th>Required levels</th><th>Status</th><th>Submitted</th><th>Level 1</th><th>Level 2</th><th>Rejection</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Invoice</th><th>Vendor</th><th>Total</th><th>Required levels</th><th>Status</th><th>Submitted</th><th>Level 1</th><th>Level 2</th><th>Actions</th></tr></thead>
     <tbody>
     {foreach $invoices as $invoice}
       <tr>
-        <td>{$invoice.invoice_number|escape}</td>
+        <td>{$invoice.invoice_number|escape}<br><span class="hint">ID {$invoice.id|escape}</span></td>
         <td>{$invoice.vendor_name|escape}</td>
         <td>{$invoice.total_amount|escape} {$invoice.currency_code|escape}</td>
         <td>{$invoice.required_levels|default:'—'|escape}</td>
         <td>{$invoice.stage|escape}</td>
         <td>{if $invoice.submitted_by}{$invoice.submitted_by|escape}<br><span class="hint">{$invoice.submitted_at|escape}</span>{else}—{/if}</td>
-        <td>{if $invoice.level1_by}{$invoice.level1_by|escape}<br><span class="hint">{$invoice.level1_at|escape}</span>{else}—{/if}</td>
-        <td>{if $invoice.level2_by}{$invoice.level2_by|escape}<br><span class="hint">{$invoice.level2_at|escape}</span>{else}—{/if}</td>
-        <td>{if $invoice.rejection}Level {$invoice.rejection.level|escape} by {$invoice.rejection.by|escape}<br><span class="hint">{$invoice.rejection.reason|escape}</span>{else}—{/if}</td>
+        <td>{if $invoice.level1_by}{$invoice.level1_by|escape}<br><span class="hint">{$invoice.level1_at|escape}</span>{else}Yet to be approved{/if}</td>
+        <td>{if $invoice.level2_by}{$invoice.level2_by|escape}<br><span class="hint">{$invoice.level2_at|escape}</span>{elseif $invoice.required_levels == 1}Not required{else}Yet to be approved{/if}</td>
         <td class="bill-actions">
           <a class="button button--small button--secondary" href="{$base_path|escape}/approvals/index.php?view=detail&amp;id={$invoice.id|escape:'url'}">View</a>
           {if ($invoice.status === 'PENDING_APPROVAL' || $invoice.status === 'REJECTED') && $can_submit}
@@ -33,7 +32,7 @@ Purpose: Bill approvals, Waiting approvals section: submitted, partially approve
         </td>
       </tr>
     {foreachelse}
-      <tr><td colspan="10">No bills found.</td></tr>
+      <tr><td colspan="9">No bills found.</td></tr>
     {/foreach}
     </tbody>
   </table></div>
