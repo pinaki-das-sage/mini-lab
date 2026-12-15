@@ -40,8 +40,13 @@ final class ApprovalInvoiceReader
     public function listAll(): array
     {
         $rows = $this->db->select(
-            'SELECT i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.INVOICE_DATE, i.TOTAL_AMOUNT, i.CURRENCY_CODE, i.STATUS '
+            'SELECT i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.INVOICE_DATE, i.TOTAL_AMOUNT, i.CURRENCY_CODE, i.STATUS, '
+            . 'sl.MODIFIED_BY AS SUBMITTED_BY, sl.MODIFIED_AT AS SUBMITTED_AT, '
+            . '(SELECT COUNT(DISTINCT ii.GL_ACCOUNT_ID) FROM INVOICE_ITEMS ii WHERE ii.INVOICE_ID = i.INVOICE_ID) AS GL_COUNT, '
+            . '(SELECT COUNT(DISTINCT ii.GL_ACCOUNT_ID) FROM INVOICE_ITEMS ii JOIN GL_ACCOUNTS ga ON ga.GL_ACCOUNT_ID = ii.GL_ACCOUNT_ID WHERE ii.INVOICE_ID = i.INVOICE_ID AND ga.IS_ACTIVE <> \'Y\') AS GL_INACTIVE_COUNT '
             . 'FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID '
+            . 'LEFT JOIN (SELECT INVOICE_ID, MAX(APPROVAL_LOG_ID) AS LOG_ID FROM APPROVAL_LOGS WHERE ACTION_TYPE = \'SUBMITTED\' GROUP BY INVOICE_ID) ls ON ls.INVOICE_ID = i.INVOICE_ID '
+            . 'LEFT JOIN APPROVAL_LOGS sl ON sl.APPROVAL_LOG_ID = ls.LOG_ID '
             . 'ORDER BY i.UPDATED_AT DESC, i.INVOICE_ID DESC'
         );
 
@@ -54,6 +59,9 @@ final class ApprovalInvoiceReader
             'currency_code' => $row['CURRENCY_CODE'],
             'status' => $row['STATUS'],
             'status_label' => self::statusLabel((string) $row['STATUS']),
+            'submitted_by' => $row['SUBMITTED_BY'],
+            'submitted_at' => self::dateOnly($row['SUBMITTED_AT']),
+            'gl_status' => (int) $row['GL_COUNT'] === 0 ? null : ((int) $row['GL_INACTIVE_COUNT'] === 0 ? 'Active' : 'Inactive'),
         ], $rows);
     }
 
