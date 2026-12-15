@@ -221,7 +221,7 @@ level1Approve:
     tags: [Approvals]
     operationId: approveLevel1
     summary: Approve the invoice at level 1
-    description: Approves an invoice that is waiting at level 1 (PENDING_APPROVAL). Level 2 approval uses /approvals/level2/{invoiceId}/approve. The decision, status change and audit entry are saved in one transaction.
+    description: Approves an invoice that is waiting at level 1 (PENDING_APPROVAL). Level 2 approval uses /approvals/level2/approve/{invoiceId}. The decision, status change and audit entry are saved in one transaction.
     x-status: implemented
     x-required-permission: approvals.read and approval_level_1.update, or an admin role
     security:
@@ -274,7 +274,7 @@ level1Reject:
     tags: [Approvals]
     operationId: rejectLevel1
     summary: Reject the invoice at level 1 with a mandatory reason
-    description: Rejects an invoice that is waiting at level 1. The invoice returns to its submitter with status REJECTED and the reason is kept in the audit log. Level 2 rejection uses /approvals/level2/{invoiceId}/reject.
+    description: Rejects an invoice that is waiting at level 1. The invoice returns to its submitter with status REJECTED and the reason is kept in the audit log. Level 2 rejection uses /approvals/level2/reject/{invoiceId}.
     x-status: implemented
     x-required-permission: approvals.read and approval_level_1.update, or an admin role
     security:

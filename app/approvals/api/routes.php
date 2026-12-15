@@ -33,25 +33,25 @@ function intelliFlowApprovalsApi(ApprovalService $service, string $method, strin
             if ($method !== 'GET') { return [405, ['error' => 'Method not allowed.']]; }
             return [200, ['invoices' => $service->invoices($user)]];
         }
-        if (preg_match('#^approvals/level1/([1-9][0-9]{0,11})/(approve|reject)$#D', $path, $match)) {
+        if (preg_match('#^approvals/level1/(approve|reject)/([1-9][0-9]{0,11})$#D', $path, $match)) {
             if ($method !== 'POST') { return [405, ['error' => 'Method not allowed.']]; }
-            return intelliFlowApprovalsDecide($service, $user, (int) $match[1], 1, $match[2] === 'approve' ? 'APPROVE' : 'REJECT', $readBody);
+            return intelliFlowApprovalsDecide($service, $user, (int) $match[2], 1, $match[1] === 'approve' ? 'APPROVE' : 'REJECT', $readBody);
         }
-        if (preg_match('#^approvals/level2/([1-9][0-9]{0,11})/(approve|reject)$#D', $path, $match)) {
+        if (preg_match('#^approvals/level2/(approve|reject)/([1-9][0-9]{0,11})$#D', $path, $match)) {
             if ($method !== 'POST') { return [405, ['error' => 'Method not allowed.']]; }
-            return intelliFlowApprovalsDecide($service, $user, (int) $match[1], 2, $match[2] === 'approve' ? 'APPROVE' : 'REJECT', $readBody);
+            return intelliFlowApprovalsDecide($service, $user, (int) $match[2], 2, $match[1] === 'approve' ? 'APPROVE' : 'REJECT', $readBody);
         }
-        if (preg_match('#^approvals/invoices/([1-9][0-9]{0,11})(?:/(logs|submit))?$#D', $path, $match)) {
-            $invoiceId = (int) $match[1];
-            $action = $match[2] ?? '';
-            if ($action === '') {
-                return $method === 'GET' ? [200, $service->invoiceDetail($user, $invoiceId)] : [405, ['error' => 'Method not allowed.']];
-            }
-            if ($action === 'submit') {
+        if (preg_match('#^approvals/invoices/(logs|submit)/([1-9][0-9]{0,11})$#D', $path, $match)) {
+            $invoiceId = (int) $match[2];
+            if ($match[1] === 'submit') {
                 return $method === 'POST' ? [200, $service->submitInvoice($user, $invoiceId)] : [405, ['error' => 'Method not allowed.']];
             }
             if ($method !== 'GET') { return [405, ['error' => 'Method not allowed.']]; }
             return [200, ['invoiceId' => $invoiceId, 'submissions' => $service->invoiceDetail($user, $invoiceId)['submissions']]];
+        }
+        if (preg_match('#^approvals/invoices/([1-9][0-9]{0,11})$#D', $path, $match)) {
+            $invoiceId = (int) $match[1];
+            return $method === 'GET' ? [200, $service->invoiceDetail($user, $invoiceId)] : [405, ['error' => 'Method not allowed.']];
         }
         return [404, ['error' => 'Endpoint not found.']];
     } catch (ApprovalValidationException $error) {

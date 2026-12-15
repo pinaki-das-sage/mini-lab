@@ -131,7 +131,7 @@
         row.querySelectorAll('button').forEach((element) => { element.disabled = true; });
         try {
             const action = decision === 'APPROVE' ? 'approve' : 'reject';
-            const result = await request(`/approvals/level${level}/${invoice.invoiceId}/${action}`, {
+            const result = await request(`/approvals/level${level}/${action}/${invoice.invoiceId}`, {
                 method: 'POST',
                 body: JSON.stringify({ comment }),
             });
