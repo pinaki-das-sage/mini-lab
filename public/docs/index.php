@@ -5,27 +5,33 @@ require_once dirname(__DIR__, 2) . '/app/common/view/web.php';
 require_once dirname(__DIR__, 2) . '/app/common/view/openapi.php';
 
 $path = $_SERVER['PATH_INFO'] ?? '';
-if ($path !== '') {
-    $user = intelliFlowCurrentUser();
-    session_write_close();
+if ($path === '') {
+    http_response_code(404);
+    exit;
+}
+
+$user = intelliFlowCurrentUser();
+session_write_close();
+if ($path !== '/catalog') {
     intelliFlowServeOpenApi($path, $user);
     exit;
 }
 
-$user = intelliFlowRequireUser();
-$catalog = intelliFlowOpenApiCatalog();
-$choices = array_filter($catalog, static fn(array $spec): bool => intelliFlowCan($user, $spec['permission'], 'read'));
-$selected = $_GET['spec'] ?? array_key_first($choices);
-if (isset($_GET['spec']) && (!is_string($selected) || !isset($catalog[$selected]))) {
-    http_response_code(404);
-    intelliFlowRender('error.tpl', ['user' => $user, 'title' => 'Page not found', 'message' => 'Unknown API specification.']);
+header('Cache-Control: private, no-store');
+header('X-Content-Type-Options: nosniff');
+if ($user === null) {
+    http_response_code(401);
     exit;
 }
-if ($selected === null || !isset($choices[$selected])) {
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
+    http_response_code(405);
+    header('Allow: GET');
+    exit;
+}
+$choices = array_filter(intelliFlowOpenApiCatalog(), static fn(array $spec): bool => intelliFlowCan($user, $spec['permission'], 'read'));
+if ($choices === []) {
     http_response_code(403);
-    intelliFlowRender('error.tpl', ['user' => $user, 'title' => 'Access denied', 'message' => 'API documentation requires a corresponding read permission.']);
     exit;
 }
-intelliFlowRender('api_docs.tpl', [
-    'user' => $user, 'title' => 'API documentation', 'specifications' => $choices, 'selected' => $selected,
-]);
+header('Content-Type: application/json; charset=utf-8');
+echo json_encode($choices);

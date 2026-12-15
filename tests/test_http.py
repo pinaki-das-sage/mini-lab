@@ -89,20 +89,25 @@ def main():
             status, mounted_export = request(mounted, base, mounted_export_path)
             assert status == 200 and '/mini/public/assets/export/ap/dashboard.js' in mounted_export
             assert 'data-api="/mini/public/api/index.php/export"' in mounted_export
-            assert 'API documentation' not in mounted_export and '/docs/index.php' not in mounted_export
+            assert 'API documentation' not in mounted_export and '/swagger.html' not in mounted_export
             for filename in ('ap/dashboard.js', 'ap/dashboard.css', 'ap/charts/manager.js', 'chart-loader.js'):
                 status, asset = request(mounted, base, '/mini/public/assets/export/' + filename)
                 assert status == 200 and asset, filename
-            docs = '/docs/index.php'
-            specs = docs + '/spec/'
-            status, mounted_docs = request(mounted, base, '/mini/public' + docs)
-            assert status == 200 and '/mini/public/assets/js/swagger.js' in mounted_docs
+            swagger = '/swagger.html'
+            catalog = '/docs/index.php/catalog'
+            specs = '/docs/index.php/spec/'
+            status, mounted_docs = request(mounted, base, '/mini/public' + swagger)
+            assert status == 200 and './assets/js/swagger.js' in mounted_docs
+            assert 'Primary navigation' not in mounted_docs and '/assets/css/app.css' not in mounted_docs
+            status, mounted_catalog = request(mounted, base, '/mini/public' + catalog)
+            assert status == 200 and set(mounted_catalog) == {'complete', 'master-data', 'ingestion', 'approvals', 'export'}
             status, mounted_spec = request(mounted, base, '/mini/public' + specs + 'openapi.yaml')
             assert status == 200 and 'url: /mini/public/api/index.php' in mounted_spec
             assert request(mounted, base, mounted_export_path + '?view=api-docs')[0] == 404
             assert request(mounted, base, mounted_export_path + '/spec/export/openapi.yaml')[0] == 404
             assert request(admin, base, specs + 'openapi.yaml')[0] == 401
-            assert '<h1>Sign in</h1>' in request(admin, base, docs)[1]
+            assert request(admin, base, catalog)[0] == 401
+            assert request(admin, base, swagger)[0] == 200
             status, login_page = request(browser, base, '/login/index.php')
             login_token = re.search(r'name="csrf" value="([a-f0-9]+)"', login_page).group(1)
             body = urllib.parse.urlencode({'username': 'admin', 'password': 'admin', 'csrf': login_token}).encode()
@@ -120,6 +125,8 @@ def main():
             status, data = request(admin, base, '/api/index.php/session', 'POST', {'username': 'admin', 'password': 'admin'})
             assert status == 200 and data['user']['role'] == 'admin' and data['user']['permissions'] == {}
             csrf = data['csrf_token']
+            assert request(admin, base, '/docs/index.php')[0] == 404
+            assert request(admin, base, catalog, 'POST')[0] == 405
             assert request(admin, base, specs + 'openapi.yaml', 'HEAD') == (200, '')
             assert request(admin, base, specs + 'openapi.yaml', 'POST')[0] == 405
             for path in ['unknown.yaml', 'export/%2e%2e/%2e%2e/%2e%2e/.env', 'common/../../index.php']:
@@ -174,12 +181,12 @@ def main():
             assert status == 403
             status, _ = request(graduate, base, '/export/index.php')
             assert status == 403
-            status, page = request(graduate, base, docs)
-            assert status == 200 and 'Master Data</option>' in page and 'Complete API</option>' not in page
+            status, choices = request(graduate, base, catalog)
+            assert status == 200 and set(choices) == {'master-data'}
             assert request(graduate, base, specs + 'master_data/master-data.yaml')[0] == 200
             assert request(graduate, base, specs + 'export/ap.yaml')[0] == 403
             assert request(graduate, base, specs + 'common/starter-api.yaml')[0] == 403
-            assert request(graduate, base, docs + '?spec=complete')[0] == 403
+            assert request(graduate, base, specs + 'openapi.yaml')[0] == 403
             payload['permissions'] = {'exports': {'read': True}}
             payload.pop('password')
             status, _ = request(admin, base, f'/api/index.php/users/{user_id}', 'PUT', payload, csrf)
@@ -188,7 +195,8 @@ def main():
             assert status == 200 and len(data['vendors']) == 2
             status, _ = request(graduate, base, '/export/index.php')
             assert status == 200
-            assert request(graduate, base, docs + '?spec=export')[0] == 200
+            status, choices = request(graduate, base, catalog)
+            assert status == 200 and set(choices) == {'export'}
             assert request(graduate, base, specs + 'export/intacct-preview.yaml')[0] == 200
             assert request(graduate, base, specs + 'openapi.yaml')[0] == 403
             status, _ = request(graduate, base, '/users/index.php')

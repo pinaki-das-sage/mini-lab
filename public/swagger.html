@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IntelliFlow Hub Swagger</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.34.1/swagger-ui.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.34.1/swagger-ui-bundle.js"></script>
+  <script defer src="./assets/js/swagger.js"></script>
+</head>
+<body>
+  <main>
+    <header class="swagger-ui">
+      <div class="wrapper">
+        <h1>IntelliFlow Hub Swagger</h1>
+        <p>Development and testing only.</p>
+        <label for="swagger-specification">API specification</label>
+        <select id="swagger-specification" disabled></select>
+        <a id="swagger-source" hidden>OpenAPI source</a>
+        <a id="swagger-sign-in" href="./login/index.php" hidden>Sign in</a>
+        <p id="swagger-status" role="status"></p>
+      </div>
+    </header>
+    <div id="swagger-ui" data-spec-prefix="./docs/index.php/spec/" hidden></div>
+    <noscript>Enable JavaScript to explore the API specifications.</noscript>
+  </main>
+</body>
+</html>
