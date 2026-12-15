@@ -98,16 +98,22 @@ final class ApprovalInvoiceReader
                 'status' => $status,
                 'stage' => self::statusLabel($status),
                 'submitted_by' => $row['SUBMITTED_BY'],
-                'submitted_at' => $row['SUBMITTED_AT'],
+                'submitted_at' => self::dateOnly($row['SUBMITTED_AT']),
                 'level1_by' => $decided ? $row['LEVEL1_BY'] : null,
-                'level1_at' => $decided ? $row['LEVEL1_AT'] : null,
+                'level1_at' => $decided ? self::dateOnly($row['LEVEL1_AT']) : null,
                 'level2_by' => $status === 'APPROVED' ? $row['LEVEL2_BY'] : null,
-                'level2_at' => $status === 'APPROVED' ? $row['LEVEL2_AT'] : null,
+                'level2_at' => $status === 'APPROVED' ? self::dateOnly($row['LEVEL2_AT']) : null,
                 'rejection' => $status === 'REJECTED' && $row['REJECT_LEVEL'] !== null
                     ? ['level' => (int) $row['REJECT_LEVEL'], 'by' => $row['REJECT_BY'], 'reason' => (string) $row['REJECT_REASON']]
                     : null,
             ];
         }, $rows);
+    }
+
+    /** Keeps only the date part of an Oracle timestamp, such as 15-DEC-26. */
+    private static function dateOnly(?string $timestamp): ?string
+    {
+        return $timestamp === null ? null : (preg_split('/\s+/', trim($timestamp))[0] ?? null);
     }
 
     /** One page of All bills; the search matches invoice number, vendor, status and invoice date. */

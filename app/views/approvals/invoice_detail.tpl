@@ -30,6 +30,7 @@ Callers check access first. Styles live in invoice.tpl.
 <h2>Invoice</h2>
 <dl class="rv-fields">
 <div><dt>Invoice number</dt><dd>{$inv.invoice_number|escape}</dd></div>
+<div><dt>Invoice ID</dt><dd>{$inv.id|escape}</dd></div>
 <div><dt>External reference</dt><dd{if empty($inv.external_reference)} class="is-empty"{/if}>{$inv.external_reference|default:'None'|escape}</dd></div>
 <div><dt>Vendor</dt><dd>{$inv.vendor_name|escape}</dd></div>
 <div><dt>Invoice date</dt><dd>{$inv.invoice_date|default:''|escape}</dd></div>

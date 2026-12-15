@@ -15,7 +15,7 @@ Purpose: Bill approvals, All bills section: every bill, shared by all employees,
     <tbody>
     {foreach $invoices as $invoice}
       <tr>
-        <td>{$invoice.invoice_number|escape}</td>
+        <td>{$invoice.invoice_number|escape}<br><span class="hint">ID {$invoice.id|escape}</span></td>
         <td>{$invoice.vendor_name|escape}</td>
         <td>{$invoice.invoice_date|default:''|escape}</td>
         <td>{$invoice.total_amount|escape}</td>
