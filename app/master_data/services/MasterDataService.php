@@ -62,8 +62,8 @@ final class MasterDataService
 
     public function createVendor(array $data): array
     {
-        $values = $this->validateVendor($data, true);
-        $this->ensureUniqueVendorCode($values['vendor_code'], null);
+        $values = $this->validateVendor($data);
+        $this->ensureUniqueVendorCode($values['vendor_code']);
         $this->executeWrite(
             'INSERT INTO VENDORS (
                 VENDOR_ID, VENDOR_CODE, VENDOR_NAME, LEGAL_NAME, EMAIL_ADDRESS,
@@ -80,36 +80,60 @@ final class MasterDataService
         return $this->getVendor((int) $row['VENDOR_ID']);
     }
 
-    public function updateVendor(int $id, array $data): array
+    /** Internal processing information is kept out of public Vendor responses. */
+    public function getVendorComments(int $id): ?string
     {
-        $values = $this->validateVendor($data, false);
-        $this->getVendor($id);
-        if (array_key_exists('vendor_code', $values)) {
-            $this->ensureUniqueVendorCode($values['vendor_code'], $id);
-        }
-        $this->updateRecord('VENDORS', 'VENDOR_ID', $id, $values, [
-            'vendor_code' => 'VENDOR_CODE',
-            'vendor_name' => 'VENDOR_NAME',
-            'legal_name' => 'LEGAL_NAME',
-            'email_address' => 'EMAIL_ADDRESS',
-            'phone_number' => 'PHONE_NUMBER',
-            'tax_id' => 'TAX_ID',
-            'payment_term_code' => 'PAYMENT_TERM_CODE',
-            'currency_code' => 'CURRENCY_CODE',
-            'status' => 'STATUS',
-        ], 'That vendor code is already in use.');
-        return $this->getVendor($id);
+        $row = $this->db->selectOne('SELECT COMMENTS FROM VENDORS WHERE VENDOR_ID = :id', ['id' => $id]);
+        if ($row === null) { throw new MasterDataNotFoundException('Vendor not found.'); }
+        return $row['COMMENTS'];
     }
 
-    public function deactivateVendor(int $id): void
-    {
-        $vendor = $this->getVendor($id);
-        if ($vendor['status'] !== 'INACTIVE') {
-            $this->db->execute(
-                "UPDATE VENDORS SET STATUS = 'INACTIVE', UPDATED_AT = SYSTIMESTAMP WHERE VENDOR_ID = :id",
-                ['id' => $id]
-            );
+    /**
+     * Record a classified outcome using application-authored text and structured metadata.
+     *
+     * @param list<string> $intacctErrorCodes Codes extracted from the Intacct error fields.
+     */
+    public function recordVendorProcessingResult(
+        int $id,
+        string $outcome,
+        ?int $httpStatus = null,
+        array $intacctErrorCodes = []
+    ): void {
+        $comments = match ($outcome) {
+            'synchronized' => 'SUCCESS Vendor synchronization completed.',
+            'processed' => 'SUCCESS Vendor processing completed.',
+            'api_error' => 'ERROR Vendor synchronization API request failed.',
+            'validation_failed' => 'ERROR Vendor data failed validation.',
+            'invalid_vendor_code' => 'ERROR Vendor code failed validation.',
+            'invalid_vendor_name' => 'ERROR Vendor name failed validation.',
+            'invalid_email' => 'ERROR Vendor email failed validation.',
+            'processing_failed' => 'ERROR Vendor processing failed.',
+            default => throw new InvalidArgumentException('Unknown vendor processing outcome.'),
+        };
+        if ($httpStatus !== null) {
+            if ($httpStatus < 100 || $httpStatus > 599) {
+                throw new InvalidArgumentException('Invalid HTTP status for vendor processing.');
+            }
+            $comments .= ' HTTP ' . $httpStatus . '.';
         }
+        foreach ($intacctErrorCodes as $code) {
+            if (!is_string($code) || !preg_match('/\A(?:invalidKey|invalidRequest|operationFailed|GW-[0-9]{4}|[A-Z]{2}[0-9]{8})\z/', $code)) {
+                continue;
+            }
+
+            // All components are ASCII. Keep whole codes within the Oracle character limit.
+            $detail = ' Intacct code ' . $code . '.';
+            if (strlen($comments) + strlen($detail) > 2000) {
+                break;
+            }
+            $comments .= $detail;
+        }
+
+        $updated = $this->db->execute(
+            'UPDATE VENDORS SET COMMENTS = :processing_comments WHERE VENDOR_ID = :id',
+            ['processing_comments' => $comments, 'id' => $id]
+        );
+        if ($updated === 0) { throw new MasterDataNotFoundException('Vendor not found.'); }
     }
 
     public function listGLAccounts(?string $search = null, ?string $active = null): array
@@ -154,66 +178,17 @@ final class MasterDataService
         return $this->mapGLAccount($row);
     }
 
-    public function createGLAccount(array $data): array
-    {
-        $values = $this->validateGLAccount($data, true);
-        $this->ensureUniqueAccountNumber($values['account_number'], null);
-        $this->executeWrite(
-            'INSERT INTO GL_ACCOUNTS (
-                GL_ACCOUNT_ID, ACCOUNT_NUMBER, ACCOUNT_NAME, ACCOUNT_TYPE, IS_ACTIVE
-             ) VALUES (
-                GL_ACCOUNTS_SEQ.NEXTVAL, :account_number, :account_name, :account_type, :is_active
-             )',
-            $values,
-            'That account number is already in use.'
-        );
-        $row = $this->db->selectOne('SELECT GL_ACCOUNT_ID FROM GL_ACCOUNTS WHERE ACCOUNT_NUMBER = :number', ['number' => $values['account_number']]);
-        if ($row === null) { throw new RuntimeException('Created GL account could not be retrieved.'); }
-        return $this->getGLAccount((int) $row['GL_ACCOUNT_ID']);
-    }
-
-    public function updateGLAccount(int $id, array $data): array
-    {
-        $values = $this->validateGLAccount($data, false);
-        $this->getGLAccount($id);
-        if (array_key_exists('account_number', $values)) {
-            $this->ensureUniqueAccountNumber($values['account_number'], $id);
-        }
-        $this->updateRecord('GL_ACCOUNTS', 'GL_ACCOUNT_ID', $id, $values, [
-            'account_number' => 'ACCOUNT_NUMBER',
-            'account_name' => 'ACCOUNT_NAME',
-            'account_type' => 'ACCOUNT_TYPE',
-            'is_active' => 'IS_ACTIVE',
-        ], 'That account number is already in use.');
-        return $this->getGLAccount($id);
-    }
-
-    public function deactivateGLAccount(int $id): void
-    {
-        $account = $this->getGLAccount($id);
-        if ($account['active']) {
-            $this->db->execute(
-                "UPDATE GL_ACCOUNTS SET IS_ACTIVE = 'N', UPDATED_AT = SYSTIMESTAMP WHERE GL_ACCOUNT_ID = :id",
-                ['id' => $id]
-            );
-        }
-    }
-
-    private function validateVendor(array $data, bool $creating): array
+    private function validateVendor(array $data): array
     {
         $allowed = [
             'vendor_code', 'vendor_name', 'legal_name', 'email_address', 'phone_number',
             'tax_id', 'payment_term_code', 'currency_code', 'status',
         ];
         $this->validateInputKeys($data, $allowed, ['vendor_id', 'intacct_vendor_id']);
-        if ($creating) {
-            foreach (['vendor_code', 'vendor_name'] as $required) {
-                if (!array_key_exists($required, $data)) {
-                    throw new MasterDataValidationException('Provide ' . $required . '.');
-                }
+        foreach (['vendor_code', 'vendor_name'] as $required) {
+            if (!array_key_exists($required, $data)) {
+                throw new MasterDataValidationException('Provide ' . $required . '.');
             }
-        } elseif ($data === []) {
-            throw new MasterDataValidationException('Provide at least one vendor field to update.');
         }
 
         $rules = [
@@ -251,50 +226,15 @@ final class MasterDataService
         if (array_key_exists('email_address', $values) && $values['email_address'] !== null && $values['email_address'] !== '' && filter_var($values['email_address'], FILTER_VALIDATE_EMAIL) === false) {
             throw new MasterDataValidationException('email_address must be a valid email address.');
         }
-        if ($creating) {
-            $values += [
-                'legal_name' => null,
-                'email_address' => null,
-                'phone_number' => null,
-                'tax_id' => null,
-                'payment_term_code' => 'NET30',
-                'currency_code' => 'USD',
-                'status' => 'ACTIVE',
-            ];
-        }
-        return $values;
-    }
-
-    private function validateGLAccount(array $data, bool $creating): array
-    {
-        $allowed = ['account_number', 'account_name', 'account_type', 'is_active'];
-        $this->validateInputKeys($data, $allowed, ['gl_account_id', 'intacct_gl_account_id']);
-        if ($creating) {
-            foreach (['account_number', 'account_name', 'account_type'] as $required) {
-                if (!array_key_exists($required, $data)) {
-                    throw new MasterDataValidationException('Provide ' . $required . '.');
-                }
-            }
-        } elseif ($data === []) {
-            throw new MasterDataValidationException('Provide at least one GL-account field to update.');
-        }
-
-        $values = [];
-        foreach (['account_number' => 30, 'account_name' => 200] as $field => $maxLength) {
-            if (!array_key_exists($field, $data)) { continue; }
-            $value = $this->textValue($field, $data[$field], false);
-            if ($value === '' || $this->characterLength($value) > $maxLength) {
-                throw new MasterDataValidationException($field . ' must contain 1 to ' . $maxLength . ' characters.');
-            }
-            $values[$field] = $value;
-        }
-        if (array_key_exists('account_type', $data)) {
-            $values['account_type'] = $this->enumValue('account_type', $data['account_type'], ['ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE']);
-        }
-        if (array_key_exists('is_active', $data)) {
-            $values['is_active'] = $this->enumValue('is_active', $data['is_active'], ['Y', 'N']);
-        }
-        if ($creating) { $values += ['is_active' => 'Y']; }
+        $values += [
+            'legal_name' => null,
+            'email_address' => null,
+            'phone_number' => null,
+            'tax_id' => null,
+            'payment_term_code' => 'NET30',
+            'currency_code' => 'USD',
+            'status' => 'ACTIVE',
+        ];
         return $values;
     }
 
@@ -338,44 +278,12 @@ final class MasterDataService
         return $matched;
     }
 
-    private function ensureUniqueVendorCode(string $code, ?int $exceptId): void
+    private function ensureUniqueVendorCode(string $code): void
     {
         $sql = 'SELECT VENDOR_ID FROM VENDORS WHERE VENDOR_CODE = :code';
-        $binds = ['code' => $code];
-        if ($exceptId !== null) {
-            $sql .= ' AND VENDOR_ID <> :id';
-            $binds['id'] = $exceptId;
-        }
-        if ($this->db->selectOne($sql, $binds) !== null) {
+        if ($this->db->selectOne($sql, ['code' => $code]) !== null) {
             throw new MasterDataConflictException('That vendor code is already in use.');
         }
-    }
-
-    private function ensureUniqueAccountNumber(string $number, ?int $exceptId): void
-    {
-        $sql = 'SELECT GL_ACCOUNT_ID FROM GL_ACCOUNTS WHERE ACCOUNT_NUMBER = :number';
-        $binds = ['number' => $number];
-        if ($exceptId !== null) {
-            $sql .= ' AND GL_ACCOUNT_ID <> :id';
-            $binds['id'] = $exceptId;
-        }
-        if ($this->db->selectOne($sql, $binds) !== null) {
-            throw new MasterDataConflictException('That account number is already in use.');
-        }
-    }
-
-    private function updateRecord(string $table, string $idColumn, int $id, array $values, array $columns, string $conflictMessage): void
-    {
-        $assignments = [];
-        $binds = ['id' => $id];
-        foreach ($values as $field => $value) {
-            $placeholder = 'value_' . $field;
-            $assignments[] = $columns[$field] . ' = :' . $placeholder;
-            $binds[$placeholder] = $value;
-        }
-        $assignments[] = 'UPDATED_AT = SYSTIMESTAMP';
-        $sql = 'UPDATE ' . $table . ' SET ' . implode(', ', $assignments) . ' WHERE ' . $idColumn . ' = :id';
-        $this->executeWrite($sql, $binds, $conflictMessage);
     }
 
     private function executeWrite(string $sql, array $binds, string $conflictMessage): void

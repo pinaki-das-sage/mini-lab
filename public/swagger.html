@@ -80,7 +80,7 @@
         request.credentials = 'same-origin';
         const method = (request.method || 'GET').toUpperCase();
         const target = new URL(request.url, window.location.href);
-        const isMasterDataPost = /(?:^|\/)api\/index\.php\/master_data\/(?:vendors|gl_accounts)(?:\/\d+\/(?:update|deactivate))?\/?$/.test(target.pathname);
+        const isMasterDataPost = /(?:^|\/)api\/index\.php\/master_data\/vendors\/?$/.test(target.pathname);
         if (method === 'POST' && isMasterDataPost) {
           request.headers = request.headers || {};
           request.headers['X-CSRF-Token'] = await csrfToken();

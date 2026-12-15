@@ -15,14 +15,9 @@ intelliFlowRender('master_data/master_data.tpl', [
         'vendors' => [
             'read' => intelliFlowCan($user, 'vendors', 'read'),
             'create' => intelliFlowCan($user, 'vendors', 'create'),
-            'update' => intelliFlowCan($user, 'vendors', 'update'),
-            'delete' => intelliFlowCan($user, 'vendors', 'delete'),
         ],
         'gl_accounts' => [
             'read' => intelliFlowCan($user, 'gl_accounts', 'read'),
-            'create' => intelliFlowCan($user, 'gl_accounts', 'create'),
-            'update' => intelliFlowCan($user, 'gl_accounts', 'update'),
-            'delete' => intelliFlowCan($user, 'gl_accounts', 'delete'),
         ],
     ],
 ]);

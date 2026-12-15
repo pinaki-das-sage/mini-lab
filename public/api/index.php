@@ -99,51 +99,8 @@ try {
         apiReply(201, intelliFlowCan($user, 'vendors', 'read')
             ? ['success' => true, 'data' => $record] : ['success' => true, 'message' => 'Vendor created.']);
     }
-    if (preg_match('#^master_data/vendors/([1-9][0-9]{0,11})/update$#D', $path, $match) && $method === 'POST') {
-        if (!intelliFlowCan($user, 'vendors', 'update')) { apiReply(403, ['error' => 'You do not have permission to update vendors.']); }
-        if (!intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) { apiReply(403, ['error' => 'Invalid CSRF token.']); }
-        $body = apiMasterDataBody();
-        if (isset($body['status']) && is_string($body['status']) && strtoupper(trim($body['status'])) === 'INACTIVE'
-            && !intelliFlowCan($user, 'vendors', 'delete')) {
-            apiReply(403, ['error' => 'You do not have permission to deactivate vendors.']);
-        }
-        $record = intelliFlowMasterDataService()->updateVendor((int) $match[1], $body);
-        apiReply(200, intelliFlowCan($user, 'vendors', 'read')
-            ? ['success' => true, 'data' => $record] : ['success' => true, 'message' => 'Vendor updated.']);
-    }
-    if (preg_match('#^master_data/vendors/([1-9][0-9]{0,11})/deactivate$#D', $path, $match) && $method === 'POST') {
-        if (!intelliFlowCan($user, 'vendors', 'delete')) { apiReply(403, ['error' => 'You do not have permission to deactivate vendors.']); }
-        if (!intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) { apiReply(403, ['error' => 'Invalid CSRF token.']); }
-        intelliFlowMasterDataService()->deactivateVendor((int) $match[1]);
-        apiReply(200, ['success' => true, 'message' => 'Vendor deactivated.']);
-    }
-    if ($method === 'POST' && $path === 'master_data/gl_accounts') {
-        if (!intelliFlowCan($user, 'gl_accounts', 'create')) { apiReply(403, ['error' => 'You do not have permission to create GL accounts.']); }
-        if (!intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) { apiReply(403, ['error' => 'Invalid CSRF token.']); }
-        $record = intelliFlowMasterDataService()->createGLAccount(apiMasterDataBody());
-        apiReply(201, intelliFlowCan($user, 'gl_accounts', 'read')
-            ? ['success' => true, 'data' => $record] : ['success' => true, 'message' => 'GL account created.']);
-    }
-    if (preg_match('#^master_data/gl_accounts/([1-9][0-9]{0,11})/update$#D', $path, $match) && $method === 'POST') {
-        if (!intelliFlowCan($user, 'gl_accounts', 'update')) { apiReply(403, ['error' => 'You do not have permission to update GL accounts.']); }
-        if (!intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) { apiReply(403, ['error' => 'Invalid CSRF token.']); }
-        $body = apiMasterDataBody();
-        if (isset($body['is_active']) && is_string($body['is_active']) && strtoupper(trim($body['is_active'])) === 'N'
-            && !intelliFlowCan($user, 'gl_accounts', 'delete')) {
-            apiReply(403, ['error' => 'You do not have permission to deactivate GL accounts.']);
-        }
-        $record = intelliFlowMasterDataService()->updateGLAccount((int) $match[1], $body);
-        apiReply(200, intelliFlowCan($user, 'gl_accounts', 'read')
-            ? ['success' => true, 'data' => $record] : ['success' => true, 'message' => 'GL account updated.']);
-    }
-    if (preg_match('#^master_data/gl_accounts/([1-9][0-9]{0,11})/deactivate$#D', $path, $match) && $method === 'POST') {
-        if (!intelliFlowCan($user, 'gl_accounts', 'delete')) { apiReply(403, ['error' => 'You do not have permission to deactivate GL accounts.']); }
-        if (!intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) { apiReply(403, ['error' => 'Invalid CSRF token.']); }
-        intelliFlowMasterDataService()->deactivateGLAccount((int) $match[1]);
-        apiReply(200, ['success' => true, 'message' => 'GL account deactivated.']);
-    }
     if ($path === 'master_data' || str_starts_with($path, 'master_data/')) {
-        if (preg_match('#^master_data/(vendors|gl_accounts)(?:/[1-9][0-9]{0,11}(?:/(?:update|deactivate))?)?$#D', $path)) {
+        if (preg_match('#^master_data/(vendors|gl_accounts)(?:/[1-9][0-9]{0,11})?$#D', $path)) {
             apiReply(405, ['error' => 'Method not allowed.']);
         }
         apiReply(404, ['error' => 'Endpoint not found.']);

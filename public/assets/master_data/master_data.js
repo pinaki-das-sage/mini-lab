@@ -3,21 +3,8 @@
 (() => {
     const app = document.getElementById('master-data-app');
     if (!app) return;
-    const perms = {
-        vendors: {
-            create: app.dataset.vendorsCreate === 'true',
-            update: app.dataset.vendorsUpdate === 'true',
-            remove: app.dataset.vendorsDelete === 'true',
-        },
-        gl: {
-            create: app.dataset.glCreate === 'true',
-            update: app.dataset.glUpdate === 'true',
-            remove: app.dataset.glDelete === 'true',
-        },
-    };
     const hasVendors = !!document.getElementById('vendor-filters');
     const hasGL = !!document.getElementById('gl-filters');
-    let vendorsLoaded = false;
     let glLoaded = false;
     const pageSize = 20;
     const vendorPage = { records: [], page: 1, query: null, requestId: 0 };
@@ -141,12 +128,6 @@
             const actions = document.createElement('td');
             actions.className = 'row-actions';
             actions.appendChild(actionButton('View', 'vendor-view', vendor));
-            if (perms.vendors.update) actions.appendChild(actionButton('Edit', 'vendor-edit', vendor));
-            if (perms.vendors.remove && vendor.status !== 'INACTIVE') {
-                const remove = actionButton('Deactivate', 'vendor-deactivate', vendor);
-                remove.className = 'button button--small button--danger';
-                actions.appendChild(remove);
-            }
             row.appendChild(actions);
             body.appendChild(row);
         });
@@ -173,7 +154,6 @@
             const result = await api('/master_data/vendors' + (query ? '?' + query : ''));
             if (requestId !== vendorPage.requestId) return;
             if (!Array.isArray(result.data)) throw new Error('The server returned an invalid vendor list.');
-            vendorsLoaded = true;
             vendorPage.records = result.data;
             renderVendors();
         } catch (err) {
@@ -198,12 +178,6 @@
             const actions = document.createElement('td');
             actions.className = 'row-actions';
             actions.appendChild(actionButton('View', 'gl-view', account));
-            if (perms.gl.update) actions.appendChild(actionButton('Edit', 'gl-edit', account));
-            if (perms.gl.remove && account.active) {
-                const remove = actionButton('Deactivate', 'gl-deactivate', account);
-                remove.className = 'button button--small button--danger';
-                actions.appendChild(remove);
-            }
             row.appendChild(actions);
             body.appendChild(row);
         });
@@ -258,43 +232,6 @@
     async function getVendor(id) { return (await api('/master_data/vendors/' + encodeURIComponent(id))).data; }
     async function getGL(id) { return (await api('/master_data/gl_accounts/' + encodeURIComponent(id))).data; }
 
-    function openVendor(record = null) {
-        const form = document.getElementById('vendor-form');
-        form.reset();
-        document.getElementById('vendor-form-error').hidden = true;
-        form.dataset.id = record ? String(record.id) : '';
-        form.dataset.original = record ? JSON.stringify(record) : '';
-        document.getElementById('vendor-editor-title').textContent = record ? 'Edit Vendor' : 'Create Vendor';
-        form.elements.vendor_code.value = record ? record.code : '';
-        form.elements.vendor_name.value = record ? record.name : '';
-        form.elements.legal_name.value = record?.legal_name || '';
-        form.elements.email_address.value = record?.email_address || '';
-        form.elements.phone_number.value = record?.phone_number || '';
-        form.elements.payment_term_code.value = record?.payment_term_code || 'NET30';
-        form.elements.currency_code.value = record?.currency_code || 'USD';
-        form.elements.status.value = record?.status || 'ACTIVE';
-        form.elements.tax_id.value = '';
-        document.getElementById('vendor-tax-label').textContent = record ? 'Replace Tax ID (optional)' : 'Tax ID';
-        document.getElementById('vendor-tax-hint').textContent = record ? 'Leave blank to keep the current value. The existing tax ID is never shown.' : 'Tax IDs are not shown after saving.';
-        document.getElementById('vendor-editor').showModal();
-        form.elements.vendor_code.focus();
-    }
-
-    function openGL(record = null) {
-        const form = document.getElementById('gl-form');
-        form.reset();
-        document.getElementById('gl-form-error').hidden = true;
-        form.dataset.id = record ? String(record.id) : '';
-        form.dataset.original = record ? JSON.stringify(record) : '';
-        document.getElementById('gl-editor-title').textContent = record ? 'Edit GL Account' : 'Create GL Account';
-        form.elements.account_number.value = record?.number || '';
-        form.elements.account_name.value = record?.name || '';
-        form.elements.account_type.value = record?.account_type || 'ASSET';
-        form.elements.is_active.value = record ? (record.active ? 'Y' : 'N') : 'Y';
-        document.getElementById('gl-editor').showModal();
-        form.elements.account_number.focus();
-    }
-
     async function submitForm(form, path, payload, success, refresh, errorNode) {
         const submit = form.querySelector('[type="submit"]');
         if (form.dataset.submitting === 'true') return;
@@ -334,19 +271,6 @@
                     showDetails('Vendor Details', [['Vendor ID', vendor.id], ['Vendor Code', vendor.code], ['Vendor Name', vendor.name], ['Legal Name', vendor.legal_name], ['Email', vendor.email_address], ['Phone', vendor.phone_number], ['Payment Terms', vendor.payment_term_code], ['Currency', vendor.currency_code], ['Status', vendor.status], ['Intacct Vendor ID', vendor.intacct_vendor_id]]);
                 } catch (err) { showMessage(err.message, true); }
             }
-            if (button.dataset.action === 'vendor-edit') {
-                try { openVendor(await getVendor(id)); } catch (err) { showMessage(err.message, true); }
-            }
-            if (button.dataset.action === 'vendor-deactivate') {
-                const cells = button.closest('tr').querySelectorAll('td');
-                if (!window.confirm('Are you sure you want to deactivate this vendor?\n\n' + cells[1].textContent + ' (' + cells[0].textContent + ')')) return;
-                button.disabled = true;
-                try {
-                    await api('/master_data/vendors/' + encodeURIComponent(id) + '/deactivate', { method: 'POST', body: '{}' });
-                    showMessage('Vendor deactivated.');
-                    await loadVendors();
-                } catch (err) { button.disabled = false; showMessage(err.message, true); }
-            }
         });
         loadVendors();
     }
@@ -354,7 +278,12 @@
     const vendorForm = document.getElementById('vendor-form');
     if (vendorForm) {
         const dialog = document.getElementById('vendor-editor');
-        if (perms.vendors.create) document.getElementById('vendor-create').addEventListener('click', () => openVendor());
+        document.getElementById('vendor-create').addEventListener('click', () => {
+            vendorForm.reset();
+            document.getElementById('vendor-form-error').hidden = true;
+            dialog.showModal();
+            vendorForm.elements.vendor_code.focus();
+        });
         ['vendor-cancel', 'vendor-close'].forEach(id => document.getElementById(id).addEventListener('click', () => {
             if (vendorForm.dataset.submitting !== 'true') dialog.close();
         }));
@@ -378,35 +307,12 @@
                 currency_code: vendorForm.elements.currency_code.value.trim(),
                 status: vendorForm.elements.status.value,
             };
-            const id = vendorForm.dataset.id;
-            if (id) {
-                const original = JSON.parse(vendorForm.dataset.original);
-                const previous = { vendor_code: original.code, vendor_name: original.name, legal_name: original.legal_name, email_address: original.email_address, phone_number: original.phone_number, payment_term_code: original.payment_term_code, currency_code: original.currency_code, status: original.status };
-                const payload = {};
-                const normalizeNullable = value => value === '' || value === undefined ? null : value;
-                Object.keys(values).forEach(key => {
-                    const oldValue = key === 'legal_name' || key === 'email_address' || key === 'phone_number'
-                        ? normalizeNullable(previous[key])
-                        : previous[key];
-                    if (values[key] !== oldValue) payload[key] = values[key];
-                });
-                const tax = vendorForm.elements.tax_id.value.trim();
-                if (tax) payload.tax_id = tax;
-                if (!Object.keys(payload).length) {
-                    dialog.close();
-                    showMessage('No vendor changes to save.');
-                    return;
-                }
-                await submitForm(vendorForm, '/master_data/vendors/' + encodeURIComponent(id) + '/update', payload, 'Vendor updated.', loadVendors, document.getElementById('vendor-form-error'));
-            } else {
-                if (vendorForm.elements.tax_id.value.trim()) values.tax_id = vendorForm.elements.tax_id.value.trim();
-                await submitForm(vendorForm, '/master_data/vendors', values, 'Vendor created.', async created => {
-                    if (!hasVendors) return;
-                    document.getElementById('vendor-search').value = created.code || values.vendor_code;
-                    document.getElementById('vendor-status').value = '';
-                    await loadVendors();
-                }, document.getElementById('vendor-form-error'));
-            }
+            await submitForm(vendorForm, '/master_data/vendors', values, 'Vendor created.', async created => {
+                if (!hasVendors) return;
+                document.getElementById('vendor-search').value = created.code || values.vendor_code;
+                document.getElementById('vendor-status').value = '';
+                await loadVendors();
+            }, document.getElementById('vendor-form-error'));
         });
     }
 
@@ -428,65 +334,6 @@
                     const account = await getGL(id);
                     showDetails('GL Account Details', [['GL Account ID', account.id], ['Account Number', account.number], ['Account Name', account.name], ['Account Type', account.account_type], ['Active Status', account.active ? 'Active' : 'Inactive'], ['Intacct GL Account ID', account.intacct_gl_account_id]]);
                 } catch (err) { showMessage(err.message, true); }
-            }
-            if (button.dataset.action === 'gl-edit') {
-                try { openGL(await getGL(id)); } catch (err) { showMessage(err.message, true); }
-            }
-            if (button.dataset.action === 'gl-deactivate') {
-                const cells = button.closest('tr').querySelectorAll('td');
-                if (!window.confirm('Are you sure you want to deactivate this GL account?\n\n' + cells[1].textContent + ' (' + cells[0].textContent + ')')) return;
-                button.disabled = true;
-                try {
-                    await api('/master_data/gl_accounts/' + encodeURIComponent(id) + '/deactivate', { method: 'POST', body: '{}' });
-                    showMessage('GL account deactivated.');
-                    await loadGL();
-                } catch (err) { button.disabled = false; showMessage(err.message, true); }
-            }
-        });
-    }
-
-    const glForm = document.getElementById('gl-form');
-    if (glForm) {
-        const dialog = document.getElementById('gl-editor');
-        if (perms.gl.create) document.getElementById('gl-create').addEventListener('click', () => openGL());
-        ['gl-cancel', 'gl-close'].forEach(id => document.getElementById(id).addEventListener('click', () => {
-            if (glForm.dataset.submitting !== 'true') dialog.close();
-        }));
-        dialog.addEventListener('cancel', event => { if (glForm.dataset.submitting === 'true') event.preventDefault(); });
-        dialog.addEventListener('keydown', event => {
-            if (event.key === 'Escape' && glForm.dataset.submitting !== 'true') {
-                event.preventDefault();
-                dialog.close();
-            }
-        });
-        glForm.addEventListener('submit', async event => {
-            event.preventDefault();
-            if (!glForm.reportValidity()) return;
-            const values = {
-                account_number: glForm.elements.account_number.value.trim(),
-                account_name: glForm.elements.account_name.value.trim(),
-                account_type: glForm.elements.account_type.value,
-                is_active: glForm.elements.is_active.value,
-            };
-            const id = glForm.dataset.id;
-            if (id) {
-                const original = JSON.parse(glForm.dataset.original);
-                const previous = { account_number: original.number, account_name: original.name, account_type: original.account_type, is_active: original.active ? 'Y' : 'N' };
-                const payload = {};
-                Object.keys(values).forEach(key => { if (values[key] !== previous[key]) payload[key] = values[key]; });
-                if (!Object.keys(payload).length) {
-                    dialog.close();
-                    showMessage('No GL-account changes to save.');
-                    return;
-                }
-                await submitForm(glForm, '/master_data/gl_accounts/' + encodeURIComponent(id) + '/update', payload, 'GL account updated.', loadGL, document.getElementById('gl-form-error'));
-            } else {
-                await submitForm(glForm, '/master_data/gl_accounts', values, 'GL account created.', async created => {
-                    if (!hasGL) return;
-                    document.getElementById('gl-search').value = created.number || values.account_number;
-                    document.getElementById('gl-active').value = '';
-                    await loadGL();
-                }, document.getElementById('gl-form-error'));
             }
         });
     }

@@ -23,18 +23,10 @@ paths:
     $ref: './master_data/master-data.yaml#/vendors'
   /master_data/vendors/{vendorId}:
     $ref: './master_data/master-data.yaml#/vendor'
-  /master_data/vendors/{vendorId}/update:
-    $ref: './master_data/master-data.yaml#/vendorUpdate'
-  /master_data/vendors/{vendorId}/deactivate:
-    $ref: './master_data/master-data.yaml#/vendorDeactivate'
   /master_data/gl_accounts:
     $ref: './master_data/master-data.yaml#/glAccounts'
   /master_data/gl_accounts/{glAccountId}:
     $ref: './master_data/master-data.yaml#/glAccount'
-  /master_data/gl_accounts/{glAccountId}/update:
-    $ref: './master_data/master-data.yaml#/glAccountUpdate'
-  /master_data/gl_accounts/{glAccountId}/deactivate:
-    $ref: './master_data/master-data.yaml#/glAccountDeactivate'
   /ingestion/uploads:
     $ref: './ingestion/upload.yaml#/upload'
   /ingestion/uploads/{uploadId}/extraction:
