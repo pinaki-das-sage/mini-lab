@@ -13,3 +13,7 @@ return [
         'engines' => ['chartjs', 'echarts', 'd3', 'apexcharts'],
     ],
 ];
+git fetch origin
+git switch -c merge-into-rutvik
+git merge origin/rutvik
+git push origin HEAD:rutvik
