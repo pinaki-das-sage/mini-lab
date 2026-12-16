@@ -13,7 +13,7 @@ session:
             type: object
             required: [username, password]
             properties:
-              username: {type: string}
+              username: {type: string,default: admin}
               password: {type: string, format: password, writeOnly: true}
     responses:
       "200":
