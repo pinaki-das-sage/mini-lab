@@ -12,7 +12,7 @@ export async function renderChart(container, model, select) {
       const point = rows[dataPointIndex];
       const status = series[seriesIndex];
       return point && status ? { ...point, value: status.values[dataPointIndex],
-        label: point.label + " / " + status.label } : null;
+        label: point.label + " / " + status.label, filter: { ...point.filter, ...status.filter } } : null;
     }
     return points[dataPointIndex] ?? (approval ? points[seriesIndex] : null);
   }

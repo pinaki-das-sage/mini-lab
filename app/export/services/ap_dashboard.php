@@ -43,9 +43,14 @@ function apDashboard($db, array $filters, bool $useDefaultCurrency): array
     if ($trendLimited) {
         $trend = array_values(array_filter($trend, static fn(array $row): bool => $row['PERIOD_START'] !== $periods[0]));
     }
+    $vendorOrder = match ($filters['vendor_order']) {
+        'value' => 'TOTAL_VALUE DESC NULLS LAST, INVOICE_COUNT DESC, v.VENDOR_NAME, i.VENDOR_ID',
+        'name' => 'v.VENDOR_NAME, i.VENDOR_ID',
+        default => 'INVOICE_COUNT DESC, v.VENDOR_NAME, i.VENDOR_ID',
+    };
     $vendors = $db->select('SELECT i.VENDOR_ID, v.VENDOR_NAME, COUNT(*) AS INVOICE_COUNT, ' . $value . ' AS TOTAL_VALUE'
         . $scope . ' GROUP BY i.VENDOR_ID, v.VENDOR_NAME
-        ORDER BY INVOICE_COUNT DESC, v.VENDOR_NAME, i.VENDOR_ID FETCH FIRST 12 ROWS ONLY', $binds);
+        ORDER BY ' . $vendorOrder . ' FETCH FIRST 12 ROWS ONLY', $binds);
 
     $lineFilter = $filters['gl'] === '' ? '' : ' WHERE ' . apGlCondition($filters['gl']);
     $lineValue = $filters['currency'] === 'all' ? 'NULL' : 'SUM(li.LINE_AMOUNT)';
@@ -103,4 +108,21 @@ function apWriteCsv($stream, array $rows): void
         $fields = ['INVOICE_ID', 'INVOICE_NUMBER', 'VENDOR_NAME', 'INVOICE_DATE', 'DUE_DATE', 'STATUS', 'CURRENCY_CODE', 'TOTAL_AMOUNT'];
         fputcsv($stream, array_map(static fn(string $key): string => apCsvCell((string) $row[$key]), $fields), ',', '"', '');
     }
+}
+
+/** Table-only pagination: no chart aggregates, filter option lists or cycle calculations. */
+function apInvoicePage($db, array $filters, bool $useDefaultCurrency): array
+{
+    if ($useDefaultCurrency) {
+        $preferred = $db->selectOne("SELECT TRIM(CURRENCY_CODE) AS CODE FROM INVOICES
+            ORDER BY CASE WHEN CURRENCY_CODE = 'USD' THEN 0 ELSE 1 END, CURRENCY_CODE FETCH FIRST 1 ROW ONLY");
+        $filters['currency'] = $preferred['CODE'] ?? $filters['currency'];
+    }
+    $approvalTime = in_array($filters['flag'], ['aging', 'exceptions'], true) ? apApprovalLogColumns($db)['time'] : null;
+    [$scope, $binds] = apInvoiceScope($filters, $approvalTime);
+    $total = (int) $db->selectOne('SELECT COUNT(*) AS INVOICE_COUNT' . $scope, $binds)['INVOICE_COUNT'];
+    $pages = max(1, (int) ceil($total / 15));
+    $page = min((int) $filters['page'], $pages);
+    [$sql, $listBinds] = apInvoiceListSql($filters, $page, $approvalTime);
+    return ['invoices' => $db->select($sql, $listBinds), 'total' => $total, 'page' => $page, 'pages' => $pages];
 }

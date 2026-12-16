@@ -3,9 +3,13 @@
   <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/dashboard.css">
 {/block}
 {block name='content'}
-<div class="ap" id="ap-dashboard" data-api="{$base_path|escape}/api/index.php/export">
+<div class="ap" id="ap-dashboard" data-api="{$base_path|escape}/api/index.php/export" data-view="{$dashboard_view|escape}" data-user-id="{$user.id|escape}" data-feeder="{$feeder_config|escape}">
+  <nav class="ap-view-tabs" aria-label="Finance views">
+    <a href="{$base_path|escape}/export/index.php" data-dashboard-view="overview" {if $dashboard_view === 'overview'}aria-current="page"{/if}>Chart.js overview</a>
+    <a href="{$base_path|escape}/export/index.php?view=studio" data-dashboard-view="studio" {if $dashboard_view === 'studio'}aria-current="page"{/if}>ECharts studio</a>
+  </nav>
   <header class="ap-heading ap-row">
-    <div><p class="ap-eyebrow">Finance overview</p><h1>Welcome, {$user.display_name|escape}</h1>
+    <div><p class="ap-eyebrow">{if $dashboard_view === 'studio'}Detailed reports{else}Finance overview{/if}</p><h1>{if $dashboard_view === 'studio'}ECharts studio{else}Welcome, {$user.display_name|escape}{/if}</h1>
       <p class="ap-message" id="ap-message" role="status">Loading bills…</p>
     </div>
     <div class="ap-actions">
@@ -28,10 +32,23 @@
       <label><span id="ap-label-vendor">Vendor</span><select name="vendor" aria-labelledby="ap-label-vendor"><option value="">All vendors</option></select></label>
       <label><span id="ap-label-gl">GL account</span><select name="gl" aria-labelledby="ap-label-gl"><option value="">All accounts</option><option value="unassigned">Unassigned</option></select></label>
       <label><span id="ap-label-type">Type</span><select name="type" aria-labelledby="ap-label-type">
-        <option value="">All documents</option><option value="invoice">Invoice</option><option value="expense">Expense</option>
+        <option value="">All documents</option><option value="invoice">Invoice</option><option value="expense" disabled>Expense (not available)</option>
       </select></label>
+        <label for="ap-search">Search bills or vendors<input type="search" id="ap-search" name="q" form="ap-filters" maxlength="100" placeholder="Search bills or vendors"></label>
+        <label for="ap-status">Bill status<select id="ap-status" name="status" form="ap-filters"><option value="">All statuses</option>
+          {foreach $invoice_statuses as $value => $label}<option value="{$value|escape}">{$label|escape}</option>{/foreach}
+        </select></label>
     </div>
+    <div class="ap-chips" id="ap-chips" aria-label="Active filters"></div>
   </form>
+  <details class="ap-saved ap-panel" id="ap-saved-views">
+    <summary>Saved report views</summary>
+    <div class="ap-actions"><label>Saved views<select aria-label="Saved views"></select></label>
+      <button type="button" data-delete-view>Delete selected view</button>
+      <label>View name<input type="text" maxlength="60" placeholder="For example, Approval queue"></label>
+      <button type="button" data-save-view>Save current view</button>
+    </div><p>Saved in this browser for your signed-in account. The address bar also contains the current report filters.</p>
+  </details>
   <noscript><p class="ap-message">Enable JavaScript to use the dashboard.</p></noscript>
 
   <section class="ap-kpis" id="ap-kpis" aria-label="Finance overview metrics"></section>
@@ -45,38 +62,44 @@
     </div>
     <div class="ap-chart-grid">
       <article class="ap-panel ap-chart-card" data-widget="trend">
-        <div class="ap-row"><h3>Processing volume</h3>
+        <div class="ap-row"><h3>Bill activity by date</h3>
+          <button type="button" class="ap-chart-back" data-chart-back disabled aria-label="Back in Bill activity by date chart">Back</button>
           <label class="ap-sr" for="ap-group">Group by</label>
           <select id="ap-group"><option value="month">Monthly</option><option value="week">Weekly</option><option value="day">Daily</option></select>
         </div>
-        <p>Bills dated in each period. Select a bar to filter.</p>
+        <p>Bills grouped by invoice date. Select a segment to filter by period and progress.</p>
         <div class="ap-plot"></div><p class="ap-chart-note" role="status"></p><div class="ap-chart-options"></div>
       </article>
       <article class="ap-panel ap-chart-card" data-widget="approval">
         <div class="ap-row"><h3>Workflow status</h3>
+          <button type="button" class="ap-chart-back" data-chart-back disabled aria-label="Back in Workflow status chart">Back</button>
           <label class="ap-sr" for="ap-approval-mode">Measure</label>
           <select id="ap-approval-mode"><option value="count">Bill count</option><option value="value">Bill value</option></select>
         </div>
-        <p>Select a status to see its bills. Choose a single currency for bill value.</p>
+        <p id="ap-workflow-help" role="status">Select a status to see its bills.</p>
+        <label class="ap-workflow-currency" id="ap-workflow-currency-field" for="ap-workflow-currency" hidden>Currency for bill value
+          <select id="ap-workflow-currency" aria-describedby="ap-workflow-help"><option value="all">Choose a currency</option></select>
+        </label>
         <div class="ap-plot"></div><p class="ap-chart-note" role="status"></p><div class="ap-chart-options"></div>
       </article>
-      <article class="ap-panel ap-chart-card" data-widget="vendor">
-        <div class="ap-row"><h3>Processed by vendor</h3>
+      <article class="ap-panel ap-chart-card" data-widget="vendor" {if $dashboard_view === 'overview'}hidden{/if}>
+        <div class="ap-row"><h3>Vendor comparison</h3>
+          <button type="button" class="ap-chart-back" data-chart-back disabled aria-label="Back in Vendor comparison chart">Back</button>
           <label class="ap-sr" for="ap-vendor-sort">Sort top vendors</label>
           <select id="ap-vendor-sort"><option value="count">By count</option><option value="value">By value</option><option value="name">By name</option></select>
         </div>
-        <p>Bill volume for the top 12 vendors. Select a vendor to filter.</p>
+        <p id="ap-vendor-description">Top 12 vendors by bill count. Select a vendor to filter.</p>
         <div class="ap-plot"></div><p class="ap-chart-note" role="status"></p><div class="ap-chart-options"></div>
       </article>
-      <article class="ap-panel ap-chart-card" data-widget="currency">
-        <h3>Currency mix</h3><p>Bill count and amount in transaction currency</p>
+      <article class="ap-panel ap-chart-card" data-widget="currency" {if $dashboard_view === 'overview'}hidden{/if}>
+        <div class="ap-row"><h3>Currency mix</h3><button type="button" class="ap-chart-back" data-chart-back disabled aria-label="Back in Currency mix chart">Back</button></div><p>Bill count and amount in transaction currency</p>
         <div class="ap-plot"></div><div class="ap-currency-values" id="ap-currency-values"></div>
         <p class="ap-chart-note" role="status"></p><div class="ap-chart-options"></div>
       </article>
     </div>
   </section>
 
-  <section class="ap-insights" aria-label="Workflow insights">
+  <section class="ap-insights" aria-label="Workflow insights" {if $dashboard_view === 'overview'}hidden{/if}>
     <article class="ap-panel">
       <h2>What needs a closer look</h2><p>Suggested next actions from the current queues</p>
       <div id="ap-attention"></div>
@@ -91,17 +114,11 @@
     <div class="ap-row"><div><h2 id="ap-invoice-title" tabindex="-1">Recent bills</h2>
       <p>Open any bill to see its coding, status and activity</p></div>
       <div class="ap-actions">
-        <label class="ap-sr" for="ap-search">Search bills or vendors</label>
-        <input type="search" id="ap-search" name="q" form="ap-filters" maxlength="100" placeholder="Search bills or vendors">
-        <label class="ap-sr" for="ap-status">Bill status</label>
-        <select id="ap-status" name="status" form="ap-filters"><option value="">All statuses</option>
-          {foreach $invoice_statuses as $value => $label}<option value="{$value|escape}">{$label|escape}</option>{/foreach}
-        </select>
         <button type="button" class="ap-primary" id="ap-csv" disabled>Export filtered CSV</button>
       </div>
     </div>
-    <div class="ap-chips" id="ap-chips" aria-label="Active filters"></div>
     <p id="ap-result-count"></p>
+    <p class="ap-mobile-hint">Scroll the table horizontally to see every column.</p>
     <div class="ap-table-scroll" tabindex="0" role="region" aria-label="Bill results">
       <table><thead><tr>
         <th scope="col"><button type="button" data-sort="number">Bill number</button></th>

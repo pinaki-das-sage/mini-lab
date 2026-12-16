@@ -26,7 +26,7 @@ function filterOptions(container, model, selectFilter) {
     ? model.rows.flatMap((row, index) => model.series
       .filter(series => series.values[index] > 0)
       .map(series => ({ label: row.label + " / " + series.label, value: series.values[index],
-        filter: row.filter })))
+        filter: { ...row.filter, ...series.filter } })))
     : model.rows;
   points.forEach((point, index) => select.add(new Option(pointLabel(point, model.format), index + 1)));
   select.addEventListener("change", () => {
@@ -36,12 +36,19 @@ function filterOptions(container, model, selectFilter) {
   container.append(details);
 }
 
-export function createChartManager(widgets, selector, status, filter, switched) {
-  selector.replaceChildren(...Object.entries(engines).map(([key, engine]) => new Option(engine.label, key)));
+export function createChartManager(widgets, selector, status, filter, switched, configuration = {}) {
+  selector.replaceChildren(...Object.entries(engines).filter(([key]) => !configuration.engines || configuration.engines.includes(key)).map(([key, engine]) => new Option(engine.label, key)));
+  if ([...selector.options].some(option => option.value === configuration.defaultEngine)) selector.value = configuration.defaultEngine;
   const slots = [...widgets].map(widget => ({
     kind: widget.dataset.widget, plot: widget.querySelector(".ap-plot"),
-    note: widget.querySelector(".ap-chart-note"), options: widget.querySelector(".ap-chart-options"), current: null,
+    back: widget.querySelector("[data-chart-back]"), note: widget.querySelector(".ap-chart-note"), options: widget.querySelector(".ap-chart-options"), current: null,
   }));
+  slots.forEach(slot => slot.back?.addEventListener("click", () => {
+    if (report && !slot.back.disabled) configuration.onBack?.(slot.kind);
+  }));
+  function syncBackButtons() {
+    slots.forEach(slot => { if (slot.back) slot.back.disabled = !report || !configuration.canGoBack?.(slot.kind); });
+  }
   const resize = () => slots.forEach(slot => slot.current?.chart?.resize());
   if (typeof ResizeObserver !== "undefined") {
     const observer = new ResizeObserver(resize);
@@ -68,20 +75,20 @@ export function createChartManager(widgets, selector, status, filter, switched) 
   }
 
   async function replace(engine, snapshot) {
-    const select = changes => {
-      if (rendered === snapshot && active === engine) filter(changes);
+    const select = (changes, kind) => {
+      if (report === snapshot && rendered === snapshot && active === engine) filter(changes, kind);
     };
     const version = selection;
     const staged = await Promise.allSettled(slots.map(async slot => {
       const model = snapshot.models[slot.kind];
-      if (!model.rows.length) return { note: "No data to chart for this selection." };
+      if (!model.rows.length) return { note: model.emptyMessage || "No data to chart for this selection." };
       const element = document.createElement("div");
       element.className = "ap-chart-layer ap-chart-staging";
       element.inert = true;
       slot.plot.append(element);
       try {
-        const chart = await engine.renderChart(element, model, select);
-        const note = slot.kind === "trend" && snapshot.trendLimited ? "Showing the latest 120 periods with bills." : "";
+        const chart = await engine.renderChart(element, model, changes => select(changes, slot.kind));
+        const note = slot.kind === "trend" && snapshot.trendLimited ? "Showing the latest 120 calendar periods." : "";
         return { element, chart, note };
       } catch (error) {
         element.remove();
@@ -99,6 +106,8 @@ export function createChartManager(widgets, selector, status, filter, switched) 
       discard(slot.current);
       slot.current = layer;
       slot.plot.dataset.empty = String(!layer.element);
+      slot.plot.dataset.pending = "false";
+      slot.plot.setAttribute("aria-busy", "false");
       if (layer.element) {
         layer.element.classList.remove("ap-chart-staging");
         layer.element.inert = false;
@@ -109,7 +118,7 @@ export function createChartManager(widgets, selector, status, filter, switched) 
     const changedEngine = engine !== active;
     active = engine;
     rendered = snapshot;
-    if (changedEngine && engine.notify) switched(engine.label);
+    if (changedEngine && engine.notify) switched(engine.label, engine.key);
   }
 
   async function draw() {
@@ -163,23 +172,45 @@ export function createChartManager(widgets, selector, status, filter, switched) 
   choose();
 
   return {
+    syncBackButtons,
     pending() {
       report = null;
-      slots.forEach(slot => slot.options.replaceChildren());
+      syncBackButtons();
+      setStatus("Updating charts\u2026");
+      slots.forEach(slot => {
+        slot.options.replaceChildren();
+        slot.plot.dataset.pending = "true";
+        slot.plot.setAttribute("aria-busy", "true");
+        if (slot.current?.element) slot.current.element.inert = true;
+      });
     },
     update(models, trendLimited) {
       report = { models, trendLimited };
-      slots.forEach(slot => filterOptions(slot.options, models[slot.kind], filter));
+      const snapshot = report;
+      slots.forEach(slot => filterOptions(slot.options, models[slot.kind], changes => {
+        if (report === snapshot) filter(changes, slot.kind);
+      }));
+      syncBackButtons();
       draw();
     },
     unavailable() {
+      report = null;
       rendered = null;
+      syncBackButtons();
       slots.forEach(slot => {
         discard(slot.current);
         slot.current = null;
         slot.plot.dataset.empty = "true";
+        slot.plot.dataset.pending = "false";
+        slot.plot.setAttribute("aria-busy", "false");
         slot.note.textContent = "Bill data could not be loaded.";
       });
+    },
+    selectEngine(key) {
+      if ([...selector.options].some(option => option.value === key) && selector.value !== key) {
+        selector.value = key;
+        choose(true);
+      }
     },
     retry() {
       if (!target && !loading) choose();

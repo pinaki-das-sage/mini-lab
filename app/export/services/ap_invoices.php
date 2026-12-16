@@ -9,11 +9,11 @@ const AP_SORTS = [
     'status' => 'STATUS', 'amount' => 'TOTAL_AMOUNT', 'due' => 'DUE_DATE',
 ];
 const AP_APPROVED_UNSENT = "i.STATUS = 'APPROVED' AND i.INTACCT_BILL_ID IS NULL AND i.EXPORTED_AT IS NULL";
-const AP_READY = AP_APPROVED_UNSENT . ' AND v.INTACCT_VENDOR_ID IS NOT NULL';
-const AP_VENDOR_SETUP = AP_APPROVED_UNSENT . ' AND v.INTACCT_VENDOR_ID IS NULL';
-const AP_REVIEW = "(i.STATUS IN ('PENDING_REVIEW', 'REJECTED') OR
-    NOT EXISTS (SELECT 1 FROM INVOICE_ITEMS missing WHERE missing.INVOICE_ID = i.INVOICE_ID) OR
+const AP_CODING_MISSING = "(NOT EXISTS (SELECT 1 FROM INVOICE_ITEMS missing WHERE missing.INVOICE_ID = i.INVOICE_ID) OR
     EXISTS (SELECT 1 FROM INVOICE_ITEMS unassigned WHERE unassigned.INVOICE_ID = i.INVOICE_ID AND unassigned.GL_ACCOUNT_ID IS NULL))";
+const AP_READY = AP_APPROVED_UNSENT . ' AND LENGTH(TRIM(v.INTACCT_VENDOR_ID)) > 0 AND NOT ' . AP_CODING_MISSING;
+const AP_VENDOR_SETUP = AP_APPROVED_UNSENT . ' AND COALESCE(LENGTH(TRIM(v.INTACCT_VENDOR_ID)), 0) = 0';
+const AP_REVIEW = "(i.STATUS IN ('PENDING_REVIEW', 'REJECTED') OR " . AP_CODING_MISSING . ')';
 const AP_RETRY = "i.STATUS = 'EXPORT_FAILED'";
 const AP_QUEUES = [
     'ready' => AP_READY, 'vendor_setup' => AP_VENDOR_SETUP, 'review' => AP_REVIEW, 'retry' => AP_RETRY,
@@ -61,7 +61,7 @@ function apFilters(array $input): array
     $defaults = [
         'from' => '', 'to' => '', 'vendor' => '', 'gl' => '', 'status' => '',
         'approval' => '', 'q' => '', 'flag' => '', 'type' => '', 'currency' => 'USD', 'group' => 'month',
-        'sort' => 'date', 'direction' => 'desc', 'page' => '1',
+        'sort' => 'date', 'direction' => 'desc', 'page' => '1', 'stage' => '', 'vendor_order' => 'count',
     ];
     $filters = array_replace($defaults, array_intersect_key($input, $defaults));
     foreach ($filters as $name => $value) {
@@ -92,12 +92,16 @@ function apFilters(array $input): array
         'approval' => ['', ...AP_APPROVAL_STATES, 'OTHER'],
         'flag' => ['', ...array_keys(AP_QUEUES), 'exceptions', 'aging'], 'type' => ['', 'invoice', 'expense'],
         'group' => ['day', 'week', 'month'],
+        'stage' => ['', 'exported', 'approved', 'open'], 'vendor_order' => ['count', 'value', 'name'],
         'sort' => array_keys(AP_SORTS), 'direction' => ['asc', 'desc'],
     ];
     foreach ($choices as $name => $allowed) {
         if (!in_array($filters[$name], $allowed, true)) {
             throw new InvalidArgumentException("Invalid {$name} selection.");
         }
+    }
+    if ($filters['currency'] === 'all' && $filters['vendor_order'] === 'value') {
+        throw new InvalidArgumentException('Choose one currency before ranking vendors by value.');
     }
     if (($filters['currency'] !== 'all' && !preg_match('/^[A-Z]{3}$/D', $filters['currency']))
         || !preg_match('/^[1-9][0-9]{0,8}$/D', $filters['page']) || strlen($filters['q']) > 400
@@ -134,6 +138,13 @@ function apInvoiceScope(array $filters, ?string $approvalTime = null): array
             $where[] = $condition;
             $binds[in_array($key, ['from', 'to'], true) ? 'date_' . $key : $key] = $filters[$key];
         }
+    }
+    if ($filters['stage'] !== '') {
+        $where[] = match ($filters['stage']) {
+            'exported' => "i.STATUS = 'EXPORTED'",
+            'approved' => "i.STATUS = 'APPROVED'",
+            'open' => "i.STATUS NOT IN ('APPROVED', 'EXPORTED')",
+        };
     }
     if ($filters['approval'] === 'OTHER') {
         $where[] = "i.STATUS NOT IN ('PENDING_APPROVAL', 'APPROVED', 'REJECTED')";
@@ -186,7 +197,7 @@ function apInvoiceDetails($db, string $id): ?array
         i.SUBTOTAL_AMOUNT, i.TAX_AMOUNT, i.INTACCT_BILL_ID,
         TO_CHAR(i.EXPORTED_AT, 'YYYY-MM-DD HH24:MI:SS') AS EXPORTED_AT,
         CASE WHEN " . AP_READY . ' THEN 1 ELSE 0 END AS READY_FOR_EXPORT,
-        CASE WHEN ' . apQueueCondition('exceptions', $approvalTime) . ' THEN 1 ELSE 0 END AS HAS_EXCEPTION
+        CASE WHEN ' . apQueueCondition('exceptions', $approvalTime) . ' THEN 1 ELSE 0 END AS HAS_EXCEPTION, CASE WHEN ' . AP_VENDOR_SETUP . ' THEN 1 ELSE 0 END AS VENDOR_SETUP_REQUIRED, CASE WHEN ' . apQueueCondition('aging', $approvalTime) . ' THEN 1 ELSE 0 END AS APPROVAL_AGING
         FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID WHERE i.INVOICE_ID = :id', $binds);
     if ($invoice === null) {
         return null;
@@ -198,5 +209,15 @@ function apInvoiceDetails($db, string $id): ?array
     $history = $db->select("SELECT ACTION_TYPE, APPROVAL_LEVEL, {$approvalActor} AS ACTED_BY, COMMENTS,
         TO_CHAR({$approvalTime}, 'YYYY-MM-DD HH24:MI:SS') AS ACTED_AT FROM APPROVAL_LOGS
         WHERE INVOICE_ID = :id ORDER BY {$approvalTime} DESC, APPROVAL_LOG_ID DESC", $binds);
-    return ['invoice' => $invoice, 'items' => $items, 'history' => $history];
+    $reasons = [];
+    if ($items === []) { $reasons[] = 'No line items are recorded.'; }
+    if (array_filter($items, static fn(array $item): bool => $item['ACCOUNT_NUMBER'] === null)) {
+        $reasons[] = 'One or more line items need a GL account.';
+    }
+    if ($invoice['STATUS'] === 'REJECTED') { $reasons[] = 'The bill was rejected; review the approval comments.'; }
+    if ($invoice['STATUS'] === 'PENDING_REVIEW') { $reasons[] = 'The bill is waiting for review.'; }
+    if ((int) $invoice['VENDOR_SETUP_REQUIRED'] === 1) { $reasons[] = 'The vendor needs an Intacct vendor ID.'; }
+    if ((int) $invoice['APPROVAL_AGING'] === 1) { $reasons[] = 'Approval has been waiting more than two days since submission.'; }
+    if ($invoice['STATUS'] === 'EXPORT_FAILED') { $reasons[] = 'The last export attempt failed; investigate before retrying.'; }
+    return ['invoice' => $invoice, 'items' => $items, 'history' => $history, 'attentionReasons' => $reasons];
 }

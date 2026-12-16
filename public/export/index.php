@@ -17,19 +17,20 @@ if (($_SERVER['PATH_INFO'] ?? '') !== '') {
     http_response_code(404);
     exit;
 }
-$view = $_GET['view'] ?? null;
+$view = $_GET['view'] ?? 'overview';
 require_once dirname(__DIR__, 2) . '/app/export/services/vendor_spend.php';
-if (in_array($view, ['ap', 'overview', 'chartjs', 'echarts'], true)) {
-    header('Location: ' . intelliFlowUrl('/export/index.php'), true, 302);
-    exit;
-}
-if ($view !== null) {
+if (in_array($view, ['ap', 'chartjs'], true)) { $view = 'overview'; }
+if ($view === 'echarts') { $view = 'studio'; }
+if (!is_string($view) || !in_array($view, ['overview', 'studio'], true)) {
     http_response_code(404);
     intelliFlowRender('error.tpl', ['title' => 'Page not found', 'user' => $user, 'message' => 'Unknown finance dashboard page.']);
     exit;
 }
+$config = require dirname(__DIR__, 2) . '/app/export/services/dashboard_config.php';
 intelliFlowRender('export/export.tpl', [
     'user' => $user,
-    'title' => 'Finance overview',
+    'title' => $view === 'studio' ? 'ECharts studio' : 'Finance overview',
+    'dashboard_view' => $view,
+    'feeder_config' => json_encode($config, JSON_THROW_ON_ERROR),
     'invoice_statuses' => intelliFlowInvoiceStatuses(),
 ]);
