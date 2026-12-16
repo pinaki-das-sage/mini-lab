@@ -1,33 +1,27 @@
 # Export dashboard
 
-The Export module provides two permission-checked views:
+Open `/export/index.php` as a user with export read permission. The **Finance overview** is the single Export dashboard. Previous view links redirect to this URL.
 
-For development, sign in and open `/swagger.html?spec=export` directly. The [Export OpenAPI entry point](../../openapi/export/openapi.yaml) references the same contracts as the Complete API.
-- `/export/index.php`: compact Chart.js overview, five metrics and two interactive charts.
-- `/export/index.php?view=studio`: detailed ECharts studio, four charts, work queues and approval-cycle metrics.
+For development, sign in and open `/docs/index.php?spec=export` directly. The [Export OpenAPI entry point](../../openapi/export/openapi.yaml) references the same contracts as the Complete API.
 
-Both views can switch between Chart.js, ECharts, D3 and ApexCharts without reloading the report. Existing
-`?view=chartjs`/`?view=overview`/`?view=ap` links open the overview; `?view=echarts` opens the studio.
-The default renderer and allowed engines are configured in `app/export/services/dashboard_config.php`.
+The dashboard includes Finance overview, Processing volume, Workflow status, Processed by vendor, Currency mix, What needs a closer look, Cycle time snapshot, and Recent bills. The shared application shell provides navigation and sign-in.
 
-## Configurable data feeder
+## Reports and filters
 
-`dashboard_config.php` contains **public browser settings only**. The default configuration uses REST:
+- Processing volume uses recorded bill dates. Approved and exported bills are counted as completed. Select a bar to filter that period.
+- Workflow status uses the stored bill status and distinguishes approved bills ready to export from approved bills waiting for a vendor ID. Value mode requires one currency.
+- Processed by vendor shows the 12 vendors with the most matching bills. Reorder them by count, name, or, in one currency, value. Currency mix shows counts and amounts in the original currencies.
+- Queue filters cover vendor setup, review and correction, approvals submitted more than two days ago, and failed exports. Cycle time uses the latest recorded approval and its preceding submission for each matching bill. Bills without a recorded pair are excluded from the median.
+- Use the period selector, inclusive From and To dates, or the vendor, GL account, currency, type, and status filters. Search matches the bill number, vendor name, external reference, or source filename. Chart selections and KPI cards update the same filters as the document table.
+- Bill statuses and work queues share one control. Selecting a different status or queue replaces that workflow filter. Successful changes display a dismissible notification for three seconds.
+- Recent bills supports server-side sorting and pagination, bill details, line items, and approval history. CSV downloads all matching bills, up to 50,000. When sorting amounts in all currencies, results are grouped by currency first. An Expense selection returns an empty result because the current schema stores invoices and invoice lines.
+- The dashboard defaults to all currencies. The API preserves its existing single-currency default when clients omit the currency parameter. Aggregate monetary values across currencies remain separate.
 
-```php
-'loader' => 'rest',
-'module' => null,
-'settings' => ['url' => '../api/index.php/export'],
-```
+## Chart libraries
 
-Flow: Smarty view -> dashboard controller -> data feeder -> configured loader -> authenticated API -> shared Oracle wrapper.
-The chart manager consumes a separate, library-independent model built by `chart-data.js`.
+Apache ECharts is selected by default. The browser requests only that engine on first load. A selection change requests only that engine and caches successful downloads for the page session. Charts remain visible until all replacements are ready. If an engine fails, the dashboard keeps the active charts and exposes the chart data and filters independently.
 
-To add a source, provide a same-origin JavaScript module exporting `createLoader(settings)`, set `module` to its
-public URL and select its name in `loader`. A factory can also be registered with `registerDataLoader(name, factory)`.
-Every loader implements these asynchronous operations:
-
-| Operation | Return contract |
+| Engine | CDN script |
 | --- | --- |
 | `loadReport(URLSearchParams, AbortSignal)` | Full dashboard response from the Export OpenAPI contract |
 | `loadInvoices(URLSearchParams, AbortSignal)` | `{ invoices, total, page, pages }` for the matching table page |
