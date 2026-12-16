@@ -5,10 +5,16 @@
     if (!app) return;
     const hasVendors = !!document.getElementById('vendor-filters');
     const hasGL = !!document.getElementById('gl-filters');
-    let glLoaded = false;
     const pageSize = 20;
-    const vendorPage = { records: [], page: 1, query: null, requestId: 0 };
-    const glPage = { records: [], page: 1, query: null, requestId: 0 };
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const vendorPage = createPage('vendor', 'code', 10, 'vendors');
+    const glPage = createPage('gl', 'number', 4, 'GL accounts');
+    const syncingVendors = new Set();
+    const vendorStatuses = new Map([
+        ['ACTIVE', { label: 'Active', badge: 'active' }],
+        ['ACTIVE_NON_POSTING', { label: 'Active Non Posting', badge: 'hold' }],
+        ['INACTIVE', { label: 'Inactive', badge: 'inactive' }],
+    ]);
 
     function showMessage(text, error = false) {
         const node = document.getElementById('master-data-message');
@@ -48,6 +54,7 @@
         const td = document.createElement('td');
         td.textContent = value === null || value === undefined || value === '' ? '-' : String(value);
         row.appendChild(td);
+        return td;
     }
 
     function badge(text, kind) {
@@ -64,6 +71,7 @@
         button.textContent = label;
         button.dataset.action = action;
         button.dataset.id = String(record.id);
+        if (record.source) button.dataset.source = record.source;
         return button;
     }
 
@@ -77,11 +85,83 @@
         body.appendChild(row);
     }
 
-    function renderPagination(prefix, state, render) {
-        const nav = document.getElementById(prefix + '-pagination');
-        const total = state.records.length;
+    function createPage(prefix, idField, columns, label) {
+        return {
+            prefix, idField, columns, label, records: [], filters: [], page: 1,
+            sortField: idField, direction: 1, groupBy: '', collapsed: new Set(),
+            loaded: false, loading: false, requestId: 0,
+        };
+    }
+
+    function fieldValue(record, field) {
+        if (field === 'sync') {
+            if (record.source === 'intacct') return 'In Sage Intacct';
+            return record.can_sync ? 'Unsynchronized' : 'Unverified';
+        }
+        return String(record[field] ?? '');
+    }
+
+    function displayValue(field, value) {
+        if (field === 'source') return value === 'intacct' ? 'Sage Intacct' : 'Oracle (Unsynced)';
+        if (field === 'status') return vendorStatuses.get(value)?.label ?? (value || 'Unspecified');
+        return value || 'Unspecified';
+    }
+
+    function updateFilterOptions(state) {
+        const form = document.getElementById(state.prefix + '-filters');
+        for (const select of form.querySelectorAll('select[data-filter]')) {
+            const field = select.dataset.filter;
+            const selected = select.value;
+            const values = [...new Set(state.records.map(record => fieldValue(record, field)))].filter(Boolean);
+            values.sort((a, b) => collator.compare(displayValue(field, a), displayValue(field, b)));
+            select.replaceChildren(new Option('All', ''));
+            for (const value of values) select.add(new Option(displayValue(field, value), value));
+            select.value = values.includes(selected) ? selected : '';
+            state.filters = state.filters.filter(filter => filter.field !== field || values.includes(filter.value));
+        }
+    }
+
+    function applyFilters(state) {
+        const form = document.getElementById(state.prefix + '-filters');
+        state.filters = Array.from(form.querySelectorAll('[data-filter]'), control => ({
+            field: control.dataset.filter,
+            exact: control.tagName === 'SELECT',
+            value: control.tagName === 'SELECT' ? control.value : control.value.trim().toLocaleLowerCase(),
+        })).filter(filter => filter.value);
+        state.page = 1;
+        renderPage(state);
+    }
+
+    function clearFilters(state) {
+        const form = document.getElementById(state.prefix + '-filters');
+        for (const control of form.querySelectorAll('[data-filter]')) control.value = '';
+    }
+
+    function getGroups(state) {
+        const records = state.records.filter(record => state.filters.every(({ field, exact, value }) => {
+            if (field === 'search') {
+                return [record[state.idField], record.name].some(candidate =>
+                    String(candidate ?? '').toLocaleLowerCase().includes(value));
+            }
+            const candidate = fieldValue(record, field);
+            return exact ? candidate === value : candidate.toLocaleLowerCase().includes(value);
+        }));
+        const sortValue = record => displayValue(state.sortField, fieldValue(record, state.sortField));
+        records.sort((a, b) => state.direction * collator.compare(sortValue(a), sortValue(b)));
+
+        const groups = new Map();
+        for (const record of records) {
+            const key = state.groupBy ? fieldValue(record, state.groupBy) : '';
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(record);
+        }
+        return groups;
+    }
+
+    function renderPagination(state, total) {
+        const nav = document.getElementById(state.prefix + '-pagination');
         nav.hidden = total === 0;
-        if (!total) return [];
+        if (!total) return 0;
         const pages = Math.ceil(total / pageSize);
         state.page = Math.min(Math.max(state.page, 1), pages);
         const start = (state.page - 1) * pageSize;
@@ -99,7 +179,7 @@
             if (typeof label === 'number') button.setAttribute('aria-label', 'Page ' + label);
             button.addEventListener('click', () => {
                 state.page = page;
-                render();
+                renderPage(state);
                 const newButton = buttons.querySelector('[aria-current="page"]');
                 if (newButton) newButton.focus();
             });
@@ -107,130 +187,274 @@
         }
         addButton('Previous', state.page - 1, state.page === 1);
         for (let page = 1; page <= pages; page++) {
-            addButton(page, page, false, page === state.page);
+            if (page === 1 || page === pages || Math.abs(page - state.page) <= 2) {
+                addButton(page, page, false, page === state.page);
+            } else if (page === state.page - 3 || page === state.page + 3) {
+                const gap = document.createElement('span');
+                gap.textContent = '…';
+                gap.setAttribute('aria-hidden', 'true');
+                buttons.appendChild(gap);
+            }
         }
         addButton('Next', state.page + 1, state.page === pages);
-        return state.records.slice(start, start + pageSize);
+        return start;
     }
 
-    function renderVendors() {
-        const body = document.getElementById('vendor-rows');
-        const records = renderPagination('vendor', vendorPage, renderVendors);
-        if (!records.length) return emptyRow(body, 8, 'No vendors found. Adjust or clear the filters.');
-        body.replaceChildren();
-        records.forEach(vendor => {
-            const row = document.createElement('tr');
-            cell(row, vendor.code); cell(row, vendor.name); cell(row, vendor.email_address);
-            cell(row, vendor.phone_number); cell(row, vendor.payment_term_code); cell(row, vendor.currency_code);
-            const statusCell = document.createElement('td');
-            statusCell.appendChild(badge(vendor.status, vendor.status === 'ACTIVE' ? 'active' : vendor.status === 'ON_HOLD' ? 'hold' : 'inactive'));
-            row.appendChild(statusCell);
-            const actions = document.createElement('td');
-            actions.className = 'row-actions';
-            actions.appendChild(actionButton('View', 'vendor-view', vendor));
-            row.appendChild(actions);
-            body.appendChild(row);
+    function groupHeader(state, key, total, rows) {
+        const header = document.createElement('tr');
+        header.className = 'master-group-row';
+        const heading = document.createElement('td');
+        heading.colSpan = state.columns;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'master-group-toggle';
+        const marker = document.createElement('span');
+        marker.setAttribute('aria-hidden', 'true');
+        button.append(marker, document.createTextNode(displayValue(state.groupBy, key) + ' (' + total + ')'));
+        const setExpanded = expanded => {
+            button.setAttribute('aria-expanded', String(expanded));
+            marker.textContent = expanded ? '▾' : '▸';
+            rows.forEach(row => { row.hidden = !expanded; });
+        };
+        setExpanded(!state.collapsed.has(key));
+        button.addEventListener('click', () => {
+            if (state.collapsed.has(key)) state.collapsed.delete(key);
+            else state.collapsed.add(key);
+            setExpanded(!state.collapsed.has(key));
         });
+        heading.appendChild(button);
+        header.appendChild(heading);
+        return header;
     }
 
-    async function loadVendors() {
-        if (!hasVendors) return;
-        const body = document.getElementById('vendor-rows');
-        const error = document.getElementById('vendor-error');
-        const search = document.getElementById('vendor-search').value.trim();
-        const status = document.getElementById('vendor-status').value;
-        document.getElementById('vendor-clear').hidden = !(search || status);
+    function renderPage(state) {
+        if (!state.loaded) return;
+        const body = document.getElementById(state.prefix + '-rows');
+        const groups = getGroups(state);
+        const total = [...groups.values()].reduce((count, rows) => count + rows.length, 0);
+        const start = renderPagination(state, total);
+        if (!total) return emptyRow(body, state.columns, 'No ' + state.label + ' found. Adjust or clear the filters.');
+
+        const fragment = document.createDocumentFragment();
+        const buildRow = state.prefix === 'vendor' ? vendorRow : glRow;
+        let offset = 0;
+        for (const [key, group] of groups) {
+            const from = Math.max(0, start - offset);
+            const to = Math.min(group.length, start + pageSize - offset);
+            if (from < to) {
+                const rows = group.slice(from, to).map(buildRow);
+                if (state.groupBy) fragment.appendChild(groupHeader(state, key, group.length, rows));
+                fragment.append(...rows);
+            }
+            offset += group.length;
+            if (offset >= start + pageSize) break;
+        }
+        body.replaceChildren(fragment);
+    }
+
+    function statusCell(row, value) {
+        const td = cell(row, value);
+        const status = vendorStatuses.get(value);
+        if (status) td.replaceChildren(badge(status.label, status.badge));
+    }
+
+    function vendorRow(vendor) {
+        const row = document.createElement('tr');
+        cell(row, vendor.code); cell(row, vendor.name); cell(row, vendor.email_address);
+        cell(row, vendor.phone_number);
+        cell(row, vendor.payment_term_code).style.whiteSpace = 'break-spaces';
+        cell(row, vendor.currency_code);
+        statusCell(row, vendor.status);
+        cell(row, displayValue('source', vendor.source));
+        renderComments(cell(row), vendor.comments);
+        const actions = document.createElement('td');
+        actions.className = 'row-actions';
+        actions.appendChild(actionButton('View', 'vendor-view', vendor));
+        if (vendor.source === 'oracle' && vendor.can_sync && app.dataset.canSync === 'true') {
+            const button = actionButton('Sync with Sage Intacct', 'vendor-sync', vendor);
+            button.classList.add('vendor-sync');
+            button.disabled = syncingVendors.has(String(vendor.id));
+            actions.appendChild(button);
+        }
+        row.appendChild(actions);
+        return row;
+    }
+
+    function renderComments(td, comments) {
+        td.className = 'vendor-comments';
+        if (!comments) {
+            td.textContent = 'Not attempted';
+            return;
+        }
+        if (/^\s*error\b/i.test(comments)) td.appendChild(badge('Error', 'error'));
+        if (/^\s*success\b/i.test(comments)) td.appendChild(badge('Success', 'active'));
+        const message = document.createElement('div');
+        message.textContent = comments;
+        td.appendChild(message);
+    }
+
+    function glRow(account) {
+        const row = document.createElement('tr');
+        cell(row, account.number); cell(row, account.name);
+        statusCell(row, account.status);
+        const actions = document.createElement('td');
+        actions.className = 'row-actions';
+        actions.appendChild(actionButton('View', 'gl-view', account));
+        row.appendChild(actions);
+        return row;
+    }
+
+    async function loadPage(state, refresh = false) {
+        const { prefix, columns, label } = state;
+        const body = document.getElementById(prefix + '-rows');
+        const error = document.getElementById(prefix + '-error');
+        const warning = document.getElementById(prefix + '-warning');
+        const refreshButton = document.getElementById(prefix + '-refresh');
+        const requestId = ++state.requestId;
+        state.loading = true;
+        refreshButton.disabled = true;
         error.hidden = true;
-        emptyRow(body, 8, 'Loading vendors...');
-        const params = new URLSearchParams();
-        if (search) params.set('search', search);
-        if (status) params.set('status', status);
-        const query = params.toString();
-        if (vendorPage.query !== query) vendorPage.page = 1;
-        vendorPage.query = query;
-        const requestId = ++vendorPage.requestId;
-        document.getElementById('vendor-pagination').hidden = true;
+        if (warning) warning.hidden = true;
+        if (refresh || !state.loaded) {
+            state.loaded = false;
+            document.getElementById(prefix + '-pagination').hidden = true;
+            emptyRow(body, columns, (refresh ? 'Refreshing ' : 'Loading ') + label + '…');
+        }
+
         try {
-            const result = await api('/master_data/vendors' + (query ? '?' + query : ''));
-            if (requestId !== vendorPage.requestId) return;
-            if (!Array.isArray(result.data)) throw new Error('The server returned an invalid vendor list.');
-            vendorPage.records = result.data;
-            renderVendors();
+            const path = prefix === 'vendor' ? '/master_data/vendors' : '/master_data/gl_accounts';
+            const result = await api(path + (refresh ? '?refresh=1' : ''));
+            if (requestId !== state.requestId) return;
+            if (!Array.isArray(result.data)) throw new Error('The server returned an invalid list.');
+
+            const seen = new Set();
+            state.records = result.data.filter(record => {
+                const key = JSON.stringify([record.source, String(record.id)]);
+                if (seen.has(key)) return false;
+                seen.add(key);
+                return true;
+            });
+            state.loaded = true;
+            updateFilterOptions(state);
+            if (result.warning && warning) {
+                const notice = refresh ? error : warning;
+                notice.textContent = result.warning;
+                notice.hidden = false;
+            }
+            renderPage(state);
         } catch (err) {
-            if (requestId !== vendorPage.requestId) return;
-            emptyRow(body, 8, 'Vendor records could not be loaded.');
+            if (requestId !== state.requestId) return;
+            state.records = [];
+            state.loaded = false;
+            document.getElementById(prefix + '-pagination').hidden = true;
+            emptyRow(body, columns, 'Unable to load ' + label + '.');
             error.textContent = err.message;
             error.hidden = false;
+        } finally {
+            if (requestId === state.requestId) {
+                state.loading = false;
+                refreshButton.disabled = false;
+            }
         }
     }
 
-    function renderGL() {
-        const body = document.getElementById('gl-rows');
-        const records = renderPagination('gl', glPage, renderGL);
-        if (!records.length) return emptyRow(body, 5, 'No GL accounts found. Adjust or clear the filters.');
-        body.replaceChildren();
-        records.forEach(account => {
-            const row = document.createElement('tr');
-            cell(row, account.number); cell(row, account.name); cell(row, account.account_type);
-            const activeCell = document.createElement('td');
-            activeCell.appendChild(badge(account.active ? 'Active' : 'Inactive', account.active ? 'active' : 'inactive'));
-            row.appendChild(activeCell);
-            const actions = document.createElement('td');
-            actions.className = 'row-actions';
-            actions.appendChild(actionButton('View', 'gl-view', account));
-            row.appendChild(actions);
-            body.appendChild(row);
+    function wireTable(state) {
+        const { prefix } = state;
+        document.getElementById(prefix + '-filters').addEventListener('submit', event => {
+            event.preventDefault();
+            applyFilters(state);
         });
-    }
-
-    async function loadGL() {
-        if (!hasGL) return;
-        const body = document.getElementById('gl-rows');
-        const error = document.getElementById('gl-error');
-        const search = document.getElementById('gl-search').value.trim();
-        const active = document.getElementById('gl-active').value;
-        document.getElementById('gl-clear').hidden = !(search || active);
-        error.hidden = true;
-        emptyRow(body, 5, 'Loading GL accounts...');
-        const params = new URLSearchParams();
-        if (search) params.set('search', search);
-        if (active) params.set('active', active);
-        const query = params.toString();
-        if (glPage.query !== query) glPage.page = 1;
-        glPage.query = query;
-        const requestId = ++glPage.requestId;
-        document.getElementById('gl-pagination').hidden = true;
-        try {
-            const result = await api('/master_data/gl_accounts' + (query ? '?' + query : ''));
-            if (requestId !== glPage.requestId) return;
-            if (!Array.isArray(result.data)) throw new Error('The server returned an invalid GL-account list.');
-            glLoaded = true;
-            glPage.records = result.data;
-            renderGL();
-        } catch (err) {
-            if (requestId !== glPage.requestId) return;
-            emptyRow(body, 5, 'GL-account records could not be loaded.');
-            error.textContent = err.message;
-            error.hidden = false;
+        document.getElementById(prefix + '-clear').addEventListener('click', () => {
+            clearFilters(state);
+            applyFilters(state);
+        });
+        document.getElementById(prefix + '-refresh').addEventListener('click', () => loadPage(state, true));
+        document.getElementById(prefix + '-group').addEventListener('change', event => {
+            state.groupBy = event.target.value;
+            state.collapsed.clear();
+            state.page = 1;
+            renderPage(state);
+        });
+        const headers = document.querySelectorAll('#' + prefix + '-table button[data-sort]');
+        for (const button of headers) {
+            button.addEventListener('click', () => {
+                const field = button.dataset.sort;
+                state.direction = field === state.sortField ? -state.direction : 1;
+                state.sortField = field;
+                state.page = 1;
+                headers.forEach(header => {
+                    const column = header.closest('th');
+                    const arrow = header.querySelector('span');
+                    if (header === button) {
+                        column.setAttribute('aria-sort', state.direction === 1 ? 'ascending' : 'descending');
+                        arrow.textContent = state.direction === 1 ? '↑' : '↓';
+                    } else {
+                        column.removeAttribute('aria-sort');
+                        arrow.textContent = '↕';
+                    }
+                });
+                renderPage(state);
+            });
         }
     }
 
-    function showDetails(title, entries) {
+    function showDetails(title, entries, vendorRef = null) {
         document.getElementById('record-dialog-title').textContent = title;
         const dl = document.getElementById('record-details');
         dl.replaceChildren();
-        entries.forEach(([label, value]) => {
+        entries.forEach(([label, value, preserveWhitespace]) => {
             const dt = document.createElement('dt');
             dt.textContent = label;
             const dd = document.createElement('dd');
-            dd.textContent = value === null || value === undefined || value === '' ? '-' : String(value);
+            dd.textContent = value === null || value === undefined || value === ''
+                ? (vendorRef ? 'Not provided' : '-') : String(value);
+            if (preserveWhitespace) dd.style.whiteSpace = 'break-spaces';
             dl.append(dt, dd);
         });
+        const fullDetails = document.getElementById('record-additional');
+        fullDetails.parentElement.hidden = !vendorRef;
+        fullDetails.hidden = !vendorRef;
+        if (vendorRef) {
+            const url = new URL(fullDetails.dataset.page, window.location.href);
+            url.search = new URLSearchParams({ view: 'vendor', ...vendorRef }).toString();
+            fullDetails.href = url.href;
+        } else {
+            fullDetails.removeAttribute('href');
+        }
         document.getElementById('record-dialog').showModal();
     }
 
-    async function getVendor(id) { return (await api('/master_data/vendors/' + encodeURIComponent(id))).data; }
+    async function getVendor(id, source) {
+        return (await api('/master_data/vendors/' + encodeURIComponent(id) + '?source=' + encodeURIComponent(source))).data;
+    }
     async function getGL(id) { return (await api('/master_data/gl_accounts/' + encodeURIComponent(id))).data; }
+
+    async function syncVendor(id, button) {
+        if (syncingVendors.has(id)) return;
+        syncingVendors.add(id);
+        button.disabled = true;
+        try {
+            const { data: vendor } = await api('/master_data/vendors/' + encodeURIComponent(id) + '/sync', { method: 'POST' });
+            if (vendorPage.records.some(record => record.source === 'oracle' && String(record.id) === id)) {
+                vendorPage.records = vendorPage.records.flatMap(record => {
+                    if (record.source === 'intacct' && String(record.id) === String(vendor.id)) return [];
+                    return [record.source === 'oracle' && String(record.id) === id ? vendor : record];
+                });
+                updateFilterOptions(vendorPage);
+                renderPage(vendorPage);
+            }
+            showMessage(/^success\b/i.test(vendor.comments || '') ? vendor.comments : 'Vendor is available in Sage Intacct.');
+        } catch (err) {
+            showMessage(err.message, true);
+        } finally {
+            await loadPage(vendorPage);
+            syncingVendors.delete(id);
+            const buttons = document.querySelectorAll('#vendor-rows button[data-action="vendor-sync"]');
+            for (const syncButton of buttons) {
+                if (syncButton.dataset.id === id) syncButton.disabled = false;
+            }
+        }
+    }
 
     async function submitForm(form, path, payload, success, refresh, errorNode) {
         const submit = form.querySelector('[type="submit"]');
@@ -253,26 +477,37 @@
     }
 
     if (hasVendors) {
-        document.getElementById('vendor-filters').addEventListener('submit', event => { event.preventEvent?.(); event.preventDefault(); loadVendors(); });
-        document.getElementById('vendor-status').addEventListener('change', loadVendors);
-        document.getElementById('vendor-refresh').addEventListener('click', loadVendors);
-        document.getElementById('vendor-clear').addEventListener('click', () => {
-            document.getElementById('vendor-search').value = '';
-            document.getElementById('vendor-status').value = '';
-            loadVendors();
-        });
+        wireTable(vendorPage);
         document.getElementById('vendor-rows').addEventListener('click', async event => {
             const button = event.target.closest('button[data-action]');
             if (!button) return;
             const id = button.dataset.id;
+            if (button.dataset.action === 'vendor-sync') {
+                await syncVendor(id, button);
+                return;
+            }
             if (button.dataset.action === 'vendor-view') {
                 try {
-                    const vendor = await getVendor(id);
-                    showDetails('Vendor Details', [['Vendor ID', vendor.id], ['Vendor Code', vendor.code], ['Vendor Name', vendor.name], ['Legal Name', vendor.legal_name], ['Email', vendor.email_address], ['Phone', vendor.phone_number], ['Payment Terms', vendor.payment_term_code], ['Currency', vendor.currency_code], ['Status', vendor.status], ['Intacct Vendor ID', vendor.intacct_vendor_id]]);
+                    const source = button.dataset.source;
+                    const vendor = await getVendor(id, source);
+                    const status = vendorStatuses.get(vendor.status)?.label ?? vendor.status;
+                    const entries = [
+                        ['Vendor ID', source === 'intacct' ? vendor.code : vendor.id],
+                        ['Vendor Name', vendor.name],
+                        ['Email', vendor.email_address],
+                        ['Phone', vendor.phone_number],
+                        ['Payment Terms', vendor.payment_term_code, true],
+                        ['Currency', vendor.currency_code],
+                        ['Status', status],
+                    ];
+                    if (vendor.comments !== null && vendor.comments !== undefined && vendor.comments !== '') {
+                        entries.push(['Comments', vendor.comments, true]);
+                    }
+                    showDetails('Vendor Details', entries, { key: id, source });
                 } catch (err) { showMessage(err.message, true); }
             }
         });
-        loadVendors();
+        loadPage(vendorPage);
     }
 
     const vendorForm = document.getElementById('vendor-form');
@@ -296,7 +531,7 @@
         });
         vendorForm.addEventListener('submit', async event => {
             event.preventDefault();
-            if (!vendorForm.reportValidity()) return;
+            if (vendorForm.dataset.submitting === 'true' || !vendorForm.reportValidity()) return;
             const values = {
                 vendor_code: vendorForm.elements.vendor_code.value.trim(),
                 vendor_name: vendorForm.elements.vendor_name.value.trim(),
@@ -309,22 +544,16 @@
             };
             await submitForm(vendorForm, '/master_data/vendors', values, 'Vendor created.', async created => {
                 if (!hasVendors) return;
+                clearFilters(vendorPage);
                 document.getElementById('vendor-search').value = created.code || values.vendor_code;
-                document.getElementById('vendor-status').value = '';
-                await loadVendors();
+                applyFilters(vendorPage);
+                await loadPage(vendorPage);
             }, document.getElementById('vendor-form-error'));
         });
     }
 
     if (hasGL) {
-        document.getElementById('gl-filters').addEventListener('submit', event => { event.preventDefault(); loadGL(); });
-        document.getElementById('gl-active').addEventListener('change', loadGL);
-        document.getElementById('gl-refresh').addEventListener('click', loadGL);
-        document.getElementById('gl-clear').addEventListener('click', () => {
-            document.getElementById('gl-search').value = '';
-            document.getElementById('gl-active').value = '';
-            loadGL();
-        });
+        wireTable(glPage);
         document.getElementById('gl-rows').addEventListener('click', async event => {
             const button = event.target.closest('button[data-action]');
             if (!button) return;
@@ -332,7 +561,8 @@
             if (button.dataset.action === 'gl-view') {
                 try {
                     const account = await getGL(id);
-                    showDetails('GL Account Details', [['GL Account ID', account.id], ['Account Number', account.number], ['Account Name', account.name], ['Account Type', account.account_type], ['Active Status', account.active ? 'Active' : 'Inactive'], ['Intacct GL Account ID', account.intacct_gl_account_id]]);
+                    const status = vendorStatuses.get(account.status)?.label ?? account.status;
+                    showDetails('GL Account Details', [['GL Account ID', account.id], ['Account Number', account.number], ['Account Name', account.name], ['Account Type', account.account_type], ['Active Status', status], ['Intacct GL Account ID', account.intacct_gl_account_id]]);
                 } catch (err) { showMessage(err.message, true); }
             }
         });
@@ -349,7 +579,7 @@
         document.getElementById('gl-tab').setAttribute('aria-selected', String(!vendors));
         document.getElementById('vendors-tab').tabIndex = vendors ? 0 : -1;
         document.getElementById('gl-tab').tabIndex = vendors ? -1 : 0;
-        if (!vendors && hasGL && !glLoaded) loadGL();
+        if (!vendors && hasGL && !glPage.loaded && !glPage.loading) loadPage(glPage);
     }
     [document.getElementById('vendors-tab'), document.getElementById('gl-tab')].forEach(tab => tab.addEventListener('keydown', event => {
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {

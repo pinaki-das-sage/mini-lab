@@ -14,6 +14,8 @@ final class MasterDataMalformedRequestException extends RuntimeException {}
 
 final class MasterDataService
 {
+    private const VENDOR_STATUSES = ['ACTIVE', 'ACTIVE_NON_POSTING', 'INACTIVE'];
+
     private $db;
 
     public function __construct($db) { $this->db = $db; }
@@ -25,12 +27,12 @@ final class MasterDataService
         if ($search !== null && $this->characterLength($search) > 100) {
             throw new MasterDataValidationException('Vendor search must be 100 characters or fewer.');
         }
-        if ($status !== null && !in_array($status, ['ACTIVE', 'INACTIVE', 'ON_HOLD'], true)) {
-            throw new MasterDataValidationException('Vendor status must be ACTIVE, INACTIVE, or ON_HOLD.');
+        if ($status !== null && !in_array($status, self::VENDOR_STATUSES, true)) {
+            throw new MasterDataValidationException('Vendor status must be ACTIVE, ACTIVE_NON_POSTING, or INACTIVE.');
         }
 
         $sql = 'SELECT VENDOR_ID, VENDOR_CODE, VENDOR_NAME, LEGAL_NAME, EMAIL_ADDRESS,
-                       PHONE_NUMBER, PAYMENT_TERM_CODE, CURRENCY_CODE, INTACCT_VENDOR_ID, STATUS
+                       PHONE_NUMBER, PAYMENT_TERM_CODE, CURRENCY_CODE, INTACCT_VENDOR_ID, STATUS, COMMENTS
                   FROM VENDORS
                  WHERE 1 = 1';
         $binds = [];
@@ -51,7 +53,7 @@ final class MasterDataService
     {
         $row = $this->db->selectOne(
             'SELECT VENDOR_ID, VENDOR_CODE, VENDOR_NAME, LEGAL_NAME, EMAIL_ADDRESS,
-                    PHONE_NUMBER, PAYMENT_TERM_CODE, CURRENCY_CODE, INTACCT_VENDOR_ID, STATUS
+                    PHONE_NUMBER, PAYMENT_TERM_CODE, CURRENCY_CODE, INTACCT_VENDOR_ID, STATUS, COMMENTS
                FROM VENDORS
               WHERE VENDOR_ID = :id',
             ['id' => $id]
@@ -77,15 +79,42 @@ final class MasterDataService
         );
         $row = $this->db->selectOne('SELECT VENDOR_ID FROM VENDORS WHERE VENDOR_CODE = :code', ['code' => $values['vendor_code']]);
         if ($row === null) { throw new RuntimeException('Created vendor could not be retrieved.'); }
-        return $this->getVendor((int) $row['VENDOR_ID']);
+        $created = $this->getVendor((int) $row['VENDOR_ID']);
+        unset($created['comments']);
+        return $created;
     }
 
-    /** Internal processing information is kept out of public Vendor responses. */
+    /** Compare and update in one committed statement so concurrent requests cannot both claim a sync. */
+    public function saveVendorSync(array $vendor, ?string $key, ?string $comments): bool
+    {
+        return $this->db->execute(
+            'UPDATE VENDORS
+                SET INTACCT_VENDOR_ID = :new_key, COMMENTS = :new_comments, UPDATED_AT = CURRENT_TIMESTAMP
+              WHERE VENDOR_ID = :id
+                AND (INTACCT_VENDOR_ID = :old_key OR (INTACCT_VENDOR_ID IS NULL AND :old_key IS NULL))
+                AND (COMMENTS = :old_comments OR (COMMENTS IS NULL AND :old_comments IS NULL))',
+            [
+                'new_key' => $key,
+                'new_comments' => $comments,
+                'id' => $vendor['id'],
+                'old_key' => $vendor['intacct_vendor_id'],
+                'old_comments' => $vendor['comments'],
+            ]
+        ) === 1;
+    }
+
+    /** Retrieve the most recent processing comments for an Oracle vendor. */
     public function getVendorComments(int $id): ?string
     {
         $row = $this->db->selectOne('SELECT COMMENTS FROM VENDORS WHERE VENDOR_ID = :id', ['id' => $id]);
         if ($row === null) { throw new MasterDataNotFoundException('Vendor not found.'); }
         return $row['COMMENTS'];
+    }
+
+    public function getVendorCommentsByIntacctKey(string $key): ?string
+    {
+        $row = $this->db->selectOne('SELECT COMMENTS FROM VENDORS WHERE INTACCT_VENDOR_ID = :key', ['key' => $key]);
+        return $row['COMMENTS'] ?? null;
     }
 
     /**
@@ -211,10 +240,21 @@ final class MasterDataService
             }
             $values[$field] = $value;
         }
-        foreach (['payment_term_code' => ['DUE_ON_RECEIPT', 'NET15', 'NET30', 'NET45', 'NET60'], 'status' => ['ACTIVE', 'INACTIVE', 'ON_HOLD']] as $field => $allowedValues) {
-            if (!array_key_exists($field, $data)) { continue; }
-            $value = $this->enumValue($field, $data[$field], $allowedValues);
-            $values[$field] = $value;
+        if (array_key_exists('payment_term_code', $data)) {
+            $term = $data['payment_term_code'];
+            if (!is_string($term)) {
+                throw new MasterDataValidationException('payment_term_code must be a string.');
+            }
+            if ($this->characterLength($term) > 20) {
+                throw new MasterDataValidationException('payment_term_code must be 20 characters or fewer.');
+            }
+            if (trim($term) === '') {
+                throw new MasterDataValidationException('payment_term_code cannot be blank.');
+            }
+            $values['payment_term_code'] = $term;
+        }
+        if (array_key_exists('status', $data)) {
+            $values['status'] = $this->enumValue('status', $data['status'], self::VENDOR_STATUSES);
         }
         if (array_key_exists('currency_code', $data)) {
             $currency = $this->textValue('currency_code', $data['currency_code'], false);
@@ -321,6 +361,7 @@ final class MasterDataService
             'currency_code' => $row['CURRENCY_CODE'],
             'intacct_vendor_id' => $row['INTACCT_VENDOR_ID'],
             'status' => $row['STATUS'],
+            'comments' => $row['COMMENTS'],
             'source' => 'MOCK',
         ];
     }

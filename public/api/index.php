@@ -7,6 +7,7 @@
  */
 declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/app/common/view/web.php';
+require_once dirname(__DIR__, 2) . '/app/master_data/api/APIHandler.php';
 
 function apiReply(int $status, array $body): void
 {
@@ -26,17 +27,6 @@ function apiBody(): array
         throw new UserValidationException('Provide a JSON object.');
     }
     return json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
-}
-
-function apiMasterDataBody(): array
-{
-    $raw = file_get_contents('php://input');
-    try { $decoded = json_decode($raw === false ? '' : $raw, false, 512, JSON_THROW_ON_ERROR); }
-    catch (JsonException $exception) { throw new MasterDataMalformedRequestException('Provide valid JSON.'); }
-    if (!$decoded instanceof stdClass) {
-        throw new MasterDataValidationException('Provide a JSON object.');
-    }
-    return get_object_vars($decoded);
 }
 
 /** Keep an empty permissions collection as a JSON object for API clients. */
@@ -63,6 +53,10 @@ try {
     }
 
     $user = intelliFlowCurrentUser();
+    if ($path === 'master_data' || str_starts_with($path, 'master_data/')) {
+        [$status, $body] = APIHandler::handle($method, $path, $user);
+        apiReply($status, $body);
+    }
     if ($user === null) { apiReply(401, ['error' => 'Sign in first.']); }
     if ($path === 'session' && $method === 'GET') {
         apiReply(200, ['user' => apiUser($user), 'csrf_token' => $_SESSION['csrf']]);
@@ -71,39 +65,6 @@ try {
         if (!intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) { apiReply(403, ['error' => 'Invalid CSRF token.']); }
         intelliFlowSignOut();
         apiReply(200, ['message' => 'Signed out.']);
-    }
-    if (preg_match('#^master_data/vendors$#D', $path) && $method === 'GET') {
-        if (!intelliFlowCan($user, 'vendors', 'read')) { apiReply(403, ['error' => 'You do not have permission to read vendors.']); }
-        $search = isset($_GET['search']) && is_string($_GET['search']) ? $_GET['search'] : null;
-        $status = isset($_GET['status']) && is_string($_GET['status']) ? $_GET['status'] : null;
-        apiReply(200, ['success' => true, 'data' => intelliFlowMasterDataService()->listVendors($search, $status)]);
-    }
-    if (preg_match('#^master_data/vendors/([1-9][0-9]{0,11})$#D', $path, $match) && $method === 'GET') {
-        if (!intelliFlowCan($user, 'vendors', 'read')) { apiReply(403, ['error' => 'You do not have permission to read vendors.']); }
-        apiReply(200, ['success' => true, 'data' => intelliFlowMasterDataService()->getVendor((int) $match[1])]);
-    }
-    if (preg_match('#^master_data/gl_accounts$#D', $path) && $method === 'GET') {
-        if (!intelliFlowCan($user, 'gl_accounts', 'read')) { apiReply(403, ['error' => 'You do not have permission to read GL accounts.']); }
-        $search = isset($_GET['search']) && is_string($_GET['search']) ? $_GET['search'] : null;
-        $active = isset($_GET['active']) && is_string($_GET['active']) ? $_GET['active'] : null;
-        apiReply(200, ['success' => true, 'data' => intelliFlowMasterDataService()->listGLAccounts($search, $active)]);
-    }
-    if (preg_match('#^master_data/gl_accounts/([1-9][0-9]{0,11})$#D', $path, $match) && $method === 'GET') {
-        if (!intelliFlowCan($user, 'gl_accounts', 'read')) { apiReply(403, ['error' => 'You do not have permission to read GL accounts.']); }
-        apiReply(200, ['success' => true, 'data' => intelliFlowMasterDataService()->getGLAccount((int) $match[1])]);
-    }
-    if ($method === 'POST' && $path === 'master_data/vendors') {
-        if (!intelliFlowCan($user, 'vendors', 'create')) { apiReply(403, ['error' => 'You do not have permission to create vendors.']); }
-        if (!intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) { apiReply(403, ['error' => 'Invalid CSRF token.']); }
-        $record = intelliFlowMasterDataService()->createVendor(apiMasterDataBody());
-        apiReply(201, intelliFlowCan($user, 'vendors', 'read')
-            ? ['success' => true, 'data' => $record] : ['success' => true, 'message' => 'Vendor created.']);
-    }
-    if ($path === 'master_data' || str_starts_with($path, 'master_data/')) {
-        if (preg_match('#^master_data/(vendors|gl_accounts)(?:/[1-9][0-9]{0,11})?$#D', $path)) {
-            apiReply(405, ['error' => 'Method not allowed.']);
-        }
-        apiReply(404, ['error' => 'Endpoint not found.']);
     }
     if (!intelliFlowCan($user, 'users', 'read')) { apiReply(403, ['error' => 'Only administrators can manage users.']); }
     if (in_array($method, ['POST', 'PUT', 'DELETE'], true) && !intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
@@ -128,14 +89,6 @@ try {
     apiReply(422, ['error' => $exception->getMessage()]);
 } catch (UserNotFoundException $exception) {
     apiReply(404, ['error' => $exception->getMessage()]);
-} catch (MasterDataValidationException $exception) {
-    apiReply(422, ['error' => $exception->getMessage()]);
-} catch (MasterDataNotFoundException $exception) {
-    apiReply(404, ['error' => $exception->getMessage()]);
-} catch (MasterDataConflictException $exception) {
-    apiReply(409, ['error' => $exception->getMessage()]);
-} catch (MasterDataMalformedRequestException $exception) {
-    apiReply(400, ['error' => $exception->getMessage()]);
 } catch (Throwable $exception) {
     error_log('API request failed: ' . $exception->getMessage());
     apiReply(500, ['error' => 'Request failed. Check the application configuration and server log.']);

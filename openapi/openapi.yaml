@@ -21,8 +21,12 @@ paths:
     $ref: './common/starter-api.yaml#/user'
   /master_data/vendors:
     $ref: './master_data/master-data.yaml#/vendors'
+  /master_data/vendors/payment_terms:
+    $ref: './master_data/master-data.yaml#/vendorPaymentTerms'
   /master_data/vendors/{vendorId}:
     $ref: './master_data/master-data.yaml#/vendor'
+  /master_data/vendors/{vendorId}/sync:
+    $ref: './master_data/master-data.yaml#/vendorSync'
   /master_data/gl_accounts:
     $ref: './master_data/master-data.yaml#/glAccounts'
   /master_data/gl_accounts/{glAccountId}:
