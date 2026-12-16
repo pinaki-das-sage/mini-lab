@@ -7,6 +7,7 @@ require_once __DIR__ . '/../../common/config/environment.php';
 final class ApFixture
 {
     private PDO $pdo;
+    public int $queries = 0;
 
     public function __construct(bool $modifiedApprovalColumns = false)
     {
@@ -75,8 +76,14 @@ SQL);
             (2, 'blocked', 'Unprivileged', :password, 'user', 'Y')")->execute(['password' => $password]);
     }
 
+    public function execute(string $sql, array $params = []): void
+    {
+        $this->pdo->prepare($sql)->execute($params);
+    }
+
     public function select(string $sql, array $params = []): array
     {
+        $this->queries++;
         if (str_contains($sql, 'FROM USER_TAB_COLUMNS')) {
             return $this->pdo->query("SELECT name AS COLUMN_NAME FROM pragma_table_info('APPROVAL_LOGS')")
                 ->fetchAll(PDO::FETCH_ASSOC);

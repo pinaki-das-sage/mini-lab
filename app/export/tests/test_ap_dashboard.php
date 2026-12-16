@@ -75,3 +75,33 @@ $exportFilters = apFilters(['flag' => 'exceptions']);
 checkAp(count($deployedDb->select($sql, $binds)) === 20, 'Deployed approval-log columns support filtered CSV');
 echo "AP dashboard filtering, aggregation, drill-down, validation, sorting, pagination and CSV checks passed.\n";
 
+
+$before = $db->queries;
+$page = apInvoicePage($db, apFilters(['currency' => 'all', 'page' => '2']), false);
+checkAp($db->queries - $before === 2, 'Ordinary pagination uses only count and invoice queries');
+checkAp($page['total'] === 22 && $page['page'] === 2 && count($page['invoices']) === 7, 'Table-only response');
+checkAp($dashboard(['currency' => 'all', 'stage' => 'exported'])['summary']['INVOICE_COUNT'] === 1, 'Exported segment filters exactly exported bills');
+checkAp($dashboard(['currency' => 'all', 'stage' => 'approved'])['summary']['INVOICE_COUNT'] === 1, 'Approved segment is separate from exported');
+checkAp($dashboard(['currency' => 'all', 'stage' => 'open'])['summary']['INVOICE_COUNT'] === 20, 'Open segment excludes approved and exported');
+$invalidCoding = new ApFixture();
+$invalidCoding->execute('UPDATE INVOICE_ITEMS SET GL_ACCOUNT_ID = NULL WHERE INVOICE_ID = 1');
+$detail = apInvoiceDetails($invalidCoding, '1');
+checkAp((int) $detail['invoice']['READY_FOR_EXPORT'] === 0 && (int) $detail['invoice']['HAS_EXCEPTION'] === 1, 'Missing GL coding cannot also be ready');
+checkAp(in_array('One or more line items need a GL account.', $detail['attentionReasons'], true), 'Missing coding has an actionable reason');
+$invalidCoding->execute('DELETE FROM INVOICE_ITEMS WHERE INVOICE_ID = 1');
+$detail = apInvoiceDetails($invalidCoding, '1');
+checkAp((int) $detail['invoice']['READY_FOR_EXPORT'] === 0 && in_array('No line items are recorded.', $detail['attentionReasons'], true), 'Missing lines prevent readiness');
+$invalidCoding->execute("UPDATE VENDORS SET INTACCT_VENDOR_ID = '   ' WHERE VENDOR_ID = 1");
+checkAp((int) apInvoiceDetails($invalidCoding, '1')['invoice']['VENDOR_SETUP_REQUIRED'] === 1, 'Whitespace vendor mapping is unresolved');
+checkAp(apInvoiceDetails($invalidCoding, '1')['invoice']['STATUS'] === 'APPROVED', 'Dashboard checks never change approval status');
+$ranked = new ApFixture();
+for ($vendorId = 3; $vendorId <= 16; $vendorId++) {
+    $ranked->execute('INSERT INTO VENDORS VALUES (:id, :name, :code, :external)',
+        ['id' => $vendorId, 'name' => sprintf('Vendor %02d', $vendorId), 'code' => 'V' . $vendorId, 'external' => 'MAP' . $vendorId]);
+    $ranked->execute("INSERT INTO INVOICES (INVOICE_ID, VENDOR_ID, INVOICE_NUMBER, INVOICE_DATE, CURRENCY_CODE, STATUS, TOTAL_AMOUNT)
+        VALUES (:id, :vendor, :number, '2025-05-04', 'USD', 'DRAFT', :amount)",
+        ['id' => 100 + $vendorId, 'vendor' => $vendorId, 'number' => 'RANK-' . $vendorId, 'amount' => $vendorId * 1000]);
+}
+$byValue = apDashboard($ranked, apFilters(['vendor_order' => 'value']), false);
+checkAp((int) $byValue['vendors'][0]['VENDOR_ID'] === 16, 'Value ranking searches all vendors before limiting to twelve');
+echo "Readiness, segment filtering, global vendor ranking and lightweight pagination regression checks passed.\n";

@@ -180,20 +180,33 @@ def check_http(base):
     assert code == 200 and "'=FORMULA" in csv
     code, csv = request(admin, base, api + "/export/dashboard/csv?currency=all&vendor=1")
     assert code == 200 and len(csv.splitlines()) == 4 and "Birch Services" not in csv
+    code, table_page = request(admin, base, api + "/export/dashboard?currency=all&section=invoices&page=2")
+    assert code == 200 and table_page["total"] == 22 and len(table_page["invoices"]) == 7
+    assert "summary" not in table_page and "options" not in table_page
+    assert request(admin, base, api + "/export/dashboard?section=invalid")[0] == 422
+    assert request(admin, base, api + "/export/dashboard?section[]=invoices")[0] == 422
+    assert request(admin, base, api + "/export/dashboard?currency=all&vendor_order=value")[0] == 422
+    code, exported = request(admin, base, api + "/export/dashboard?currency=all&stage=exported")
+    assert code == 200 and exported["summary"]["INVOICE_COUNT"] == 1
     print("AP permissions, report, invoice details and CSV HTTP checks passed.")
     return next(iter(jar))
 
 
 def check_browser(cdp, base, cookie):
     cdp.call("Network.setCookie", url=base, name=cookie.name, value=cookie.value)
-    cdp.call("Page.navigate", url=base + "/export/index.php?view=echarts")
-    cdp.wait("location.search === '' && document.querySelectorAll('[data-chart-engine=echarts]').length === 4")
-    assert cdp.evaluate("document.querySelector('h1').textContent === 'Welcome, Administrator'")
+    cdp.call("Page.navigate", url=base + "/export/index.php?view=studio")
+    cdp.wait("location.search === '?view=studio' && document.querySelectorAll('[data-chart-engine=echarts]').length === 4")
+    assert cdp.evaluate("document.querySelector('h1').textContent === 'ECharts studio'")
     assert cdp.evaluate("!document.querySelector('[aria-label=\"Bill workflow\"]')")
     assert cdp.evaluate("document.querySelectorAll('#ap-engine').length === 1 && !document.querySelector('#ap-load-charts')")
     assert len(cdp.requests()) == 1 and "echarts@5.6.0" in cdp.requests()[0], cdp.requests()
     cdp.wait("document.querySelector('#ap-result-count').textContent === '22 bills'")
-    assert cdp.evaluate("document.querySelectorAll('.ap-kpi').length === 4")
+    assert cdp.evaluate("document.querySelectorAll('.ap-kpi').length === 5")
+    assert cdp.evaluate("""(() => {
+      const values = [...document.querySelectorAll('#ap-bill-value strong')].map(node => node.textContent);
+      return values.length === 2 && values.some(value => value.startsWith('USD ') && value.includes('206.00'))
+        && values.some(value => value.startsWith('EUR ') && value.includes('800.00'));
+    })()""")
 
     cdp.change("select[name=gl]", "1")
     cdp.wait("document.querySelector('#ap-result-count').textContent === '2 bills'")
@@ -249,7 +262,7 @@ def check_browser(cdp, base, cookie):
 
     cdp.change("select[name=type]", "expense")
     count("0 bills")
-    assert cdp.evaluate("document.querySelector('#ap-message').textContent === 'No expense documents are recorded.'")
+    assert cdp.evaluate("document.querySelector('#ap-message').textContent === 'Expense reporting is not available in the current invoice schema.'")
     cdp.change("select[name=type]", "invoice")
     count("22 bills")
     cdp.change("select[name=vendor]", "1")
@@ -339,7 +352,9 @@ def check_browser(cdp, base, cookie):
             cdp.click("#ap-csv")
             cdp.wait("document.querySelector('#ap-message').textContent === 'Filtered CSV downloaded.'")
             assert "vendor=1" in cdp.requests(base + "/api/index.php/export/dashboard/csv?")[-1]
-        reset()
+        cdp.click(f"[data-widget={widget}] [data-chart-back]")
+        count("22 bills")
+        cdp.wait(f"document.querySelector('[data-widget={widget}] [data-chart-back]').disabled")
     cdp.click("#ap-clear")
     assert cdp.evaluate("document.querySelectorAll('#ap-toast:not([hidden])').length === 1")
     assert cdp.evaluate("document.querySelector('#ap-toast-text').textContent === 'All filters cleared'")
@@ -367,11 +382,11 @@ def check_browser(cdp, base, cookie):
             cdp.call("Input.dispatchMouseEvent", type=mouse_event, x=x, y=y, button="left", clickCount=1)
         cdp.wait("document.querySelector('select[name=vendor]').value !== ''")
         count("19 bills")
-        cdp.click("#ap-clear")
+        cdp.click("[data-widget=vendor] [data-chart-back]")
         count("22 bills")
     cdp.change("#ap-engine", "d3")
     cdp.wait("document.querySelectorAll('[data-chart-engine=d3]').length === 4")
-    print("Chromium: filters, chart cross-filtering, KPI and queue actions, sorting, pagination, details and CSV passed.")
+    print("Chromium: filters, chart cross-filtering and per-chart Back across all engines, KPI/queue actions, sorting, pagination, details and CSV passed.")
 
     for width in (390, 320):
         cdp.call("Emulation.setDeviceMetricsOverride", width=width, height=900, deviceScaleFactor=1, mobile=False)
@@ -383,8 +398,8 @@ def check_browser(cdp, base, cookie):
             raise AssertionError(f"Overflow at {width}px: {sizes}") from error
 
     cdp.call("Network.setBlockedURLs", urls=["*d3@7.9.0*"])
-    cdp.call("Page.navigate", url=base + "/export/index.php?test=blocked")
-    cdp.wait("location.search === '?test=blocked' && document.querySelectorAll('[data-chart-engine=echarts]').length === 4")
+    cdp.call("Page.navigate", url=base + "/export/index.php?view=studio&test=blocked")
+    cdp.wait("location.search === '?view=studio&test=blocked' && document.querySelectorAll('[data-chart-engine=echarts]').length === 4")
     cdp.change("#ap-engine", "d3")
     cdp.wait("document.querySelector('#ap-chart-state').dataset.error === 'true'")
     assert cdp.evaluate("document.querySelectorAll('[data-chart-engine=echarts]').length") == 4
@@ -392,6 +407,109 @@ def check_browser(cdp, base, cookie):
     cdp.change("#ap-engine", "d3")
     cdp.wait("document.querySelectorAll('[data-chart-engine=d3]').length === 4")
     print("Chromium: failed CDN switch preserved the active engine and retry succeeded.")
+
+
+def check_report_state(cdp, base):
+    cdp.call("Emulation.clearDeviceMetricsOverride")
+    cdp.call("Page.navigate", url=base + "/export/index.php")
+    cdp.wait("document.querySelectorAll('[data-chart-engine=chartjs]').length === 2 && document.querySelector('#ap-result-count').textContent === '22 bills'")
+    assert cdp.evaluate("document.querySelector('#ap-filters').contains(document.querySelector('#ap-search'))")
+    assert cdp.evaluate("document.querySelector('#ap-filters').contains(document.querySelector('#ap-status'))")
+    assert cdp.evaluate("document.querySelector('option[value=expense]').disabled")
+    assert cdp.evaluate("[...document.querySelectorAll('[data-chart-back]')].every(button => button.disabled)")
+    cdp.change("select[name=currency]", "USD")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '21 bills'")
+    assert cdp.evaluate("document.querySelectorAll('#ap-bill-value strong').length === 1 && document.querySelector('#ap-bill-value strong').textContent.startsWith('USD ') && document.querySelector('#ap-bill-value strong').textContent.includes('206.00')")
+    cdp.wait("document.querySelector('[data-widget=approval] .ap-chart-options select') !== null")
+    cdp.evaluate("""(() => {
+      const select = document.querySelector('[data-widget=approval] .ap-chart-options select');
+      select.value = [...select.options].find(option => option.textContent.startsWith('Draft')).value;
+      select.dispatchEvent(new Event('change', {bubbles:true}));
+    })()""")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '17 bills'")
+    assert cdp.evaluate("document.querySelector('#ap-bill-value strong').textContent.startsWith('USD ') && document.querySelector('#ap-bill-value strong').textContent.includes('0.00')")
+    cdp.wait("!document.querySelector('[data-widget=approval] [data-chart-back]').disabled")
+    cdp.click("[data-widget=approval] [data-chart-back]")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '21 bills'")
+    assert cdp.evaluate("document.querySelector('select[name=currency]').value === 'USD'")
+    assert cdp.evaluate("document.querySelector('#ap-status').value === ''")
+    cdp.click("#ap-clear")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '22 bills'")
+    assert cdp.evaluate("!document.querySelector('#ap-approval-mode option[value=value]').disabled")
+    cdp.change("#ap-approval-mode", "value")
+    cdp.wait("!document.querySelector('#ap-workflow-currency-field').hidden && document.querySelector('[data-widget=approval] .ap-chart-note').textContent.includes('Choose a currency')")
+    assert cdp.evaluate("document.querySelector('select[name=currency]').value === 'all'")
+    cdp.change("#ap-workflow-currency", "USD")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '21 bills' && document.querySelectorAll('[data-chart-engine=chartjs]').length === 2")
+    cdp.wait("""(() => {
+      const canvas = document.querySelector('[data-widget=approval] [data-chart-engine=chartjs] canvas');
+      return canvas && Chart.getChart(canvas).data.datasets[0].data.reduce((sum, value) => sum + value, 0) === 206;
+    })()""")
+    assert cdp.evaluate("document.querySelector('#ap-approval-mode').value === 'value' && document.querySelector('select[name=currency]').value === 'USD'")
+    cdp.change("#ap-engine", "echarts")
+    cdp.wait("document.querySelectorAll('[data-chart-engine=echarts]').length === 2")
+    assert cdp.evaluate("""echarts.getInstanceByDom(document.querySelector('[data-widget=approval] [data-chart-engine]'))
+      .getOption().series[0].data.reduce((sum, row) => sum + Number(row.value), 0) === 206""")
+    cdp.change("#ap-engine", "chartjs")
+    cdp.wait("document.querySelectorAll('[data-chart-engine=chartjs]').length === 2")
+    cdp.click("#ap-clear")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '22 bills'")
+    assert cdp.evaluate("document.querySelector('#ap-approval-mode').value === 'count' && document.querySelector('#ap-workflow-currency-field').hidden")
+    cdp.evaluate("window.reviewLayers = [...document.querySelectorAll('[data-chart-engine]')]")
+    cdp.click("#ap-next")
+    cdp.wait("document.querySelector('#ap-page').textContent === 'Page 2 of 2'")
+    assert "section=invoices" in cdp.requests(base + "/api/index.php/export/dashboard?")[-1]
+    assert cdp.evaluate("reviewLayers.every(node => node.isConnected)")
+    cdp.click("#ap-back")
+    cdp.wait("document.querySelector('#ap-page').textContent === 'Page 1 of 2'")
+    cdp.change("#ap-status", "PENDING_APPROVAL")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '1 bill'")
+    assert cdp.evaluate("new URLSearchParams(location.search).get('status') === 'PENDING_APPROVAL'")
+    cdp.call("Page.reload")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '1 bill' && document.querySelectorAll('[data-chart-engine=chartjs]').length === 2")
+    cdp.click("#ap-saved-views summary")
+    cdp.evaluate("document.querySelector('#ap-saved-views input').value = 'Waiting for approval'")
+    cdp.click("[data-save-view]")
+    assert cdp.evaluate("document.querySelector('#ap-saved-views select').options.length === 2")
+    cdp.click("#ap-clear")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '22 bills'")
+    cdp.change("#ap-saved-views select", "0")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '1 bill'")
+    cdp.evaluate("history.back()")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '22 bills'")
+    cdp.evaluate("history.forward()")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '1 bill'")
+    cdp.click("[data-delete-view]")
+    assert cdp.evaluate("document.querySelector('#ap-saved-views select').options.length === 1")
+    cdp.click("[data-dashboard-view=studio]")
+    cdp.wait("document.querySelectorAll('[data-chart-engine=echarts]').length === 4 && document.querySelector('#ap-result-count').textContent === '1 bill'")
+    assert cdp.evaluate("document.querySelector('#ap-status').value === 'PENDING_APPROVAL'")
+    cdp.click("#ap-clear")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '22 bills'")
+    cdp.wait("document.querySelector('[data-widget=trend] .ap-chart-options select') !== null")
+    cdp.evaluate("""(() => {
+      const select = document.querySelector('[data-widget=trend] .ap-chart-options select');
+      select.value = [...select.options].find(option => option.textContent.includes('Approved, awaiting export')).value;
+      select.dispatchEvent(new Event('change', {bubbles:true}));
+    })()""")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '1 bill'")
+    assert cdp.evaluate("new URLSearchParams(location.search).get('stage') === 'approved'")
+    assert "stage=approved" in cdp.requests(base + "/api/index.php/export/dashboard?")[-1]
+    screenshots = os.getenv("EXPORT_REVIEW_SCREENSHOTS")
+    if screenshots:
+        destination = Path(screenshots)
+        destination.mkdir(parents=True, exist_ok=True)
+        for view, engine, count in [("overview", "chartjs", 2), ("studio", "echarts", 4)]:
+            cdp.call("Emulation.setDeviceMetricsOverride", width=1440, height=1100, deviceScaleFactor=1, mobile=False)
+            cdp.call("Page.navigate", url=base + "/export/index.php?view=" + view)
+            cdp.wait(f"document.querySelectorAll('[data-chart-engine={engine}]').length === {count} && document.querySelector('#ap-result-count').textContent === '22 bills'")
+            for width, suffix in [(1440, "desktop"), (390, "mobile")]:
+                cdp.call("Emulation.setDeviceMetricsOverride", width=width, height=1100, deviceScaleFactor=1, mobile=False)
+                cdp.wait("document.documentElement.scrollWidth <= innerWidth + 1")
+                time.sleep(.2)
+                image = cdp.call("Page.captureScreenshot", captureBeyondViewport=True)
+                (destination / (view + "-" + suffix + ".png")).write_bytes(base64.b64decode(image["data"]))
+    print("Chromium: Chart.js overview, ECharts studio, table-only paging, URL reload, Back/Forward, saved views and stage drill-down passed.")
 
 
 def check_swagger(cdp, base):
@@ -479,6 +597,7 @@ def main():
         cookie = check_http(base)
         cdp = start_browser(stack, temporary / "chrome")
         check_browser(cdp, base, cookie)
+        check_report_state(cdp, base)
         check_swagger(cdp, base)
 
 

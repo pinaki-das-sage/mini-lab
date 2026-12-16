@@ -18,7 +18,7 @@ export function renderChart(container, model, select) {
       onClick: (_event, [hit]) => {
         if (!hit) return;
         const point = rows[hit.index];
-        select(point.filter);
+        select({ ...point.filter, ...(trend ? series[hit.datasetIndex].filter : {}) });
       },
       onHover: (event, hits) => { if (event.native?.target) event.native.target.style.cursor = hits.length ? "pointer" : "default"; },
       plugins: {

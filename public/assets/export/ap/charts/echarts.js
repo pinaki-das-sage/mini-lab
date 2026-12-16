@@ -45,7 +45,7 @@ export function renderChart(container, model, select) {
     chart.on("click", event => {
       const point = event.data?.point ?? rows[event.dataIndex];
       if (!point) return;
-      select(point.filter);
+      select({ ...point.filter, ...(trend ? series[event.seriesIndex].filter : {}) });
     });
   } catch (error) {
     chart.dispose();

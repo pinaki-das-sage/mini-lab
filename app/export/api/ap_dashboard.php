@@ -24,12 +24,18 @@ function intelliFlowApDashboardApi(array $user, string $method, string $operatio
     }
     try {
         $filters = apFilters($_GET);
+        $section = $_GET['section'] ?? 'report';
+        if (!is_string($section) || !in_array($section, ['report', 'invoices'], true)) {
+            throw new InvalidArgumentException('Invalid report section.');
+        }
     } catch (InvalidArgumentException $exception) {
         apiReply(422, ['error' => $exception->getMessage()]);
     }
     $db = intelliFlowDatabase();
     if ($operation === 'dashboard') {
-        apiReply(200, apDashboard($db, $filters, !array_key_exists('currency', $_GET)));
+        apiReply(200, $section === 'invoices'
+            ? apInvoicePage($db, $filters, !array_key_exists('currency', $_GET))
+            : apDashboard($db, $filters, !array_key_exists('currency', $_GET)));
     }
 
     // Read before writing headers so query failures still use the shared JSON error path.
