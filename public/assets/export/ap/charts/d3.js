@@ -78,7 +78,7 @@ export function renderChart(container, model, select) {
         .attr("x", point => axisX(point.data)).attr("y", point => axisY(point[1]))
         .attr("height", point => axisY(point[0]) - axisY(point[1])).attr("width", axisX.bandwidth()),
       point => rows[point.data].label + " / " + series[key].label + " / " + format(point[1] - point[0]),
-      point => rows[point.data].filter);
+      point => ({ ...rows[point.data].filter, ...series[key].filter }));
     });
   }
   draw();

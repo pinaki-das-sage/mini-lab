@@ -34,22 +34,41 @@ function periodLabel(start, group) {
   return group === "month" ? start.slice(0, 7) : start;
 }
 
+function calendarPeriods(source, state) {
+  if (!source.length) return { periods: [], limited: false };
+  const align = value => {
+    const date = new Date(value + "T00:00:00Z");
+    if (state.group === "month") date.setUTCDate(1);
+    if (state.group === "week") date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+    return date;
+  };
+  const start = align(state.from || source[0]);
+  const date = align(state.to || source.at(-1));
+  const periods = [];
+  while (date >= start && periods.length < 120) {
+    periods.unshift(date.toISOString().slice(0, 10));
+    if (state.group === "month") date.setUTCMonth(date.getUTCMonth() - 1);
+    else date.setUTCDate(date.getUTCDate() - (state.group === "week" ? 7 : 1));
+  }
+  return { periods, limited: date >= start };
+}
+
 export function buildChartData(data, state) {
   const format = value => money(value, data.currency);
-  const periods = [...new Set(data.trend.map(row => row.PERIOD_START))];
+  const { periods, limited } = calendarPeriods([...new Set(data.trend.map(row => row.PERIOD_START))].sort(), state);
   const counts = new Map();
   for (const row of data.trend) {
-    const key = row.PERIOD_START + (["APPROVED", "EXPORTED"].includes(row.STATUS) ? "complete" : "open");
+    const key = row.PERIOD_START + (row.STATUS === "EXPORTED" ? "exported" : row.STATUS === "APPROVED" ? "approved" : "open");
     counts.set(key, (counts.get(key) ?? 0) + Number(row.INVOICE_COUNT));
   }
   const trend = {
-    kind: "trend",
+    kind: "trend", limited,
     rows: periods.map(start => ({ label: periodLabel(start, state.group), filter: {
       from: state.from && state.from > start ? state.from : start,
       to: state.to && state.to < periodEnd(start, state.group) ? state.to : periodEnd(start, state.group),
     } })),
-    series: [["complete", "Completed", "#469780"], ["open", "In progress", "#b6dbd0"]].map(([key, label, color]) => ({
-      key, label, color,
+    series: [["exported", "Exported", "#469780"], ["approved", "Approved, awaiting export", "#657ac3"], ["open", "In progress", "#b6dbd0"]].map(([key, label, color]) => ({
+      key, label, color, filter: { stage: key },
       values: periods.map(start => counts.get(start + key) ?? 0),
     })),
     format: number,
@@ -57,7 +76,7 @@ export function buildChartData(data, state) {
   const vendor = {
     kind: "vendor", format: state.vendorSort === "value" ? format : number,
     rows: data.vendors.map(row => ({
-      label: row.VENDOR_NAME, value: Number(state.vendorSort === "value" ? row.TOTAL_VALUE : row.INVOICE_COUNT),
+      label: row.VENDOR_NAME + " (#" + row.VENDOR_ID + ")", value: Number(state.vendorSort === "value" ? row.TOTAL_VALUE : row.INVOICE_COUNT),
       color: "#70af9c", filter: { vendor: String(row.VENDOR_ID) },
       description: state.vendorSort === "value" ? number(row.INVOICE_COUNT) + " bills"
         : data.currency === "all" ? "" : format(row.TOTAL_VALUE),
@@ -66,13 +85,14 @@ export function buildChartData(data, state) {
   if (state.vendorSort === "name") vendor.rows.sort((a, b) => a.label.localeCompare(b.label));
   if (state.vendorSort === "value") vendor.rows.sort((a, b) => b.value - a.value || a.label.localeCompare(b.label));
 
-  const groups = data.workflow.map(row => [row.WORKFLOW,
+  const needsCurrency = state.approvalMode === "value" && data.currency === "all";
+  const groups = (needsCurrency ? [] : data.workflow).map(row => [row.WORKFLOW,
     Number(state.approvalMode === "count" ? row.INVOICE_COUNT : row.TOTAL_VALUE)]);
   const total = groups.reduce((sum, [, value]) => sum + value, 0);
   const approval = {
-    kind: "approval", format: state.approvalMode === "count" ? number : format,
+    kind: "approval", emptyMessage: needsCurrency ? "Choose a currency to show bill value." : "", format: state.approvalMode === "count" ? number : format,
     rows: groups.filter(([, value]) => value > 0).map(([key, value]) => ({
-      label: statusLabels[key], value, color: statusColors[key],
+      label: statusLabels[key] ?? key, value, color: statusColors[key],
       filter: key === "READY" ? { flag: "ready", status: "" }
         : key === "VENDOR_SETUP" ? { flag: "vendor_setup", status: "" } : { status: key },
       description: new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(value / total),

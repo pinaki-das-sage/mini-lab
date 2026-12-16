@@ -12,18 +12,18 @@ export function renderKpis(container, data, state, filter) {
   const summary = data?.summary;
   const pending = data?.statuses.find(row => row.STATUS === "PENDING_APPROVAL");
   const cards = [
-    ["Bills processed", summary?.INVOICE_COUNT, "teal", "▤", "Bills in the selected period", { status: "", flag: "" }],
+    ["Bills in selection", summary?.INVOICE_COUNT, "teal", "▤", "Bills in the selected period", { status: "", flag: "", stage: "" }],
     ["Awaiting approval", pending?.INVOICE_COUNT, "blue", "◷",
       number(summary?.AGING_COUNT) + " submitted more than two days ago", { status: "PENDING_APPROVAL", flag: "" }],
-    ["Ready to export", summary?.READY_COUNT, "teal", "⇧", "Approved with a resolved vendor", { status: "", flag: "ready" }],
+    ["Ready to export", summary?.READY_COUNT, "teal", "⇧", "Approved with vendor mapping and GL coding", { status: "", flag: "ready" }],
     ["Needs attention", summary?.EXCEPTION_COUNT, "amber", "!", "Vendor setup, review, aging or export retry", { status: "", flag: "exceptions" }],
   ];
   container.replaceChildren(...cards.map(([label, value, tone, symbol, caption, change]) => {
-    const card = button("", () => filter(change, label === "Bills processed" ? "Showing all workflow statuses" : ""));
+    const card = button("", () => filter(change, label === "Bills in selection" ? "Showing all workflow statuses" : ""));
     card.className = "ap-panel ap-kpi";
     card.dataset.tone = tone;
     card.disabled = !data;
-    card.setAttribute("aria-pressed", String(state.status === change.status && state.flag === change.flag));
+    card.setAttribute("aria-pressed", String(state.status === change.status && state.flag === change.flag && !state.stage));
     const name = document.createElement("span");
     name.textContent = label;
     const figure = document.createElement("strong");
@@ -37,6 +37,38 @@ export function renderKpis(container, data, state, filter) {
     card.append(name, figure, note, icon);
     return card;
   }));
+  const valueCard = document.createElement("article");
+  valueCard.id = "ap-bill-value";
+  valueCard.className = "ap-panel ap-kpi ap-bill-value";
+  valueCard.setAttribute("aria-label", "Bill value");
+  const label = document.createElement("span");
+  label.textContent = "Bill value";
+  const totals = document.createElement("div");
+  totals.className = "ap-value-totals";
+  const values = !data ? [] : data.currency === "all" ? data.currencyMix
+    : [{ CODE: data.currency, TOTAL_VALUE: data.summary.TOTAL_VALUE }];
+  valueCard.dataset.multiple = String(values.length > 1);
+  if (values.length > 3) {
+    totals.tabIndex = 0;
+    totals.setAttribute("role", "region");
+    totals.setAttribute("aria-label", "Bill value by currency");
+  }
+  if (values.length) {
+    values.forEach(row => {
+      const figure = document.createElement("strong");
+      figure.textContent = row.CODE + " " + money(row.TOTAL_VALUE, row.CODE);
+      totals.append(figure);
+    });
+  } else {
+    const figure = document.createElement("strong");
+    figure.textContent = "\u2014";
+    totals.append(figure);
+  }
+  const note = document.createElement("small");
+  note.textContent = !data ? "For the current filters" : !values.length ? "No matching bills"
+    : data.currency === "all" ? "Separate totals by currency" : "Total for matching bills";
+  valueCard.append(label, totals, note);
+  container.append(valueCard);
 }
 
 export function renderInsights(attention, cycle, data, filter) {
@@ -61,8 +93,9 @@ export function renderInsights(attention, cycle, data, filter) {
     return row;
   }));
   const median = data?.cycle.MEDIAN_APPROVAL_DAYS;
+  const days = median == null ? null : Number(Number(median).toFixed(1));
   cycle.replaceChildren(...[
-    ["Median approval time", median == null ? "—" : Number(median).toLocaleString(undefined, { maximumFractionDigits: 1 }) + " days"],
+    ["Median approval time", median == null ? "—" : number(days) + (days === 1 ? " day" : " days")],
     ["Bills with a timed approval", data ? number(data.cycle.TIMED_APPROVALS) : "—"],
     ["Awaiting approval over two days", data ? number(data.summary.AGING_COUNT) : "—"],
   ].map(([name, value]) => {

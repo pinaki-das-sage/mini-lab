@@ -18,7 +18,7 @@ export function createInvoiceDetails(dialog, fetchInvoice) {
     content.replaceChildren(message);
     if (!dialog.open) dialog.showModal();
     try {
-      const { invoice, items, history } = await fetchInvoice(id, signal);
+      const { invoice, items, history, attentionReasons = [] } = await fetchInvoice(id, signal);
       if (signal.aborted) return;
       title.textContent = "Bill " + invoice.INVOICE_NUMBER;
       const meta = document.createElement("dl");
@@ -75,7 +75,14 @@ export function createInvoiceDetails(dialog, fetchInvoice) {
         }
         approvals.append(list);
       } else approvals.append(text("p", "No approval events recorded."));
-      content.replaceChildren(meta, lines, approvals);
+      const attention = document.createElement("section");
+      attention.append(text("h3", "What needs attention"));
+      if (attentionReasons.length) {
+        const list = document.createElement("ul");
+        attentionReasons.forEach(reason => list.append(text("li", reason)));
+        attention.append(list);
+      } else attention.append(text("p", "No issues were detected by the current dashboard checks."));
+      content.replaceChildren(meta, attention, lines, approvals);
     } catch (error) {
       if (!signal.aborted) message.textContent = error.message;
     }

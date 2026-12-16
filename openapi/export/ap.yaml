@@ -39,6 +39,16 @@ parameters:
     in: query
     description: Current workflow grouping. OTHER covers all states outside the three listed approval states.
     schema: {type: string, enum: [PENDING_APPROVAL, APPROVED, REJECTED, OTHER]}
+  stage:
+    name: stage
+    in: query
+    description: Progress segment. Exported and approved are separate; open excludes both. Intersects other filters.
+    schema: {type: string, enum: [exported, approved, open]}
+  vendor_order:
+    name: vendor_order
+    in: query
+    description: Rank all matching vendors before selecting twelve. Value requires one currency; name selects the first twelve alphabetically.
+    schema: {type: string, default: count, enum: [count, value, name]}
   q:
     name: q
     in: query
@@ -47,7 +57,7 @@ parameters:
   flag:
     name: flag
     in: query
-    description: Ready means approved with an Intacct vendor ID and without delivery markers. Exceptions combine the vendor setup, review, aging and retry queues.
+    description: Ready means approved with a nonblank Intacct vendor ID, at least one line, all lines GL-coded, and no delivery markers. These checks do not replace final payload validation. Exceptions combine the vendor setup, review, aging and retry queues.
     schema: {type: string, enum: [ready, exceptions, vendor_setup, review, aging, retry]}
   sort:
     name: sort
@@ -66,6 +76,14 @@ responses:
         schema: {$ref: '../common/errors.yaml#/Error'}
 
 schemas:
+  invoicePage:
+    type: object
+    required: [invoices, total, page, pages]
+    properties:
+      invoices: {type: array, maxItems: 15, items: {$ref: '#/schemas/invoiceRow'}}
+      total: {type: integer, minimum: 0}
+      page: {type: integer, minimum: 1}
+      pages: {type: integer, minimum: 1}
   numeric:
     description: Oracle numeric value. OCI8 may supply it as a decimal string.
     type: [number, string]
@@ -188,8 +206,12 @@ schemas:
             ACCOUNT_NAME: {type: string}
   detail:
     type: object
-    required: [invoice, items, history]
+    required: [invoice, items, history, attentionReasons]
     properties:
+      attentionReasons:
+        type: array
+        items: {type: string}
+        description: Actionable explanations for dashboard attention checks.
       invoice:
         allOf:
           - $ref: '#/schemas/invoice'
@@ -246,10 +268,16 @@ dashboard:
       - $ref: '#/parameters/gl'
       - $ref: '#/parameters/status'
       - $ref: '#/parameters/approval'
+      - $ref: '#/parameters/stage'
       - $ref: '#/parameters/q'
       - $ref: '#/parameters/flag'
       - $ref: '#/parameters/sort'
       - $ref: '#/parameters/direction'
+      - $ref: '#/parameters/vendor_order'
+      - name: section
+        in: query
+        description: Use invoices for a lightweight table-only response without chart aggregates or filter options.
+        schema: {type: string, default: report, enum: [report, invoices]}
       - name: group
         in: query
         schema: {type: string, default: month, enum: [day, week, month]}
@@ -262,23 +290,25 @@ dashboard:
         content:
           application/json:
             schema:
-              type: object
-              required: [currency, summary, statuses, workflow, currencyMix, cycle, trend, trendLimited, vendors, accounts, invoices, page, pages, options]
-              properties:
-                currency: {type: string}
-                summary: {$ref: '#/schemas/summary'}
-                statuses: {type: array, items: {$ref: '#/schemas/status'}}
-                workflow: {type: array, items: {$ref: '#/schemas/workflow'}}
-                currencyMix: {type: array, items: {$ref: '#/schemas/currencyMix'}}
-                cycle: {$ref: '#/schemas/cycle'}
-                trend: {type: array, items: {$ref: '#/schemas/trend'}}
-                trendLimited: {type: boolean}
-                vendors: {type: array, maxItems: 12, items: {$ref: '#/schemas/vendor'}}
-                accounts: {type: array, maxItems: 12, items: {$ref: '#/schemas/account'}}
-                invoices: {type: array, maxItems: 15, items: {$ref: '#/schemas/invoiceRow'}}
-                page: {type: integer}
-                pages: {type: integer}
-                options: {$ref: '#/schemas/options'}
+              oneOf:
+                - type: object
+                  required: [currency, summary, statuses, workflow, currencyMix, cycle, trend, trendLimited, vendors, accounts, invoices, page, pages, options]
+                  properties:
+                    currency: {type: string}
+                    summary: {$ref: '#/schemas/summary'}
+                    statuses: {type: array, items: {$ref: '#/schemas/status'}}
+                    workflow: {type: array, items: {$ref: '#/schemas/workflow'}}
+                    currencyMix: {type: array, items: {$ref: '#/schemas/currencyMix'}}
+                    cycle: {$ref: '#/schemas/cycle'}
+                    trend: {type: array, items: {$ref: '#/schemas/trend'}}
+                    trendLimited: {type: boolean}
+                    vendors: {type: array, maxItems: 12, items: {$ref: '#/schemas/vendor'}}
+                    accounts: {type: array, maxItems: 12, items: {$ref: '#/schemas/account'}}
+                    invoices: {type: array, maxItems: 15, items: {$ref: '#/schemas/invoiceRow'}}
+                    page: {type: integer}
+                    pages: {type: integer}
+                    options: {$ref: '#/schemas/options'}
+                - $ref: '#/schemas/invoicePage'
       '401': {$ref: '../common/errors.yaml#/Unauthorized'}
       '403': {$ref: '../common/errors.yaml#/Forbidden'}
       '405': {$ref: '#/responses/MethodNotAllowed'}
@@ -302,6 +332,7 @@ csv:
       - $ref: '#/parameters/gl'
       - $ref: '#/parameters/status'
       - $ref: '#/parameters/approval'
+      - $ref: '#/parameters/stage'
       - $ref: '#/parameters/q'
       - $ref: '#/parameters/flag'
       - $ref: '#/parameters/sort'

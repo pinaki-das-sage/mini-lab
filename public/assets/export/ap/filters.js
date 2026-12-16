@@ -1,13 +1,13 @@
 import { statusLabels } from "./chart-data.js";
 
-export const filterKeys = ["q", "from", "to", "currency", "vendor", "gl", "type", "status", "flag"];
+export const filterKeys = ["q", "from", "to", "currency", "vendor", "gl", "type", "status", "flag", "stage"];
 export const initialState = {
-  q: "", from: "", to: "", currency: "all", vendor: "", gl: "", type: "", status: "", flag: "",
+  q: "", from: "", to: "", currency: "all", vendor: "", gl: "", type: "", status: "", flag: "", stage: "",
   group: "month", sort: "date", direction: "desc", page: 1,
   vendorSort: "count", approvalMode: "count",
 };
 const labels = { q: "Search", from: "From", to: "Through", currency: "Currency", vendor: "Vendor",
-  gl: "GL account", status: "Bill status", type: "Type", flag: "Queue" };
+  gl: "GL account", status: "Bill status", type: "Type", flag: "Queue", stage: "Progress" };
 const flags = { ready: "Ready to export", exceptions: "Needs attention", vendor_setup: "Vendor setup required",
   review: "Review or correction needed", aging: "Approval queue aging", retry: "Export needs a retry" };
 
@@ -28,6 +28,7 @@ export function readFilter(field) {
 export function applyReportChanges(state, changes) {
   const next = { ...changes };
   // Status and work queue share the same control and replace each other.
+  if (next.flag || Object.hasOwn(next, "status")) next.stage = "";
   if (next.flag) next.status = "";
   else if (Object.hasOwn(next, "status")) next.flag = "";
   const changed = Object.keys(next).filter(key => state[key] !== next[key]);
@@ -40,6 +41,7 @@ export function queryParams(state) {
   for (const key of [...filterKeys, "group", "sort", "direction", "page"]) {
     if (state[key] !== "") params.set(key, state[key]);
   }
+  params.set("vendor_order", state.vendorSort);
   return params;
 }
 
@@ -88,6 +90,7 @@ export function syncFilters(form, chips, state, change) {
 }
 
 function filterName(form, state, key) {
+  if (key === "stage") return { exported: "Exported", approved: "Approved, awaiting export", open: "In progress" }[state.stage];
   if (key === "flag") return flags[state.flag];
   if (key === "status") return statusLabels[state.status] ?? state.status;
   return form.elements[key]?.selectedOptions?.[0]?.textContent ?? state[key];

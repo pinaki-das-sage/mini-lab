@@ -1,51 +1,86 @@
 # Export dashboard
 
-Open `/export/index.php` as a user with export read permission. The **Finance overview** is the single Export dashboard. Previous view links redirect to this URL.
+The Export module provides two permission-checked views:
 
-For development, sign in and open `/docs/index.php?spec=export` directly. The [Export OpenAPI entry point](../../openapi/export/openapi.yaml) references the same contracts as the Complete API.
+- `/export/index.php`: compact Chart.js overview, five metrics and two interactive charts.
+- `/export/index.php?view=studio`: detailed ECharts studio, four charts, work queues and approval-cycle metrics.
 
-The dashboard includes Finance overview, Processing volume, Workflow status, Processed by vendor, Currency mix, What needs a closer look, Cycle time snapshot, and Recent bills. The shared application shell provides navigation and sign-in.
+Both views can switch between Chart.js, ECharts, D3 and ApexCharts without reloading the report. Existing
+`?view=chartjs`/`?view=overview`/`?view=ap` links open the overview; `?view=echarts` opens the studio.
+The default renderer and allowed engines are configured in `app/export/services/dashboard_config.php`.
 
-## Reports and filters
+## Configurable data feeder
 
-- Processing volume uses recorded bill dates. Approved and exported bills are counted as completed. Select a bar to filter that period.
-- Workflow status uses the stored bill status and distinguishes approved bills ready to export from approved bills waiting for a vendor ID. Value mode requires one currency.
-- Processed by vendor shows the 12 vendors with the most matching bills. Reorder them by count, name, or, in one currency, value. Currency mix shows counts and amounts in the original currencies.
-- Queue filters cover vendor setup, review and correction, approvals submitted more than two days ago, and failed exports. Cycle time uses the latest recorded approval and its preceding submission for each matching bill. Bills without a recorded pair are excluded from the median.
-- Use the period selector, inclusive From and To dates, or the vendor, GL account, currency, type, and status filters. Search matches the bill number, vendor name, external reference, or source filename. Chart selections and KPI cards update the same filters as the document table.
-- Bill statuses and work queues share one control. Selecting a different status or queue replaces that workflow filter. Successful changes display a dismissible notification for three seconds.
-- Recent bills supports server-side sorting and pagination, bill details, line items, and approval history. CSV downloads all matching bills, up to 50,000. When sorting amounts in all currencies, results are grouped by currency first. An Expense selection returns an empty result because the current schema stores invoices and invoice lines.
-- The dashboard defaults to all currencies. The API preserves its existing single-currency default when clients omit the currency parameter. Aggregate monetary values across currencies remain separate.
+`dashboard_config.php` contains **public browser settings only**. The default configuration uses REST:
 
-## Chart libraries
+```php
+'loader' => 'rest',
+'module' => null,
+'settings' => ['url' => '../api/index.php/export'],
+```
 
-Apache ECharts is selected by default. The browser requests only that engine on first load. A selection change requests only that engine and caches successful downloads for the page session. Charts remain visible until all replacements are ready. If an engine fails, the dashboard keeps the active charts and exposes the chart data and filters independently.
+Flow: Smarty view -> dashboard controller -> data feeder -> configured loader -> authenticated API -> shared Oracle wrapper.
+The chart manager consumes a separate, library-independent model built by `chart-data.js`.
 
-| Engine | CDN script |
+To add a source, provide a same-origin JavaScript module exporting `createLoader(settings)`, set `module` to its
+public URL and select its name in `loader`. A factory can also be registered with `registerDataLoader(name, factory)`.
+Every loader implements these asynchronous operations:
+
+| Operation | Return contract |
 | --- | --- |
-| Apache ECharts 5.6.0 | `https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js` |
-| Chart.js 4.4.8 | `https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js` |
-| D3.js 7.9.0 | `https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js` |
-| ApexCharts 3.54.1 | `https://cdnjs.cloudflare.com/ajax/libs/apexcharts/3.54.1/apexcharts.min.js` |
+| `loadReport(URLSearchParams, AbortSignal)` | Full dashboard response from the Export OpenAPI contract |
+| `loadInvoices(URLSearchParams, AbortSignal)` | `{ invoices, total, page, pages }` for the matching table page |
+| `loadInvoice(id, AbortSignal)` | `{ invoice, items, history, attentionReasons }` |
+| `downloadCsv(URLSearchParams, AbortSignal)` | CSV `Blob` covering all matching rows |
 
-Allow `cdn.jsdelivr.net` and `cdnjs.cloudflare.com` in the browser and any configured script policy. ApexCharts also inserts component styles at runtime. The dashboard uses plain CSS and browser modules.
+The feeder validates report/page/detail responses and propagates cancellation. New loaders must preserve all
+filter semantics, permissions, currencies and error behavior. An Oracle-specific loader must call a protected server
+endpoint; database queries, OCI8 and credentials never belong in browser modules or this public configuration.
+The existing REST source already reads Oracle. No alternative database driver or connection is introduced here.
 
-Each adapter lives in `public/assets/export/ap/charts/` and exports `renderChart(container, model, applyFilter)`. It returns `destroy()` and `resize()` after drawing. The manager owns engine selection and swaps, `chart-data.js` maps the Oracle-backed report to one shared chart model, and `chart-loader.js` caches CDN script requests. To remove an engine, remove its registry entry in `charts/manager.js` and its adapter.
+## Interactions and correctness
 
-## Oracle and setup
+- Global filters, search, bill status and active-filter chips are grouped above the charts.
+- Bill value shows the total for the current filters. In All currencies mode it lists separate totals per currency; no exchange conversion or mixed-currency sum is performed.
+- The trend uses invoice dates, fills zero-activity periods and displays at most 120 calendar periods. Exported,
+  approved-awaiting-export and in-progress bills are separate segments. Selecting a segment filters dates and progress.
+- The Workflow status chart always allows selecting Bill value. Its inline currency chooser applies the selected currency to the dashboard, then displays monetary values; while awaiting a currency, the chart shows a prompt instead of combining currencies.
+- Vendor count/value/name ranking is performed over all matching vendors before limiting to twelve. Value requires
+  a single currency. Currency totals are never added across currencies.
+- A locally ready bill must be approved, have a nonblank Intacct vendor mapping, contain at least one line, have a GL
+  account on every line, and lack delivery markers. This does not replace final payload validation or change approval.
+- Details explain missing lines/coding, vendor setup, rejected/review states, approval aging and export failures.
+- During report loading old charts are dimmed, inert and their callbacks invalidated. Failed engine changes preserve
+  the current charts; CDN scripts are requested only when needed and cached for the page session.
+- Expense is explicitly unavailable in the selector; the current schema contains invoice documents only.
+- Filters, page, sort, measures and engine are stored in the URL. Reload and Back/Forward restore them. Named views
+  can be saved explicitly in browser storage, namespaced by account and application path. They are not server-shared.
+- Table sorting/paging uses `GET /api/index.php/export/dashboard?section=invoices`, which avoids report aggregates and
+  filter-option queries. Ordinary paging takes two SQL queries; approval-aging queues additionally read schema metadata.
+  Refresh reloads the full report; changes in the matching count during paging also trigger a full refresh.
+- CSV includes all matching rows (up to 50,000), keeps the selected sorting and neutralizes spreadsheet formulas.
 
-Use PHP 8 with OCI8 and a compatible Oracle client, the existing Composer dependencies, and a migrated Oracle schema. Configure the shared application connection and ensure PHP can write to `storage/smarty/`. With Apache, make sure the existing public root or URL prefix forwards the API path after `/api/index.php` to PHP. For a local run, start `php -S localhost:8080 -t public`. See the [root setup guide](../../README.md).
+The documented Intacct preview remains a planned contract. Dashboard viewing, CSV and local eligibility checks do
+not deliver invoices or set their status to exported.
 
-The dashboard reads `INVOICES`, `INVOICE_ITEMS`, `VENDORS`, `GL_ACCOUNTS`, and `APPROVAL_LOGS` through the shared OracleDatabase wrapper. It uses the existing [report, details, and CSV routes](../../openapi/export/ap.yaml). The [vendor-spend route](../../openapi/export/dashboards.yaml) remains available to API clients.
+## Extension and verification
 
-## Verification
+Chart adapters in `public/assets/export/ap/charts/` export `renderChart(container, model, applyFilter)` and return
+`destroy()` and `resize()`. Register an adapter and its pinned script in `charts/manager.js`, then enable its key in
+`dashboard_config.php`. Trend adapters must merge the selected series filter with the period filter.
+The manager owns staging, switching, stale-event guards and disposal.
 
 ```sh
 php app/export/tests/test_ap_dashboard.php
 php app/export/tests/test_export_query.php
 python3 app/export/tests/test_export_sql.py
+node app/export/tests/test_ap_modules.mjs
 python3 app/export/tests/test_ap_browser.py
 python3 tests/test_http.py
 ```
 
-The browser test requires Chromium, Python 3, Composer dependencies, PHP with PDO SQLite, and network access to both CDN hosts. Set `CHROMIUM_BIN` and `PHP_BIN` when their executables are outside PATH. The browser and HTTP fixtures exercise routes and data handling on SQLite. Verify Oracle-specific SQL against a configured Oracle environment.
+Use a current Node runtime with ES-module syntax detection for the module tests. PHP report and HTTP tests require
+PDO SQLite; browser checks require Chromium, Composer dependencies and network access to the chart CDNs.
+`PHP_BIN` and `CHROMIUM_BIN` can select test executables. Fixtures and Smarty compilation run in temporary copies.
+An optional `EXPORT_REVIEW_SCREENSHOTS` directory captures the overview/studio at desktop and mobile sizes.
+Oracle-specific SQL and production connectivity still require validation against the configured Oracle environment.

@@ -152,9 +152,12 @@ def main():
             assert status == 200 and 'Finance overview' in page and 'Primary navigation' in page
             assert '/assets/export/ap/dashboard.js' in page and 'Recent bills' in page
             assert 'id="ap-engine"' in page and 'PENDING_APPROVAL' in page
-            for view in ['ap', 'overview', 'chartjs', 'echarts']:
+            for view in ['ap', 'overview', 'chartjs']:
                 status, detail_page = request(admin, base, '/export/index.php?view=' + view)
                 assert status == 200 and detail_page == page
+            for view in ['studio', 'echarts']:
+                status, detail_page = request(admin, base, '/export/index.php?view=' + view)
+                assert status == 200 and 'data-view="studio"' in detail_page and 'ECharts studio' in detail_page
             for query in ['view=unknown', 'view[]=echarts']:
                 status, _ = request(admin, base, '/export/index.php?' + query)
                 assert status == 404
