@@ -231,3 +231,17 @@ th, td { padding: .7rem; border-bottom: 1px solid #dfe5f0; }
 /* GL account status, in the theme's success and danger colours. */
 .bill-card__meta .bill-card__gl--active { color: #1e5c3a; }
 .bill-card__meta .bill-card__gl--inactive { color: #a62938; }
+
+/* Cards / List view toggle on the bills pages. */
+.view-toggle { display: inline-flex; width: max-content; margin: 0 0 1rem auto; border: 1px solid #c9d3e3; border-radius: .4rem; overflow: hidden; }
+.view-toggle__button { padding: .4rem .9rem; border: 0; background: #fff; color: #263b6a; font: inherit; font-weight: 600; cursor: pointer; }
+.view-toggle__button + .view-toggle__button { border-left: 1px solid #c9d3e3; }
+.view-toggle__button--active { background: #354fc4; color: #fff; }
+/* List layout: same .bill-card elements, laid out as one compact row each. */
+.bill-cards--list { grid-template-columns: 1fr; gap: .5rem; }
+.bill-cards--list .bill-card { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) auto; align-items: center; gap: 1rem; padding: .6rem 1rem; }
+.bill-cards--list .bill-card__meta { padding: 0; border: 0; }
+.bill-cards--list .bill-card__footer { margin-top: 0; }
+@media (max-width: 900px) {
+  .bill-cards--list .bill-card { grid-template-columns: 1fr; }
+}

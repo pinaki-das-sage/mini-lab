@@ -9,3 +9,45 @@
 document.querySelectorAll('select[data-autosubmit]').forEach((select) => {
     select.addEventListener('change', () => select.form.submit());
 });
+
+if (document.querySelector('[data-bill-view-toggle]')) {
+    const readView = () => {
+        try {
+            return localStorage.getItem('billApprovals.view') === 'list' ? 'list' : 'cards';
+        } catch {
+            return 'cards';
+        }
+    };
+
+    const writeView = (view) => {
+        try {
+            localStorage.setItem('billApprovals.view', view);
+        } catch {
+            // Storage is blocked; the choice still applies for this page view.
+        }
+    };
+
+    const applyView = (view) => {
+        const isList = view === 'list';
+        document.querySelectorAll('.bill-cards').forEach((billList) => {
+            billList.classList.toggle('bill-cards--list', isList);
+        });
+        document.querySelectorAll('[data-bill-view]').forEach((button) => {
+            const active = button.dataset.billView === view;
+            button.classList.toggle('view-toggle__button--active', active);
+            button.setAttribute('aria-pressed', String(active));
+        });
+    };
+
+    applyView(readView());
+
+    document.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-bill-view]');
+        if (!button || !button.closest('[data-bill-view-toggle]')) {
+            return;
+        }
+        const view = button.dataset.billView === 'list' ? 'list' : 'cards';
+        writeView(view);
+        applyView(view);
+    });
+}

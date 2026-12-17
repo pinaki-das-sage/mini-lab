@@ -10,6 +10,10 @@ Purpose: Level approvals screen: one section per approval level the user holds, 
 {foreach $sections as $section}
 <h2>Awaiting level {$section.level|escape} Approvals</h2>
 <div class="card">
+  <div class="view-toggle" role="group" aria-label="Bill layout" data-bill-view-toggle>
+    <button type="button" class="view-toggle__button view-toggle__button--active" data-bill-view="cards" aria-pressed="true">Cards</button>
+    <button type="button" class="view-toggle__button" data-bill-view="list" aria-pressed="false">List</button>
+  </div>
   <div class="bill-cards">
   {foreach $section.invoices as $invoice}
     <article class="bill-card">
@@ -43,3 +47,4 @@ Purpose: Level approvals screen: one section per approval level the user holds, 
 
 {/foreach}
 {/block}
+{block name='scripts'}<script src="{$base_path|escape}/assets/js/bill-approvals.js" defer></script>{/block}

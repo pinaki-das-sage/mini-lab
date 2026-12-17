@@ -10,6 +10,10 @@ Purpose: Bill approvals, Waiting approvals section: submitted, partially approve
 {include file='approvals/flash.tpl'}
 <div class="card">
   {include file='approvals/bills_filters.tpl' search_hint='Invoice, vendor, status or person'}
+  <div class="view-toggle" role="group" aria-label="Bill layout" data-bill-view-toggle>
+    <button type="button" class="view-toggle__button view-toggle__button--active" data-bill-view="cards" aria-pressed="true">Cards</button>
+    <button type="button" class="view-toggle__button" data-bill-view="list" aria-pressed="false">List</button>
+  </div>
   <div class="bill-cards">
     {foreach $invoices as $invoice}
       <article class="bill-card bill-card--{$invoice.status|lower|escape}">
