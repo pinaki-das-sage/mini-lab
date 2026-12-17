@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/service.php';
 require_once __DIR__ . '/rules_extractor.php';
+require_once __DIR__ . '/review.php';
 
 function intelliFlowIngestionService(): InvoiceUploadService
 {
@@ -81,7 +82,7 @@ function ingestionJsonBody(): array
     } catch (JsonException $exception) {
         throw new IngestionValidationException('Provide a valid JSON object.');
     }
-    if (!is_array($decoded) || array_is_list($decoded)) {
+    if (!is_array($decoded) || (array_is_list($decoded) && !($decoded === [] && str_starts_with(trim((string) $raw), '{')))) {
         throw new IngestionValidationException('Provide a JSON object.');
     }
     return $decoded;
@@ -123,7 +124,7 @@ function ingestionUploadedFile(int $maxBytes): array
 function ingestionSendDocument(array $document): void
 {
     $fallback = preg_replace('/[^A-Za-z0-9._-]+/', '_', $document['filename']) ?: 'document';
-    header('Content-Type: ' . $document['mime_type']);
+    header('Content-Type: ' . $document['mime_type'] . ($document['mime_type'] === 'text/plain' ? '; charset=utf-8' : ''));
     header('Content-Length: ' . (string) filesize($document['path']));
     header("Content-Disposition: inline; filename=\"{$fallback}\"; filename*=UTF-8''" . rawurlencode($document['filename']));
     header('Cache-Control: private, no-store');
@@ -141,11 +142,16 @@ function intelliFlowIngestionApi(string $path): void
         if ($user === null) {
             ingestionReply(401, ['error' => 'Sign in first.']);
         }
-        if ($method === 'POST' && !intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
+        // Every request that changes something (POST, PUT) needs the session's CSRF token.
+        if ($method !== 'GET' && !intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
             ingestionReply(403, ['error' => 'Invalid CSRF token.']);
         }
         $service = intelliFlowIngestionService();
+        $review = new InvoiceReviewService(intelliFlowDatabase(), $service);
 
+        if ($path === 'lookups') {
+            $method === 'GET' ? ingestionReply(200, $review->lookups($user)) : ingestionReply(405, ['error' => 'Method not allowed.']);
+        }
         if ($path === 'uploads') {
             if ($method === 'GET') {
                 ingestionReply(200, ['uploads' => $service->listUploads($user)]);
@@ -156,7 +162,7 @@ function intelliFlowIngestionApi(string $path): void
             }
             ingestionReply(405, ['error' => 'Method not allowed.']);
         }
-        if (preg_match('#^uploads/([1-9][0-9]{0,11})(?:/(text|document|server-read))?$#D', $path, $match)) {
+        if (preg_match('#^uploads/([1-9][0-9]{0,11})(?:/(text|document|server-read|review|confirm|split))?$#D', $path, $match)) {
             $id = (int) $match[1];
             $action = $match[2] ?? '';
             if ($action === '' && $method === 'GET') {
@@ -166,7 +172,24 @@ function intelliFlowIngestionApi(string $path): void
                 ingestionReply(200, ['upload' => $service->submitText($id, $user, ingestionJsonBody())]);
             }
             if ($action === 'server-read' && $method === 'POST') {
-                ingestionReply(200, ['upload' => $service->serverRead($id, $user)]);
+                // A reading can take several seconds; release the session lock so the user's other requests are not blocked.
+                session_write_close();
+                // ?fresh=1 reads the file again even if an identical file was read on the server before.
+                ingestionReply(200, ['upload' => $service->serverRead($id, $user, ($_GET['fresh'] ?? '') === '1')]);
+            }
+            if ($action === 'review' && $method === 'GET') {
+                ingestionReply(200, $review->get($id, $user));
+            }
+            if ($action === 'review' && $method === 'PUT') {
+                ingestionReply(200, $review->save($id, $user, ingestionJsonBody()));
+            }
+            if ($action === 'confirm' && $method === 'POST') {
+                ingestionReply(201, $review->confirm($id, $user, ingestionJsonBody()));
+            }
+            if ($action === 'split' && $method === 'POST') {
+                // No body (or {}) splits as proposed in the upload's bill_split.
+                $hasBody = trim((string) file_get_contents('php://input')) !== '';
+                ingestionReply(201, $service->split($id, $user, $hasBody ? ingestionJsonBody() : []));
             }
             if ($action === 'document' && $method === 'GET') {
                 ingestionSendDocument($service->document($id, $user));
@@ -174,6 +197,8 @@ function intelliFlowIngestionApi(string $path): void
             ingestionReply(405, ['error' => 'Method not allowed.']);
         }
         ingestionReply(404, ['error' => 'Endpoint not found.']);
+    } catch (ReviewFormatException | ReviewIncompleteException $exception) {
+        ingestionReply(422, ['error' => $exception->getMessage(), 'problems' => $exception->problems]);
     } catch (IngestionValidationException $exception) {
         ingestionReply(422, ['error' => $exception->getMessage()]);
     } catch (IngestionForbiddenException $exception) {

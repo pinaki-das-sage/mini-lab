@@ -266,6 +266,8 @@ def browser_checks(base, temp):
     (files / 'blank-scan.pdf').write_bytes(make_pdf([]))
     (files / 'scan.pdf').write_bytes(make_scan_pdf())
     (files / 'photo.png').write_bytes(make_png())
+    # A different file: photo.png has a server reading by then, which a re-upload would get copied.
+    (files / 'other-photo.png').write_bytes(make_png(width=41))
     (files / 'landscape-photo.png').write_bytes(make_png(sideways=True))
     fake_tesseract = temp / 'public/assets/vendor/tesseract/tesseract.min.js'
     with sync_playwright() as playwright:
@@ -289,8 +291,9 @@ def browser_checks(base, temp):
         fields = page.text_content('#result-fields')
         assert 'ACME OFFICE SUPPLIES LTD' in fields and 'INV-2026-001' in fields and '108.00' in fields, fields
         info = page.text_content('#result-read-info')
-        assert __import__('re').fullmatch(r'Browser: pdf\.js in \d+(\.\d\d)? m?s\n[\d,]+ characters shown', info), info
-        assert page.is_hidden('[data-step=server]') and page.is_visible('#result-server-read'), 'A clear reading is not re-read, but a reviewer may ask for it.'
+        # invoice.pdf was read on the server in the API checks, so this duplicate gets that reading copied (no new OCR).
+        assert __import__('re').fullmatch(r'Browser: pdf\.js in \d+(\.\d\d)? m?s · used\nServer: OCR \(RapidOCR\) in \d+ m?s · [\d]+% confidence · not used \(browser reading was better\) · reused from an earlier upload of this file( \(#\d+\))?\n[\d,]+ characters shown', info), info
+        assert page.is_hidden('[data-step=server]') and page.is_hidden('#result-server-read'), 'A clear reading is not re-read, and the copied server reading means there is nothing to ask for.'
         assert 'Extractor: rules' in page.text_content('#result-extractor')
         # The original is shown in the page (PDF viewer), with the text one tab away.
         page.wait_for_function('''(() => {
@@ -305,9 +308,9 @@ def browser_checks(base, temp):
         page.click('#tab-browser-text')
         assert page.is_visible('#result-browser-text') and page.is_hidden('#panel-original')
         page.click('#tab-json')
-        assert '"contract_version": "1"' in page.text_content('#result-json')
+        assert '"contract_version": "1"' in page.text_content('#result-json-browser') and '"contract_version": "1"' in page.text_content('#result-json-server'), 'Raw JSON shows both readings.'
         page.click('#tab-server-text')
-        assert 'not been run' in page.text_content('#result-server-text')
+        assert 'SRV-9' in page.text_content('#result-server-text'), 'The copied server reading is shown in its own tab.'
         page.click('#tab-browser-text')
         page.click('#tab-original')
         page.wait_for_function("document.querySelectorAll('#upload-rows tr').length >= 3")
@@ -373,7 +376,7 @@ def browser_checks(base, temp):
 
         # If the server cannot read it either, the browser result stays and the reviewer can try again later.
         (temp / 'reader-mode').write_text('error')
-        page.set_input_files('#file-input', str(files / 'photo.png'))
+        page.set_input_files('#file-input', str(files / 'other-photo.png'))
         page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('Server re-read failed')", timeout=20000)
         assert page.is_visible('#result-server-read') and '0CR-77' in page.text_content('#result-browser-text')
         (temp / 'reader-mode').write_text('good')

@@ -1,8 +1,10 @@
 /**
- * Purpose: Team 2 upload page: uploads a document, reads its text in the browser (pdf.js for PDFs with a
- * text layer, Tesseract.js OCR for photos and scanned PDFs), sends only the raw text to the server,
- * and shows the server's draft extraction. When the browser's reading is unclear (or fails), it asks the server
- * for a second reading with its Python reader (RapidOCR); the server keeps whichever reading is better.
+ * Purpose: Team 2 upload page: uploads one or many documents, reads their text in the browser (pdf.js for PDFs with a
+ * text layer, Tesseract.js OCR for photos and scanned PDFs) or on the server (Word and text files, and on request),
+ * sends only the raw text to the server, and shows the server's draft extraction. When the browser's reading is
+ * unclear (or fails), it asks the server for a second reading with its Python reader (RapidOCR); the server keeps
+ * whichever reading is better. A PDF holding several bills can be split into one upload per bill. The review form
+ * (ingestion-review.js) takes over from there.
  *
  * @author    Team 2 (Ingestion)
  * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
@@ -14,7 +16,15 @@
     if (!app) return;
     const api = app.dataset.api;
     const maxBytes = Number(app.dataset.maxBytes);
-    const allowedTypes = ['application/pdf', 'image/png', 'image/jpeg'];
+    const batchMaxFiles = Number(app.dataset.batchMaxFiles) || 20;
+    const batchMaxBytes = Number(app.dataset.batchMaxBytes) || 26214400;
+    const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    /** Accepted types; Word and text files are read exactly on the server when they are uploaded. */
+    const TYPES = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', docx: DOCX, txt: 'text/plain' };
+    const SERVER_TEXT_TYPES = [DOCX, 'text/plain'];
+    const PAGE_BREAK = '\f';              // Between pages in a reading's text, so a PDF holding several bills can be split.
+    const LARGE_BATCH_FILES = 5;          // Above this (or LARGE_BATCH_BYTES), browser OCR gets slow: offer server reading.
+    const LARGE_BATCH_BYTES = 10485760;
     const MAX_PDF_PAGES = 20;
     const MIN_TEXT_CHARACTERS = 20; // Fewer non-space characters than this means "no real text layer".
     const MAX_TEXT_BYTES = 30000;
@@ -36,12 +46,16 @@
     const result = document.getElementById('result');
     const readButton = document.getElementById('result-read');
     const serverButton = document.getElementById('result-server-read');
+    const batch = document.getElementById('batch');
+    const batchRows = document.getElementById('batch-rows');
+    const batchChoice = document.getElementById('batch-choice');
     const serverReadAvailable = app.dataset.serverRead === '1';
     const SERVER_BUSY_RETRIES = 3;
     const SERVER_BUSY_WAIT_MS = 5000;
     let pdfjsPromise = null;
     let ocrWorkerPromise = null;
     let ocrProgress = () => {};
+    let busy = false;
 
     // ---- Small helpers -------------------------------------------------------
 
@@ -80,6 +94,28 @@
         return td;
     }
 
+    function button(label, onClick, secondary = true) {
+        const element = document.createElement('button');
+        element.type = 'button';
+        element.className = 'button button--small' + (secondary ? ' button--secondary' : '');
+        element.textContent = label;
+        element.addEventListener('click', onClick);
+        return element;
+    }
+
+    /** The accepted MIME type of a chosen file (browsers often leave .docx untyped), or null. */
+    function fileType(file) {
+        const extension = (file.name.split('.').pop() || '').toLowerCase();
+        if (TYPES[extension]) return TYPES[extension];
+        return Object.values(TYPES).includes(file.type) ? file.type : null; // the server checks the content either way
+    }
+
+    /** Text for display: page breaks become visible page markers. */
+    function displayText(text) {
+        const pages = String(text).split(PAGE_BREAK);
+        return pages.length < 2 ? String(text) : pages.map((page, index) => `── Page ${index + 1} ──\n${page}`).join('\n\n');
+    }
+
     async function requestJson(path, options = {}) {
         const headers = { Accept: 'application/json', ...(options.headers || {}) };
         if (options.method && options.method !== 'GET') headers['X-CSRF-Token'] = app.dataset.csrf;
@@ -91,7 +127,7 @@
 
     // ---- Upload with progress (fetch cannot report upload progress) ----------
 
-    function uploadFile(file) {
+    function uploadFile(file, onProgress) {
         return new Promise((resolve, reject) => {
             const body = new FormData();
             body.append('file', file);
@@ -104,7 +140,10 @@
             progress.hidden = false;
             bar.style.width = '0';
             xhr.upload.addEventListener('progress', (event) => {
-                if (event.lengthComputable) bar.style.width = Math.round((event.loaded / event.total) * 100) + '%';
+                if (!event.lengthComputable) return;
+                const percent = Math.round((event.loaded / event.total) * 100);
+                bar.style.width = percent + '%';
+                onProgress(percent);
             });
             xhr.addEventListener('load', () => {
                 bar.style.width = '100%';
@@ -171,7 +210,7 @@
                 page.cleanup();
             }
             return {
-                text: pages.join('\n\n').trim(),
+                text: pages.join(PAGE_BREAK).trim(),
                 truncatedPages: pdf.numPages > MAX_PDF_PAGES,
                 ms: Math.round(performance.now() - started),
             };
@@ -337,7 +376,7 @@
                 pages.push(await ocrCanvas(worker, canvas, number, count));
                 canvas.width = 0; // Release the page bitmap memory early.
             }
-            const text = pages.map((page) => page.text).join('\n\n').trim();
+            const text = pages.map((page) => page.text.trim()).join(PAGE_BREAK).trim();
             const scored = pages.filter((page) => page.confidence !== null && page.text);
             const letters = scored.reduce((sum, page) => sum + page.text.length, 0);
             return {
@@ -354,17 +393,33 @@
 
     // ---- Rendering --------------------------------------------------------------
 
-    let previewId = null;
+    let previewKey = null;
 
-    /** Shows the stored original inside the page: PDF pages drawn by pdf.js (works in every browser), or the image. */
+    /**
+     * Shows the stored original inside the page: PDF pages drawn by pdf.js (only a split bill's own pages), the image,
+     * or, for Word and text files that a browser cannot show, the text read from them.
+     */
     function showPreview(upload, documentUrl) {
-        if (previewId === upload.id) return; // Re-rendering the same upload must not redraw the preview.
-        previewId = upload.id;
+        const key = `${upload.id}:${upload.page_from}:${upload.page_to}`;
+        if (previewKey === key) return; // Re-rendering the same upload must not redraw the preview.
+        previewKey = key;
         const preview = document.getElementById('result-preview');
         preview.replaceChildren();
         selectTab('original');
         if (upload.mime_type === 'application/pdf') {
-            renderPdfPreview(preview, documentUrl, upload.id);
+            renderPdfPreview(preview, documentUrl, key, upload.page_from || 1, upload.page_to || null);
+            return;
+        }
+        if (SERVER_TEXT_TYPES.includes(upload.mime_type)) {
+            const note = document.createElement('p');
+            note.className = 'hint preview__status';
+            note.textContent = upload.mime_type === DOCX
+                ? 'A Word file cannot be shown here; this is its text as read by the server. "Open in new tab" downloads the original.'
+                : 'Text file, as uploaded:';
+            const text = document.createElement('pre');
+            text.className = 'raw-text preview__text';
+            text.textContent = upload.raw_text || '';
+            preview.append(note, text);
             return;
         }
         const image = document.createElement('img');
@@ -373,7 +428,7 @@
         preview.appendChild(image);
     }
 
-    async function renderPdfPreview(container, documentUrl, id) {
+    async function renderPdfPreview(container, documentUrl, key, firstPage, lastPage) {
         const status = document.createElement('p');
         status.className = 'hint preview__status';
         status.textContent = 'Loading preview…';
@@ -384,10 +439,10 @@
             const loadingTask = pdfjs.getDocument({ data: new Uint8Array(await response.arrayBuffer()), isEvalSupported: false });
             try {
                 const pdf = await loadingTask.promise;
-                const count = Math.min(pdf.numPages, MAX_PREVIEW_PAGES);
+                const last = Math.min(pdf.numPages, lastPage || pdf.numPages, firstPage + MAX_PREVIEW_PAGES - 1);
                 const cssWidth = Math.max(300, container.clientWidth - 24);
-                for (let number = 1; number <= count; number += 1) {
-                    if (previewId !== id) return; // The user opened another upload meanwhile.
+                for (let number = firstPage; number <= last; number += 1) {
+                    if (previewKey !== key) return; // The user opened another upload meanwhile.
                     const page = await pdf.getPage(number);
                     const scale = (cssWidth / page.getViewport({ scale: 1 }).width) * (window.devicePixelRatio || 1);
                     const viewport = page.getViewport({ scale });
@@ -396,6 +451,7 @@
                     canvas.height = Math.round(viewport.height);
                     canvas.setAttribute('role', 'img');
                     canvas.setAttribute('aria-label', `Page ${number} of the original document`);
+                    canvas.dataset.page = String(number);
                     const context = canvas.getContext('2d');
                     context.fillStyle = '#fff';
                     context.fillRect(0, 0, canvas.width, canvas.height);
@@ -403,7 +459,10 @@
                     page.cleanup();
                     container.insertBefore(canvas, status);
                 }
-                if (pdf.numPages > MAX_PREVIEW_PAGES) {
+                const wanted = (lastPage || pdf.numPages) - firstPage + 1;
+                if (lastPage || firstPage > 1) {
+                    status.textContent = `Pages ${firstPage}–${Math.min(lastPage || pdf.numPages, pdf.numPages)} of the original PDF (${pdf.numPages} pages).`;
+                } else if (wanted > MAX_PREVIEW_PAGES) {
                     status.textContent = `Showing the first ${MAX_PREVIEW_PAGES} of ${pdf.numPages} pages. Use "Open in new tab" for all of them.`;
                 } else {
                     status.remove();
@@ -416,17 +475,24 @@
         }
     }
 
+    const TABS = ['original', 'browser-text', 'server-text', 'json'];
     function selectTab(name) {
-        ['original', 'browser-text', 'server-text', 'json'].forEach((tab) => {
+        TABS.forEach((tab) => {
             const selected = tab === name;
             document.getElementById(`tab-${tab}`).setAttribute('aria-selected', String(selected));
             document.getElementById(`panel-${tab}`).hidden = !selected;
         });
     }
-    document.getElementById('tab-original').addEventListener('click', () => selectTab('original'));
-    document.getElementById('tab-browser-text').addEventListener('click', () => selectTab('browser-text'));
-    document.getElementById('tab-server-text').addEventListener('click', () => selectTab('server-text'));
-    document.getElementById('tab-json').addEventListener('click', () => selectTab('json'));
+    TABS.forEach((tab) => document.getElementById(`tab-${tab}`).addEventListener('click', () => selectTab(tab)));
+
+    async function openUpload(id) {
+        try {
+            renderUpload((await requestJson(`/uploads/${id}`)).upload);
+            result.scrollIntoView({ behavior: 'smooth' });
+        } catch (error) {
+            showMessage(error.message, 'error');
+        }
+    }
 
     function renderUpload(upload) {
         result.hidden = false;
@@ -434,12 +500,22 @@
         const documentUrl = `${api}/uploads/${upload.id}/document`;
         document.getElementById('result-document').href = documentUrl;
         showPreview(upload, documentUrl);
+        const serverText = SERVER_TEXT_TYPES.includes(upload.mime_type);
         // Only the uploader's page has the steps panel; non-uploaders cannot submit text anyway.
-        readButton.hidden = !(form && upload.status === 'UPLOADED');
+        readButton.hidden = !(form && upload.status === 'UPLOADED' && !serverText);
         readButton.onclick = () => retryRead(upload);
         const serverDone = upload.server_reading && !upload.server_reading.error;
-        serverButton.hidden = !(form && serverReadAvailable && ['UPLOADED', 'EXTRACTED'].includes(upload.status) && !serverDone);
+        serverButton.hidden = !(form && serverReadAvailable && !serverText && ['UPLOADED', 'EXTRACTED'].includes(upload.status) && !serverDone);
         serverButton.onclick = () => manualServerRead(upload);
+
+        const parent = document.getElementById('result-parent');
+        parent.hidden = upload.parent_upload_id == null;
+        parent.replaceChildren();
+        if (upload.parent_upload_id != null) {
+            parent.append(`One bill of upload #${upload.parent_upload_id}, pages ${upload.page_from}–${upload.page_to}. `,
+                button('Open the original', () => openUpload(upload.parent_upload_id)));
+        }
+        renderSplit(upload);
 
         const extraction = upload.extraction;
         document.getElementById('result-extractor').textContent = extraction
@@ -498,28 +574,119 @@
             issues.appendChild(item);
         }
 
+        const used = upload.server_reading && !upload.server_reading.error ? upload.reading_choice : null;
+        document.getElementById('tab-browser-text').textContent = serverText ? 'Text read' : 'Browser text' + (used === 'browser' ? ' (used)' : '');
+        document.getElementById('tab-server-text').textContent = 'Server text' + (used === 'server' ? ' (used)' : '');
+        document.getElementById('tab-server-text').hidden = serverText;
         document.getElementById('result-browser-text').textContent = upload.browser_text == null
             ? 'Browser reading has not been run for this upload yet.'
-            : (upload.browser_text || 'The browser reader returned no text.');
+            : (displayText(upload.browser_text) || 'The browser reader returned no text.');
         const serverReadError = upload.server_reading && upload.server_reading.error;
         document.getElementById('result-server-text').textContent = upload.server_text
-            ? upload.server_text
+            ? displayText(upload.server_text)
             : (serverReadError
                 ? `Server reading failed: ${serverReadError}`
                 : (upload.server_reading ? 'The server reader returned no text.' : 'Server reading has not been run for this upload yet.'));
-        document.getElementById('result-json').textContent = JSON.stringify(upload.extraction, null, 2);
+        // Both readings' full JSON, so they can be compared; the one in use is marked.
+        const browserJson = upload.browser_extraction !== undefined ? upload.browser_extraction : (upload.reading_choice === 'browser' ? upload.extraction : null);
+        const serverJson = upload.server_extraction !== undefined ? upload.server_extraction : (upload.reading_choice === 'server' ? upload.extraction : null);
+        document.getElementById('json-browser-title').textContent = (serverText ? 'Server reading of the file' : 'Browser reading') + (upload.reading_choice === 'browser' ? ' · used' : '');
+        document.getElementById('json-server-title').textContent = 'Server reading' + (upload.reading_choice === 'server' ? ' · used' : '');
+        document.getElementById('json-server-title').hidden = serverText;
+        document.getElementById('result-json-server').hidden = serverText;
+        document.getElementById('result-json-browser').textContent = browserJson ? JSON.stringify(browserJson, null, 2) : 'No values from this reading yet.';
+        document.getElementById('result-json-server').textContent = serverJson ? JSON.stringify(serverJson, null, 2)
+            : (serverReadError ? `Server reading failed: ${serverReadError}` : 'No server reading yet.');
         document.getElementById('result-read-info').textContent = readInfo(upload);
+
+        if (window.IngestionReview) {
+            window.IngestionReview.show(upload, { api, csrf: app.dataset.csrf, canEdit: app.dataset.canUpload === '1', onChange: afterReviewChange });
+        }
+    }
+
+    function afterReviewChange(upload) {
+        renderUpload(upload);
+        loadUploads();
+    }
+
+    /** The proposed split of a PDF holding several bills, or the bills it was split into. */
+    function renderSplit(upload) {
+        const panel = document.getElementById('split-panel');
+        const done = document.getElementById('split-done');
+        const proposal = upload.bill_split;
+        panel.hidden = !(proposal && form);
+        done.hidden = !(upload.split_into && upload.split_into.length);
+        if (!done.hidden) {
+            const list = document.getElementById('split-bills');
+            list.replaceChildren(...upload.split_into.map((id, index) => {
+                const item = document.createElement('li');
+                item.append(`Bill ${index + 1}: upload #${id} `, button('Open', () => openUpload(id)));
+                return item;
+            }));
+        }
+        if (panel.hidden) return;
+        document.getElementById('split-title').textContent = `${proposal.bills.length} bills found in this ${proposal.pages}-page PDF`;
+        const rows = document.getElementById('split-rows');
+        rows.replaceChildren(...proposal.bills.map((bill, index) => {
+            const row = document.createElement('tr');
+            cell(row, String(index + 1));
+            ['page_from', 'page_to'].forEach((field) => {
+                const td = document.createElement('td');
+                const pageInput = document.createElement('input');
+                pageInput.type = 'number';
+                pageInput.min = '1';
+                pageInput.max = String(proposal.pages);
+                pageInput.value = String(bill[field]);
+                pageInput.className = 'page-input';
+                pageInput.dataset.field = field;
+                pageInput.setAttribute('aria-label', `Bill ${index + 1} ${field === 'page_from' ? 'first' : 'last'} page`);
+                td.appendChild(pageInput);
+                row.appendChild(td);
+            });
+            cell(row, bill.invoice_number || '—');
+            cell(row, bill.vendor || '—');
+            cell(row, bill.total || '—');
+            return row;
+        }));
+        const splitButton = document.getElementById('split-button');
+        splitButton.textContent = `Split into ${proposal.bills.length} bills`;
+        splitButton.onclick = () => splitUpload(upload, proposal, rows);
+    }
+
+    async function splitUpload(upload, proposal, rows) {
+        const bills = [...rows.querySelectorAll('tr')].map((row) => ({
+            page_from: Number(row.querySelector('[data-field="page_from"]').value),
+            page_to: Number(row.querySelector('[data-field="page_to"]').value),
+        }));
+        const asProposed = bills.every((bill, index) => bill.page_from === proposal.bills[index].page_from && bill.page_to === proposal.bills[index].page_to);
+        const splitButton = document.getElementById('split-button');
+        splitButton.disabled = true;
+        try {
+            const data = await requestJson(`/uploads/${upload.id}/split`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(asProposed ? {} : { bills }),
+            });
+            showMessage(`Split #${upload.id} into ${data.bills.length} bills: ${data.bills.map((bill) => '#' + bill.id).join(', ')}. Review each one; the first is open below.`, 'success');
+            renderUpload(data.bills[0]);
+            loadUploads();
+        } catch (error) {
+            showMessage(error.message, 'error');
+        } finally {
+            splitButton.disabled = false;
+        }
     }
 
     function formatDuration(ms) {
         return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} s`;
     }
 
-    /** e.g. "Read by pdf.js in 0.42 s · 1,234 characters". */
     /** e.g. "Browser: OCR (Tesseract.js) in 3.20 s · 48% confidence" and "Server: OCR (RapidOCR) in 1.10 s · 93% · used". */
     function readInfo(upload) {
         const lines = [];
-        if (upload.text_source) {
+        if (upload.text_source === 'docx' || upload.text_source === 'text_file') {
+            lines.push(`Read exactly on the server (${upload.text_source === 'docx' ? 'Word file' : 'text file'})${upload.read_ms == null ? '' : ` in ${formatDuration(upload.read_ms)}`}`);
+        } else if (upload.text_source) {
             const tool = upload.text_source === 'ocr' ? 'OCR (Tesseract.js)' : 'pdf.js';
             const time = upload.read_ms == null ? 'reading time not recorded' : `in ${formatDuration(upload.read_ms)}`;
             const confidence = upload.ocr_confidence == null ? '' : ` · ${Math.round(upload.ocr_confidence)}% confidence`;
@@ -533,11 +700,16 @@
                 const tool = reading.source === 'ocr' ? 'OCR (RapidOCR)' : 'PDF text';
                 const time = reading.read_ms == null ? '' : ` in ${formatDuration(reading.read_ms)}`;
                 const confidence = reading.confidence == null ? '' : ` · ${Math.round(reading.confidence)}% confidence`;
-                lines.push(`Server: ${tool}${time}${confidence} · ${reading.used ? 'used' : 'not used (browser reading was better)'}`);
+                const reused = reading.reused ? ` · reused from an earlier upload of this file${reading.reused_from ? ` (#${reading.reused_from})` : ''}` : '';
+                lines.push(`Server: ${tool}${time}${confidence} · ${reading.used ? 'used' : 'not used (browser reading was better)'}${reused}`);
             }
         }
-        if (upload.raw_text) lines.push(`${upload.raw_text.length.toLocaleString()} characters shown`);
+        if (upload.raw_text) lines.push(`${upload.raw_text.replace(/\f/g, '').length.toLocaleString()} characters shown`);
         return lines.join('\n');
+    }
+
+    function typeLabel(mime) {
+        return { 'application/pdf': 'PDF', [DOCX]: 'Word', 'text/plain': 'Text' }[mime] || 'Image';
     }
 
     async function loadUploads() {
@@ -548,25 +720,16 @@
             data.uploads.forEach((upload) => {
                 const row = document.createElement('tr');
                 cell(row, String(upload.id));
-                cell(row, upload.original_filename);
-                cell(row, upload.mime_type === 'application/pdf' ? 'PDF' : 'Image');
-                cell(row, formatBytes(upload.size_bytes));
+                cell(row, upload.original_filename + (upload.parent_upload_id ? ` (from #${upload.parent_upload_id})` : ''));
+                cell(row, typeLabel(upload.mime_type));
+                cell(row, upload.parent_upload_id ? '—' : formatBytes(upload.size_bytes));
                 const status = cell(row, '');
                 const badge = document.createElement('span');
                 badge.className = 'status status--' + upload.status;
                 badge.textContent = upload.status;
                 status.appendChild(badge);
                 cell(row, upload.created_at || '');
-                const actions = cell(row, '');
-                const view = document.createElement('button');
-                view.type = 'button';
-                view.className = 'button button--secondary button--small';
-                view.textContent = 'View';
-                view.addEventListener('click', async () => {
-                    try { renderUpload((await requestJson(`/uploads/${upload.id}`)).upload); result.scrollIntoView({ behavior: 'smooth' }); }
-                    catch (error) { showMessage(error.message, 'error'); }
-                });
-                actions.appendChild(view);
+                cell(row, '').appendChild(button('View', () => openUpload(upload.id)));
                 rows.appendChild(row);
             });
             if (!data.uploads.length) {
@@ -585,11 +748,23 @@
     // ---- Main flow --------------------------------------------------------------
 
     /**
-     * Gets the document's text in the browser and sends only the text to the server for extraction:
-     * PDF text layer with pdf.js first; OCR for photos and for PDFs without a text layer (scans).
-     * If the browser cannot read it, or the result looks unclear, the server is asked for a second reading.
+     * Gets the document's text and the server's values for one stored upload:
+     * - Word and text files were already read on the server at upload: nothing to do.
+     * - mode "server": the server reads it (large batches).
+     * - otherwise in the browser: PDF text layer with pdf.js first; OCR for photos and PDFs without a text layer.
+     *   If the browser cannot read it, or the result looks unclear, the server is asked for a second reading.
      */
-    async function readAndExtract(upload, blob, notes) {
+    async function readAndExtract(upload, blob, notes, mode = 'browser') {
+        if (SERVER_TEXT_TYPES.includes(upload.mime_type)) {
+            setStep('read', 'done', 'Read text (on the server)');
+            setStep('extract', upload.status === 'EXTRACTED' ? 'done' : 'skipped');
+            return upload;
+        }
+        if (mode === 'server' && serverReadAvailable) {
+            setStep('read', 'skipped');
+            setStep('extract', 'skipped');
+            return serverRead(upload, notes);
+        }
         setStep('read', 'active');
         let read = null;
         let source = 'pdf_text';
@@ -644,9 +819,12 @@
             body: JSON.stringify({ text: limited.text, source, confidence, read_ms: read.ms }),
         })).upload;
         setStep('extract', extracted.status === 'EXTRACTED' ? 'done' : 'skipped');
-        if (extracted.needs_server_read && serverReadAvailable) {
+        if (extracted.needs_server_read && serverReadAvailable && !extracted.bill_split) {
             notes.push(`The browser reading looks unclear (${extracted.unclear_reasons.join(' ')}).`);
             return serverRead(extracted, notes);
+        }
+        if (extracted.bill_split) {
+            notes.push(`This PDF seems to hold ${extracted.bill_split.bills.length} bills; check the pages and split it below.`);
         }
         return extracted;
     }
@@ -658,7 +836,7 @@
     async function serverRead(upload, notes) {
         const step = steps.querySelector('[data-step="server"]');
         step.hidden = false;
-        setStep('server', 'active', 'Server re-read (can take a few seconds)');
+        setStep('server', 'active', 'Server reading (can take a few seconds)');
         for (let attempt = 0; ; attempt += 1) {
             const response = await fetch(`${api}/uploads/${upload.id}/server-read`, {
                 method: 'POST',
@@ -667,13 +845,13 @@
             });
             const data = await response.json().catch(() => null);
             if (response.status === 503 && data && data.retry && attempt < SERVER_BUSY_RETRIES) {
-                setStep('server', 'active', `Server re-read (server busy, retrying ${attempt + 1}/${SERVER_BUSY_RETRIES})`);
+                setStep('server', 'active', `Server reading (server busy, retrying ${attempt + 1}/${SERVER_BUSY_RETRIES})`);
                 await new Promise((resolve) => setTimeout(resolve, SERVER_BUSY_WAIT_MS));
                 continue;
             }
             if (!response.ok) {
                 setStep('server', 'skipped');
-                notes.push(`Server re-read was not possible: ${(data && data.error) || `HTTP ${response.status}`}`);
+                notes.push(`Server reading was not possible: ${(data && data.error) || `HTTP ${response.status}`}`);
                 return upload;
             }
             const updated = data.upload;
@@ -684,8 +862,9 @@
             } else {
                 setStep('server', 'done');
                 notes.push(reading.used
-                    ? `The server re-read it and its result is used${reading.confidence == null ? '' : ` (${Math.round(reading.confidence)}% confidence)`}.`
+                    ? `The server ${upload.text_source ? 're-read' : 'read'} it and its result is used${reading.confidence == null ? '' : ` (${Math.round(reading.confidence)}% confidence)`}.`
                     : 'The server re-read it, but the browser reading was better, so it was kept.');
+                if (updated.bill_split) notes.push(`This PDF seems to hold ${updated.bill_split.bills.length} bills; check the pages and split it below.`);
             }
             return updated;
         }
@@ -731,42 +910,128 @@
         }
     }
 
-    async function handleFile(file) {
-        if (!file) return;
-        showMessage('');
-        result.hidden = true;
-        progress.hidden = true;
-        // Quick checks for a friendly message; the server repeats them and decides.
-        if (!allowedTypes.includes(file.type)) { showMessage('Only PDF, PNG and JPEG files are accepted.', 'error'); return; }
-        if (file.size === 0) { showMessage('The file is empty.', 'error'); return; }
-        if (file.size > maxBytes) { showMessage(`The file is larger than ${formatBytes(maxBytes)}.`, 'error'); return; }
+    // ---- One or many files --------------------------------------------------------
 
-        resetSteps();
+    /** Checks a batch before anything is uploaded; returns the problems to show (the server checks again). */
+    function batchProblems(files) {
+        const problems = [];
+        if (files.length > batchMaxFiles) problems.push(`Choose at most ${batchMaxFiles} files at a time (you chose ${files.length}).`);
+        const total = files.reduce((sum, file) => sum + file.size, 0);
+        if (total > batchMaxBytes) problems.push(`The files add up to ${formatBytes(total)}; at most ${formatBytes(batchMaxBytes)} at a time.`);
+        files.forEach((file) => {
+            if (!fileType(file)) problems.push(`${file.name}: only PDF, PNG, JPEG, Word (.docx) and TXT files are accepted.`);
+            else if (file.size === 0) problems.push(`${file.name}: the file is empty.`);
+            else if (file.size > maxBytes) problems.push(`${file.name}: larger than ${formatBytes(maxBytes)}.`);
+        });
+        return problems;
+    }
+
+    /** Large batches: OCR in the browser gets slow, so offer server reading (when it is set up). */
+    function chooseMode(files) {
+        const needsReading = files.filter((file) => !SERVER_TEXT_TYPES.includes(fileType(file)));
+        const total = needsReading.reduce((sum, file) => sum + file.size, 0);
+        if (!serverReadAvailable || (needsReading.length <= LARGE_BATCH_FILES && total <= LARGE_BATCH_BYTES)) {
+            return Promise.resolve('browser');
+        }
+        document.getElementById('batch-choice-text').textContent = `${needsReading.length} files (${formatBytes(total)}) need reading. `
+            + 'Reading them all in this browser can be slow and use a lot of memory; the server can read them instead, one at a time.';
+        batchChoice.hidden = false;
+        return new Promise((resolve) => {
+            const finish = (mode) => {
+                batchChoice.hidden = true;
+                resolve(mode);
+            };
+            document.getElementById('batch-server').onclick = () => finish('server');
+            document.getElementById('batch-browser').onclick = () => finish('browser');
+            document.getElementById('batch-cancel').onclick = () => finish(null);
+        });
+    }
+
+    function batchRow(file) {
+        const row = document.createElement('tr');
+        cell(row, file.name);
+        cell(row, formatBytes(file.size));
+        const state = cell(row, 'Waiting', 'batch__state');
+        const actions = cell(row, '');
+        batchRows.appendChild(row);
+        return {
+            set(text, kind = '') {
+                state.textContent = text;
+                state.className = 'batch__state' + (kind ? ' is-' + kind : '');
+            },
+            view(upload) {
+                actions.replaceChildren(button('View', () => openUpload(upload.id)));
+            },
+        };
+    }
+
+    async function handleFiles(fileList) {
+        const files = [...fileList];
+        if (!files.length || busy) return;
+        showMessage('');
+        const problems = batchProblems(files);
+        if (problems.length) {
+            showMessage(problems.join(' '), 'error');
+            input.value = '';
+            return;
+        }
+        busy = true;
         dropZone.classList.add('is-busy');
         try {
-            setStep('upload', 'active');
-            const stored = await uploadFile(file);
-            let upload = stored.upload;
-            setStep('upload', 'done');
-            const notes = [];
-            if (stored.duplicate_of) notes.push(`This file was already uploaded as #${stored.duplicate_of}.`);
-
-            upload = await readAndExtract(upload, file, notes);
-            renderUpload(upload);
-            showMessage([`Uploaded #${upload.id}.`, ...notes].join(' '), upload.error ? 'error' : 'success');
-        } catch (error) {
-            steps.querySelectorAll('.is-active').forEach((item) => item.classList.remove('is-active'));
-            showMessage(error.message, 'error');
+            const mode = await chooseMode(files);
+            if (!mode) return;
+            result.hidden = true;
+            batchRows.replaceChildren();
+            batch.hidden = files.length < 2;
+            const rows = files.map(batchRow);
+            let last = null;
+            let failed = 0;
+            const allNotes = [];
+            for (const [index, file] of files.entries()) {
+                const row = rows[index];
+                try {
+                    const outcome = await processFile(file, row, mode);
+                    last = outcome.upload;
+                    allNotes.push(...(files.length > 1 ? outcome.notes.map((note) => `${file.name}: ${note}`) : outcome.notes));
+                } catch (error) {
+                    failed += 1;
+                    row.set(error.message, 'error');
+                    allNotes.push(files.length > 1 ? `${file.name}: ${error.message}` : error.message);
+                    steps.querySelectorAll('.is-active').forEach((item) => item.classList.remove('is-active'));
+                }
+            }
+            if (last) renderUpload(last);
+            const summary = files.length > 1
+                ? `${files.length - failed} of ${files.length} files uploaded${last ? `; #${last.id} is shown below, use View for the others` : ''}.`
+                : (last ? `Uploaded #${last.id}.` : '');
+            showMessage([summary, ...allNotes].filter(Boolean).join(' '), failed ? 'error' : (last && last.error ? 'error' : 'success'));
         } finally {
+            busy = false;
             dropZone.classList.remove('is-busy');
             input.value = '';
             loadUploads();
         }
     }
 
+    async function processFile(file, row, mode) {
+        resetSteps();
+        setStep('upload', 'active');
+        row.set('Uploading');
+        const stored = await uploadFile(file, (percent) => row.set(`Uploading ${percent}%`));
+        let upload = stored.upload;
+        setStep('upload', 'done');
+        const notes = [];
+        if (stored.duplicate_of) notes.push(`This file was already uploaded as #${stored.duplicate_of}.`);
+        row.set(mode === 'server' && !SERVER_TEXT_TYPES.includes(upload.mime_type) ? 'Reading on the server' : 'Reading');
+        upload = await readAndExtract(upload, file, notes, mode);
+        row.set(upload.bill_split ? `#${upload.id} · ${upload.bill_split.bills.length} bills found` : `#${upload.id} · ${upload.status}`, upload.error ? 'error' : 'done');
+        row.view(upload);
+        return { upload, notes };
+    }
+
     if (form) {
         form.addEventListener('submit', (event) => event.preventDefault());
-        input.addEventListener('change', () => handleFile(input.files[0]));
+        input.addEventListener('change', () => handleFiles(input.files));
         ['dragenter', 'dragover'].forEach((type) => dropZone.addEventListener(type, (event) => {
             event.preventDefault();
             dropZone.classList.add('is-dragging');
@@ -775,11 +1040,7 @@
             event.preventDefault();
             dropZone.classList.remove('is-dragging');
         }));
-        dropZone.addEventListener('drop', (event) => {
-            const files = event.dataTransfer.files;
-            if (files.length > 1) { showMessage('Drop one file at a time.', 'error'); return; }
-            handleFile(files[0]);
-        });
+        dropZone.addEventListener('drop', (event) => handleFiles(event.dataTransfer.files));
     }
     document.getElementById('refresh-uploads').addEventListener('click', loadUploads);
     loadUploads();

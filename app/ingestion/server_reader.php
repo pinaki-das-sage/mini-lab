@@ -58,9 +58,12 @@ final class ServerReader
     /**
      * Reads one stored file. Only one reading runs at a time on this web host; others wait up to the lock wait time.
      *
+     * Pages of a PDF are separated by a form feed (\f) in the text. $firstPage/$lastPage limit a PDF to a page range
+     * (one bill of a multi-bill PDF).
+     *
      * @return array{text: string, source: string, confidence: ?float, pages: int, read_ms: int, engine: string, warnings: list<string>}
      */
-    public function read(string $file, bool $forceOcr = false): array
+    public function read(string $file, bool $forceOcr = false, ?int $firstPage = null, ?int $lastPage = null): array
     {
         if (!$this->isAvailable()) {
             throw new ServerReaderUnavailableException('Server reading is not set up on this server (run tools/setup_reader.sh).');
@@ -79,7 +82,7 @@ final class ServerReader
                 usleep(250_000);
             }
             try {
-                return $this->run($file, $forceOcr);
+                return $this->run($file, $forceOcr, $firstPage, $lastPage);
             } finally {
                 flock($lock, LOCK_UN);
             }
@@ -88,11 +91,17 @@ final class ServerReader
         }
     }
 
-    private function run(string $file, bool $forceOcr): array
+    private function run(string $file, bool $forceOcr, ?int $firstPage, ?int $lastPage): array
     {
         $command = [$this->python, $this->script, $file];
         if ($forceOcr) {
             $command[] = '--force-ocr';
+        }
+        if ($firstPage !== null) {
+            array_push($command, '--first-page', (string) $firstPage);
+        }
+        if ($lastPage !== null) {
+            array_push($command, '--last-page', (string) $lastPage);
         }
         $environment = [
             'PATH' => '/usr/bin:/bin',

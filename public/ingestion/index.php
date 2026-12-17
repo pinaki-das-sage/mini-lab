@@ -24,11 +24,33 @@ if ($path !== '' || !intelliFlowCan($user, 'invoices', 'read')) {
     ]);
     exit;
 }
+$public = dirname(__DIR__);
+// Changes whenever a page file changes, so browsers fetch the new version instead of a cached one.
+$assetVersion = max(array_map(static fn (string $file) => (int) @filemtime($public . $file),
+    ['/assets/js/ingestion.js', '/assets/js/ingestion-review.js', '/assets/css/ingestion.css']));
+// Made-up invoices for trying the page (public/samples/ingestion); only files that exist are listed.
+$samples = array_values(array_filter([
+    ['file' => 'clear-invoice.pdf', 'label' => 'PDF with a text layer'],
+    ['file' => 'scanned-invoice.pdf', 'label' => 'scanned PDF (OCR)'],
+    ['file' => 'phone-photo.jpg', 'label' => 'phone photo'],
+    ['file' => 'low-quality-photo.jpg', 'label' => 'blurred, dim photo (server re-read)'],
+    ['file' => 'sideways-photo.png', 'label' => 'rotated photo'],
+    ['file' => 'three-bills.pdf', 'label' => 'one PDF holding three bills (split)'],
+    ['file' => 'word-invoice.docx', 'label' => 'Word file'],
+    ['file' => 'text-invoice.txt', 'label' => 'plain text'],
+    ['file' => 'french-invoice.pdf', 'label' => 'another language (French)'],
+], static fn (array $sample) => is_file($public . '/samples/ingestion/' . $sample['file'])));
+$batchMaxBytes = 26214400; // 25 MB per batch of files.
 intelliFlowRender('ingestion.tpl', [
     'title' => 'Ingestion',
     'user' => $user,
     'can_upload' => intelliFlowCan($user, 'invoices', 'create'),
     'max_bytes' => intelliFlowUploadMaxBytes(),
     'max_size_label' => InvoiceUploadService::formatBytes(intelliFlowUploadMaxBytes()),
+    'batch_max_files' => 20,
+    'batch_max_bytes' => $batchMaxBytes,
+    'batch_max_label' => InvoiceUploadService::formatBytes($batchMaxBytes),
     'server_read_available' => intelliFlowIngestionService()->serverReadAvailable(),
+    'samples' => $samples,
+    'asset_version' => $assetVersion,
 ]);

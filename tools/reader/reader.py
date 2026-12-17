@@ -27,6 +27,8 @@ from pathlib import Path
 MAX_SIDE = 4000            # cap image size: large enough for small print, bounded memory
 OCR_DPI = 300              # render scanned PDF pages at about 300 DPI
 DEFAULT_MAX_PAGES = 5
+MAX_TEXT_PAGES = 20      # A PDF text layer is read quickly, so up to 20 pages; OCR stays at max_pages (seconds per page).
+PAGE_BREAK = "\f"       # Between pages, so the web app can tell where each page (and each bill) starts.
 MIN_LETTERS = 20           # fewer readable characters than this means "no real text"
 RETRY_BELOW = 0.60         # first-pass confidence that triggers rotation trials
 TRIAL_SIDE = 1200          # rotation trials run on a small copy to stay quick
@@ -151,14 +153,14 @@ class Reader:
         text, confidence, tilt, _, _ = self._ocr(picture.rotate(-best_rotation, expand=True))
         return text, confidence, best_rotation, tilt
 
-    def read(self, path, force_ocr=False, max_pages=DEFAULT_MAX_PAGES):
+    def read(self, path, force_ocr=False, max_pages=DEFAULT_MAX_PAGES, first_page=1, last_page=None):
         path = Path(path)
         if not path.is_file():
             raise InputError(f"File not found: {path.name}")
         with path.open("rb") as handle:
             head = handle.read(8)
         if head.startswith(b"%PDF-"):
-            return self._read_pdf(path, force_ocr, max_pages)
+            return self._read_pdf(path, force_ocr, max_pages, first_page, last_page)
         if head.startswith(b"\x89PNG") or head.startswith(b"\xff\xd8\xff"):
             return self._read_image(path)
         raise InputError("Only PDF, PNG and JPEG files are supported.")
@@ -174,20 +176,28 @@ class Reader:
         text, confidence, rotation, tilt = self.ocr_picture(picture)
         return {"source": "ocr", "pages": 1, "text": text, "confidence": confidence, "rotations": [rotation], "tilt": [round(tilt, 1)]}
 
-    def _read_pdf(self, path, force_ocr, max_pages):
+    def _read_pdf(self, path, force_ocr, max_pages, first_page=1, last_page=None):
         import pypdfium2
         try:
             pdf = pypdfium2.PdfDocument(str(path))
         except Exception as error:  # damaged or password-protected
             raise InputError(f"The PDF could not be opened: {error}") from error
         try:
-            pages = [pdf[index] for index in range(min(len(pdf), max_pages))]
-            warnings = [f"Only the first {max_pages} of {len(pdf)} pages were read."] if len(pdf) > max_pages else []
+            start = first_page - 1
+            if start >= len(pdf):
+                raise InputError(f"The PDF has only {len(pdf)} pages.")
+            end = len(pdf) if last_page is None else min(len(pdf), last_page)  # last page to read, 1-based
             if not force_ocr:
-                layer = "\n\n".join(page.get_textpage().get_text_range() for page in pages).strip()
+                last = min(end, start + max(max_pages, MAX_TEXT_PAGES))
+                layer_pages = [pdf[index] for index in range(start, last)]
+                layer = PAGE_BREAK.join(page.get_textpage().get_text_range().strip() for page in layer_pages).strip()
                 if len("".join(layer.split())) >= MIN_LETTERS:
-                    return {"source": "pdf_text", "pages": len(pages), "text": layer, "confidence": None,
-                            "rotations": [0] * len(pages), "tilt": [0] * len(pages), "warnings": warnings}
+                    warnings = [f"Only pages {first_page}-{last} of {len(pdf)} were read."] if last < end else []
+                    return {"source": "pdf_text", "pages": len(layer_pages), "text": layer, "confidence": None,
+                            "rotations": [0] * len(layer_pages), "tilt": [0] * len(layer_pages), "warnings": warnings}
+            last = min(end, start + max_pages)
+            pages = [pdf[index] for index in range(start, last)]
+            warnings = [f"Only pages {first_page}-{last} of {len(pdf)} were read."] if last < end else []
             texts, weights, rotations, tilts = [], [], [], []
             for page in pages:
                 width, height = page.get_size()
@@ -199,7 +209,7 @@ class Reader:
                 tilts.append(round(tilt, 1))
             letters = sum(length for _, length in weights)
             confidence = sum(score * length for score, length in weights) / letters if letters else 0.0
-            return {"source": "ocr", "pages": len(pages), "text": "\n\n".join(texts).strip(), "confidence": confidence,
+            return {"source": "ocr", "pages": len(pages), "text": PAGE_BREAK.join(text.strip() for text in texts).strip(), "confidence": confidence,
                     "rotations": rotations, "tilt": tilts, "warnings": warnings}
         finally:
             pdf.close()
@@ -251,6 +261,8 @@ def main(argv=None):
     parser.add_argument("file", nargs="?")
     parser.add_argument("--force-ocr", action="store_true", help="OCR rendered PDF pages even if the PDF has a text layer")
     parser.add_argument("--max-pages", type=int, default=DEFAULT_MAX_PAGES)
+    parser.add_argument("--first-page", type=int, default=1, help="first PDF page to read (1 = first), e.g. one bill of a multi-bill PDF")
+    parser.add_argument("--last-page", type=int, default=None, help="last PDF page to read (default: the end)")
     parser.add_argument("--self-check", action="store_true", help="check that PDF rendering and OCR work on this machine")
     args = parser.parse_args(argv)
     started = time.time()
@@ -265,7 +277,9 @@ def main(argv=None):
             raise InputError("Give a file to read, or --self-check.")
         if not 1 <= args.max_pages <= 20:
             raise InputError("--max-pages must be from 1 to 20.")
-        print(json.dumps(finish(reader.read(args.file, args.force_ocr, args.max_pages), started)))
+        if not 1 <= args.first_page <= 9999 or (args.last_page is not None and not args.first_page <= args.last_page <= 9999):
+            raise InputError("Pages must be from 1 to 9999, with --last-page not before --first-page.")
+        print(json.dumps(finish(reader.read(args.file, args.force_ocr, args.max_pages, args.first_page, args.last_page), started)))
         return 0
     except InputError as error:
         print(json.dumps({"ok": False, "error": str(error)}))

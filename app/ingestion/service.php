@@ -11,6 +11,7 @@ require_once dirname(__DIR__) . '/common/auth/permissions.php';
 require_once __DIR__ . '/contract.php';
 require_once __DIR__ . '/extractor.php';
 require_once __DIR__ . '/server_reader.php';
+require_once __DIR__ . '/docx_reader.php';
 
 /** A problem the user can fix; the message is safe to show. */
 final class IngestionValidationException extends RuntimeException {}
@@ -22,7 +23,15 @@ final class IngestionForbiddenException extends RuntimeException {}
 final class InvoiceUploadService
 {
     /** Detected MIME type => stored file extension. Must match CK_INVOICE_UPLOADS_MIME. */
-    public const MIME_EXTENSIONS = ['application/pdf' => 'pdf', 'image/png' => 'png', 'image/jpeg' => 'jpg'];
+    public const MIME_EXTENSIONS = ['application/pdf' => 'pdf', 'image/png' => 'png', 'image/jpeg' => 'jpg', 'text/plain' => 'txt',
+                                    DocxReader::MIME => 'docx'];
+    /** Files whose text the server reads exactly at upload (no OCR, nothing read in the browser) => their text source. */
+    public const SERVER_TEXT_TYPES = ['text/plain' => 'text_file', DocxReader::MIME => 'docx'];
+    /** Separates pages in a reading's text, so a PDF holding several bills can be split by page. */
+    public const PAGE_BREAK = "\f";
+    /** Most bills one PDF can be split into. */
+    public const MAX_SPLIT_BILLS = 50;
+    private const ACCEPTED = 'Only PDF, PNG, JPEG, Word (.docx) and TXT files are accepted.';
     /** PL/SQL string binds hold at most 32,767 bytes; stay below that for CLOB writes. */
     public const MAX_TEXT_BYTES = 30000;
     public const MAX_EXTRACTION_BYTES = 32000;
@@ -34,7 +43,8 @@ final class InvoiceUploadService
 
     private const COLUMNS = 'UPLOAD_ID, COMPANY_ID, UPLOADED_BY, ORIGINAL_FILENAME, STORED_FILENAME, MIME_TYPE, '
         . 'FILE_SIZE_BYTES, FILE_SHA256, STATUS, TEXT_SOURCE, OCR_CONFIDENCE, READ_DURATION_MS, EXTRACTION_JSON, ERROR_MESSAGE, '
-        . 'SERVER_SOURCE, SERVER_CONFIDENCE, SERVER_READ_MS, SERVER_EXTRACTION_JSON, SERVER_ERROR, READING_CHOICE, '
+        . 'SERVER_SOURCE, SERVER_CONFIDENCE, SERVER_READ_MS, SERVER_EXTRACTION_JSON, SERVER_ERROR, SERVER_REUSED_FROM, READING_CHOICE, '
+        . 'PARENT_UPLOAD_ID, PAGE_FROM, PAGE_TO, '
         . "TO_CHAR(SERVER_READ_AT, 'YYYY-MM-DD HH24:MI:SS') AS SERVER_READ_AT, "
         . "INVOICE_ID, TO_CHAR(CREATED_AT, 'YYYY-MM-DD HH24:MI:SS') AS CREATED_AT";
 
@@ -81,10 +91,48 @@ final class InvoiceUploadService
             throw new IngestionValidationException('The file is larger than ' . self::formatBytes($this->maxBytes) . '.');
         }
         $mime = (new finfo(FILEINFO_MIME_TYPE))->file($tmpPath);
-        if (!is_string($mime) || !isset(self::MIME_EXTENSIONS[$mime])) {
-            throw new IngestionValidationException('Only PDF, PNG and JPEG files are accepted.');
+        $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
+        // Some systems report a .docx as a plain ZIP; it counts as Word only if it really holds a Word document.
+        if ($extension === 'docx' && in_array($mime, [DocxReader::MIME, 'application/zip', 'application/octet-stream'], true)) {
+            $mime = DocxReader::isDocx((string) file_get_contents($tmpPath)) ? DocxReader::MIME : 'invalid';
         }
-        if ($mime !== 'application/pdf') {
+        if (!is_string($mime) || !isset(self::MIME_EXTENSIONS[$mime])) {
+            throw new IngestionValidationException(self::ACCEPTED);
+        }
+        // Text and Word files only with their own extension: a renamed .pdf/.jpg that is really text is a mistake.
+        if (isset(self::SERVER_TEXT_TYPES[$mime]) && $extension !== self::MIME_EXTENSIONS[$mime]) {
+            throw new IngestionValidationException(self::ACCEPTED);
+        }
+        $plainText = null;
+        if ($mime === DocxReader::MIME) {
+            try {
+                $plainText = self::cleanText(DocxReader::text((string) file_get_contents($tmpPath)));
+            } catch (DocxReadException $exception) {
+                throw new IngestionValidationException($exception->getMessage());
+            }
+            if ($plainText === '') {
+                throw new IngestionValidationException('The Word file has no text.');
+            }
+            if (strlen($plainText) > self::MAX_TEXT_BYTES) {
+                throw new IngestionValidationException('The Word file has more than ' . self::MAX_TEXT_BYTES . ' bytes of text; upload one invoice per file.');
+            }
+        } elseif ($mime === 'text/plain') {
+            // A text file is read exactly on the server; it must fit the stored-text limit and be UTF-8.
+            if ($size > self::MAX_TEXT_BYTES) {
+                throw new IngestionValidationException('Text files can be at most ' . self::formatBytes(self::MAX_TEXT_BYTES) . '.');
+            }
+            $plainText = (string) file_get_contents($tmpPath);
+            if (str_starts_with($plainText, "\xEF\xBB\xBF")) {
+                $plainText = substr($plainText, 3);
+            }
+            if (!mb_check_encoding($plainText, 'UTF-8')) {
+                throw new IngestionValidationException('The text file must be saved as UTF-8.');
+            }
+            $plainText = self::cleanText($plainText);
+            if ($plainText === '') {
+                throw new IngestionValidationException('The text file has no text.');
+            }
+        } elseif ($mime !== 'application/pdf') {
             $image = @getimagesize($tmpPath);
             if ($image === false || $image['mime'] !== $mime || $image[0] < 1 || $image[1] < 1) {
                 throw new IngestionValidationException('The image file is damaged or not a real PNG/JPEG.');
@@ -119,7 +167,17 @@ final class InvoiceUploadService
             throw $error;
         }
 
-        return ['upload' => $this->get((int) $row['UPLOAD_ID'], $user), 'duplicate_of' => $duplicate];
+        $id = (int) $row['UPLOAD_ID'];
+        if ($plainText !== null) {
+            // Nothing to read in the browser: extract straight away.
+            $started = hrtime(true);
+            $this->recordText($id, $user, $plainText, self::SERVER_TEXT_TYPES[$mime], null, null, $started);
+        } else {
+            // The same file was read on the server before: copy that reading instead of running OCR again.
+            $this->reuseServerReading($id, $user, $sha256);
+        }
+
+        return ['upload' => $this->get($id, $user, $plainText !== null), 'duplicate_of' => $duplicate];
     }
 
     /** Latest uploads: all for admins, only the user's own otherwise. */
@@ -131,7 +189,7 @@ final class InvoiceUploadService
             ? $this->db->select('SELECT ' . self::COLUMNS . ' FROM INVOICE_UPLOADS' . $order)
             : $this->db->select('SELECT ' . self::COLUMNS . ' FROM INVOICE_UPLOADS WHERE UPLOADED_BY = :user_id' . $order, ['user_id' => (int) $user['id']]);
 
-        return array_map(fn (array $row) => $this->mapRow($row), $rows);
+        return array_map(fn (array $row) => $this->mapRow($row, self::isAdmin($user)), $rows);
     }
 
     public function get(int $id, array $user, bool $withText = false): array
@@ -141,7 +199,7 @@ final class InvoiceUploadService
         $row = $this->db->selectOne('SELECT ' . $columns . ' FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id', ['id' => $id]);
         $this->requireVisible($row, $user);
 
-        return $this->mapRow($row);
+        return $this->mapRow($row, self::isAdmin($user));
     }
 
     /**
@@ -156,8 +214,7 @@ final class InvoiceUploadService
         if (!is_string($text) || !mb_check_encoding($text, 'UTF-8')) {
             throw new IngestionValidationException('Provide the document text as a UTF-8 string.');
         }
-        // Keep line breaks and tabs; drop other control characters that can break storage and display.
-        $text = trim((string) preg_replace('/[^\P{Cc}\n\t]/u', '', str_replace(["\r\n", "\r"], "\n", $text)));
+        $text = self::cleanText($text);
         if ($text === '') {
             throw new IngestionValidationException('No text was found in the document.');
         }
@@ -178,16 +235,35 @@ final class InvoiceUploadService
             throw new IngestionValidationException('read_ms must be a whole number of milliseconds from 0 to ' . self::MAX_READ_MS . ', or null.');
         }
 
+        $this->recordText($id, $user, $text, $source, $confidence, $readMs);
+
+        return $this->get($id, $user, true);
+    }
+
+    /**
+     * Saves a reading of the document's text (browser pdf.js/OCR, or a .txt file read on the server), runs the
+     * extractor and decides again whether this reading or an earlier server reading is the one to use.
+     *
+     * @param ?int $started hrtime() when the server started reading a text file, to record its reading time.
+     */
+    private function recordText(int $id, array $user, string $text, string $source, $confidence, ?int $readMs, ?int $started = null): void
+    {
         $this->db->beginTransaction();
         try {
-            $row = $this->db->selectOne('SELECT UPLOAD_ID, UPLOADED_BY, STATUS, SERVER_EXTRACTION_JSON, SERVER_CONFIDENCE, SERVER_SOURCE '
+            $row = $this->db->selectOne('SELECT UPLOAD_ID, UPLOADED_BY, STATUS, MIME_TYPE, SERVER_EXTRACTION_JSON, SERVER_CONFIDENCE, SERVER_SOURCE '
                 . 'FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id FOR UPDATE', ['id' => $id]);
             $this->requireVisible($row, $user);
             if (!in_array($row['STATUS'], ['UPLOADED', 'EXTRACTED'], true)) {
                 throw new IngestionValidationException('This upload is ' . strtolower($row['STATUS']) . ' and can no longer change.');
             }
+            if (isset(self::SERVER_TEXT_TYPES[$row['MIME_TYPE']]) && $source !== self::SERVER_TEXT_TYPES[$row['MIME_TYPE']]) {
+                throw new IngestionValidationException('Text and Word files are read on the server exactly; there is nothing to read in the browser.');
+            }
 
             [$extractionJson, $error] = $this->runExtractor($text, $confidence);
+            if ($started !== null) {
+                $readMs = intdiv(hrtime(true) - $started, 1_000_000);
+            }
             // A new browser reading is compared again with any earlier server reading.
             $serverExtraction = self::decodeJson($row['SERVER_EXTRACTION_JSON']);
             $choice = ReadingQuality::serverIsBetter(
@@ -221,8 +297,6 @@ SQL, [
             $this->db->rollback();
             throw $exception;
         }
-
-        return $this->get($id, $user, true);
     }
 
     /**
@@ -233,13 +307,23 @@ SQL, [
      * @throws ServerReaderUnavailableException When the reader is not installed (API: 503).
      * @throws ServerReaderBusyException When another server reading is still running (API: 503, retry).
      */
-    public function serverRead(int $id, array $user): array
+    public function serverRead(int $id, array $user, bool $fresh = false): array
     {
         $this->requirePermission($user, 'create');
-        $row = $this->db->selectOne('SELECT UPLOAD_ID, UPLOADED_BY, STATUS, MIME_TYPE, STORED_FILENAME, TEXT_SOURCE FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id', ['id' => $id]);
+        $row = $this->db->selectOne('SELECT u.UPLOAD_ID, u.UPLOADED_BY, u.STATUS, u.MIME_TYPE, u.TEXT_SOURCE, u.FILE_SHA256, u.PAGE_FROM, u.PAGE_TO, '
+            . 'u.PARENT_UPLOAD_ID, COALESCE(u.STORED_FILENAME, p.STORED_FILENAME) AS STORED_FILENAME '
+            . 'FROM INVOICE_UPLOADS u LEFT JOIN INVOICE_UPLOADS p ON p.UPLOAD_ID = u.PARENT_UPLOAD_ID WHERE u.UPLOAD_ID = :id', ['id' => $id]);
         $this->requireVisible($row, $user);
         if (!in_array($row['STATUS'], ['UPLOADED', 'EXTRACTED'], true)) {
             throw new IngestionValidationException('This upload is ' . strtolower($row['STATUS']) . ' and can no longer change.');
+        }
+        if (isset(self::SERVER_TEXT_TYPES[$row['MIME_TYPE']])) {
+            throw new IngestionValidationException('Text and Word files are read exactly; a server reading is not needed.');
+        }
+        // An earlier server reading of the identical file is reused unless a fresh reading is asked for. A bill split
+        // from a PDF shares the PDF's hash but only some of its pages, so it is always read itself.
+        if (!$fresh && $row['PARENT_UPLOAD_ID'] === null && $this->reuseServerReading($id, $user, trim((string) $row['FILE_SHA256']))) {
+            return $this->get($id, $user, true);
         }
         if ($this->serverReader === null) {
             throw new ServerReaderUnavailableException('Server reading is not set up on this server.');
@@ -251,7 +335,12 @@ SQL, [
         $reading = null;
         $error = null;
         try {
-            $reading = $this->serverReader->read($this->storagePath($row['STORED_FILENAME']), $forceOcr);
+            $reading = $this->serverReader->read(
+                $this->storagePath($row['STORED_FILENAME']),
+                $forceOcr,
+                $row['PAGE_FROM'] === null ? null : (int) $row['PAGE_FROM'],
+                $row['PAGE_TO'] === null ? null : (int) $row['PAGE_TO']
+            );
         } catch (ServerReaderFailedException $exception) {
             $error = $exception->getMessage();
         }
@@ -259,7 +348,7 @@ SQL, [
         $text = null;
         $extractionJson = null;
         if ($reading !== null) {
-            $text = trim((string) preg_replace('/[^\P{Cc}\n\t]/u', '', str_replace(["\r\n", "\r"], "\n", $reading['text'])));
+            $text = self::cleanText($reading['text']);
             if (strlen($text) > self::MAX_TEXT_BYTES) {
                 $text = mb_strcut($text, 0, self::MAX_TEXT_BYTES, 'UTF-8');
             }
@@ -270,6 +359,44 @@ SQL, [
             }
         }
 
+        $this->saveServerReading($id, $user, $reading, $text, $extractionJson, $error, null);
+
+        return $this->get($id, $user, true);
+    }
+
+    /**
+     * Copies the latest successful server reading of an identical file (same SHA-256) to this upload, so the same
+     * document is never OCRed twice. The text is parsed again, so parser improvements still apply.
+     *
+     * @return bool True when a reading was found and copied.
+     */
+    private function reuseServerReading(int $id, array $user, string $sha256): bool
+    {
+        $earlier = $this->db->selectOne(
+            'SELECT UPLOAD_ID, SERVER_SOURCE, SERVER_TEXT, SERVER_CONFIDENCE, SERVER_READ_MS FROM INVOICE_UPLOADS '
+            . 'WHERE FILE_SHA256 = :sha256 AND UPLOAD_ID <> :id AND PARENT_UPLOAD_ID IS NULL AND SERVER_READ_AT IS NOT NULL AND SERVER_ERROR IS NULL '
+            . 'AND SERVER_TEXT IS NOT NULL ORDER BY SERVER_READ_AT DESC, UPLOAD_ID DESC FETCH FIRST 1 ROWS ONLY',
+            ['sha256' => $sha256, 'id' => $id]
+        );
+        if ($earlier === null) {
+            return false;
+        }
+        $text = (string) $earlier['SERVER_TEXT'];
+        $confidence = $earlier['SERVER_CONFIDENCE'] === null ? null : (float) $earlier['SERVER_CONFIDENCE'];
+        [$extractionJson, $error] = $this->runExtractor($text, $confidence);
+        $reading = [
+            'source' => $earlier['SERVER_SOURCE'],
+            'confidence' => $confidence,
+            'read_ms' => $earlier['SERVER_READ_MS'] === null ? null : (int) $earlier['SERVER_READ_MS'],
+        ];
+        $this->saveServerReading($id, $user, $reading, $text, $extractionJson, $error, (int) $earlier['UPLOAD_ID']);
+
+        return true;
+    }
+
+    /** Stores a server reading (new or reused) and chooses again between it and the browser's reading. */
+    private function saveServerReading(int $id, array $user, ?array $reading, ?string $text, ?string $extractionJson, ?string $error, ?int $reusedFrom): void
+    {
         $this->db->beginTransaction();
         try {
             $current = $this->db->selectOne('SELECT UPLOAD_ID, UPLOADED_BY, STATUS, EXTRACTION_JSON, OCR_CONFIDENCE, TEXT_SOURCE, ERROR_MESSAGE '
@@ -290,7 +417,7 @@ BEGIN
     UPDATE INVOICE_UPLOADS
        SET SERVER_SOURCE = :source, SERVER_TEXT = :server_text, SERVER_CONFIDENCE = :confidence_hundredths / 100.0,
            SERVER_READ_MS = :read_ms, SERVER_EXTRACTION_JSON = :extraction, SERVER_ERROR = :error_message,
-           SERVER_READ_AT = SYSTIMESTAMP, READING_CHOICE = :choice, STATUS = :status, ERROR_MESSAGE = :browser_error,
+           SERVER_REUSED_FROM = :reused_from, SERVER_READ_AT = SYSTIMESTAMP, READING_CHOICE = :choice, STATUS = :status, ERROR_MESSAGE = :browser_error,
            UPDATED_AT = SYSTIMESTAMP
      WHERE UPLOAD_ID = :id;
 END;
@@ -305,6 +432,7 @@ SQL, [
                 'status' => $useServer ? 'EXTRACTED' : $current['STATUS'],
                 // A browser extraction error no longer applies once the server's reading is used.
                 'browser_error' => $useServer ? null : $current['ERROR_MESSAGE'],
+                'reused_from' => $reusedFrom,
                 'id' => $id,
             ]);
             $this->db->commit();
@@ -313,7 +441,165 @@ SQL, [
             throw $exception;
         }
 
-        return $this->get($id, $user, true);
+    }
+
+    /**
+     * Where a multi-bill PDF divides: a page with a different invoice number from the bill before it starts a new
+     * bill; pages without a number (continuations, terms) stay with the bill before; leading pages without a number
+     * (a cover page) join the first bill.
+     *
+     * @return ?array{pages: int, bills: list<array{page_from: int, page_to: int, invoice_number: ?string, vendor: ?string, total: ?string}>}
+     *     Null when the text has one page or only one bill was found.
+     */
+    public function splitProposal(string $text): ?array
+    {
+        $pages = explode(self::PAGE_BREAK, $text);
+        if (count($pages) < 2) {
+            return null;
+        }
+        $groups = [];
+        foreach ($pages as $index => $page) {
+            $number = $this->pageInvoiceNumber($page);
+            $last = count($groups) - 1;
+            if ($last >= 0 && ($number === null || $number === $groups[$last]['number'] || $groups[$last]['number'] === null)) {
+                $groups[$last]['to'] = $index + 1;
+                $groups[$last]['number'] ??= $number;
+                continue;
+            }
+            $groups[] = ['from' => $index + 1, 'to' => $index + 1, 'number' => $number];
+        }
+        if (count($groups) < 2) {
+            return null;
+        }
+        $bills = [];
+        foreach (array_slice($groups, 0, self::MAX_SPLIT_BILLS) as $group) {
+            $values = $this->quickExtract(implode("\n", array_slice($pages, $group['from'] - 1, $group['to'] - $group['from'] + 1)));
+            $bills[] = ['page_from' => $group['from'], 'page_to' => $group['to'], 'invoice_number' => $group['number'],
+                        'vendor' => $values['vendor']['name'] ?? null, 'total' => $values['total'] ?? null];
+        }
+        return ['pages' => count($pages), 'bills' => $bills];
+    }
+
+    /**
+     * Divides a PDF holding several bills into one upload per bill (by page ranges; the proposed split when none are
+     * given). Each bill gets its pages' text and its own extraction, and is reviewed and confirmed on its own; the
+     * original becomes SPLIT and stays stored once.
+     *
+     * @param array<string, mixed> $input Optional JSON body: {"bills": [{"page_from": 1, "page_to": 2}, …]}.
+     * @return array{upload: array<string, mixed>, bills: list<array<string, mixed>>}
+     */
+    public function split(int $id, array $user, array $input = []): array
+    {
+        $this->requirePermission($user, 'create');
+        $this->db->beginTransaction();
+        try {
+            $row = $this->db->selectOne(
+                'SELECT UPLOAD_ID, UPLOADED_BY, STATUS, MIME_TYPE, ORIGINAL_FILENAME, FILE_SIZE_BYTES, FILE_SHA256, PARENT_UPLOAD_ID, '
+                . 'READING_CHOICE, TEXT_SOURCE, OCR_CONFIDENCE, RAW_TEXT, SERVER_SOURCE, SERVER_CONFIDENCE, SERVER_TEXT, SERVER_EXTRACTION_JSON '
+                . 'FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id FOR UPDATE',
+                ['id' => $id]
+            );
+            $this->requireVisible($row, $user);
+            if ($row['MIME_TYPE'] !== 'application/pdf' || $row['PARENT_UPLOAD_ID'] !== null) {
+                throw new IngestionValidationException('Only an original PDF can be split into bills.');
+            }
+            if (!in_array($row['STATUS'], ['UPLOADED', 'EXTRACTED'], true)) {
+                throw new IngestionValidationException('This upload is ' . strtolower($row['STATUS']) . ' and can no longer be split.');
+            }
+            $useServer = $row['READING_CHOICE'] === 'server' && $row['SERVER_EXTRACTION_JSON'] !== null;
+            $text = (string) ($useServer ? $row['SERVER_TEXT'] : $row['RAW_TEXT']);
+            $source = $useServer ? $row['SERVER_SOURCE'] : $row['TEXT_SOURCE'];
+            $confidence = $useServer ? $row['SERVER_CONFIDENCE'] : $row['OCR_CONFIDENCE'];
+            $pages = explode(self::PAGE_BREAK, $text);
+            if ($text === '' || count($pages) < 2) {
+                throw new IngestionValidationException('Read the document first: its text must have at least two pages to split.');
+            }
+            $ranges = $this->splitRanges($input['bills'] ?? null, $text, count($pages));
+
+            $baseName = (string) preg_replace('/\.pdf$/i', '', (string) $row['ORIGINAL_FILENAME']);
+            foreach ($ranges as [$from, $to]) {
+                $billText = implode(self::PAGE_BREAK, array_slice($pages, $from - 1, $to - $from + 1));
+                [$extractionJson, $error] = $this->runExtractor($billText, $confidence === null ? null : (float) $confidence);
+                $label = $from === $to ? "page $from" : "pages $from-$to";
+                $this->db->execute(<<<'SQL'
+BEGIN
+    INSERT INTO INVOICE_UPLOADS (UPLOAD_ID, UPLOADED_BY, ORIGINAL_FILENAME, STORED_FILENAME, MIME_TYPE, FILE_SIZE_BYTES,
+                                 FILE_SHA256, STATUS, TEXT_SOURCE, RAW_TEXT, OCR_CONFIDENCE, EXTRACTION_JSON, ERROR_MESSAGE,
+                                 READING_CHOICE, PARENT_UPLOAD_ID, PAGE_FROM, PAGE_TO)
+    VALUES (INVOICE_UPLOADS_SEQ.NEXTVAL, :uploaded_by, :name, NULL, 'application/pdf', :size_bytes, :sha256, :status,
+            :source, :raw_text, :confidence_hundredths / 100.0, :extraction, :error_message, 'browser', :parent, :page_from, :page_to);
+END;
+SQL, [
+                    'uploaded_by' => $row['UPLOADED_BY'] === null ? null : (int) $row['UPLOADED_BY'],
+                    'name' => mb_substr($baseName, 0, 230) . " ($label).pdf",
+                    'size_bytes' => (int) $row['FILE_SIZE_BYTES'],
+                    'sha256' => trim((string) $row['FILE_SHA256']),
+                    'status' => $error === null ? 'EXTRACTED' : 'UPLOADED',
+                    'source' => $source,
+                    'raw_text' => $billText,
+                    'confidence_hundredths' => $confidence === null ? null : (int) round((float) $confidence * 100),
+                    'extraction' => $extractionJson,
+                    'error_message' => $error,
+                    'parent' => $id,
+                    'page_from' => $from,
+                    'page_to' => $to,
+                ]);
+            }
+            $this->db->execute("UPDATE INVOICE_UPLOADS SET STATUS = 'SPLIT', UPDATED_AT = SYSTIMESTAMP WHERE UPLOAD_ID = :id", ['id' => $id]);
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            $this->db->rollback();
+            throw $exception;
+        }
+
+        $bills = array_map(fn (array $bill) => $this->get((int) $bill['UPLOAD_ID'], $user, true),
+            $this->db->select('SELECT UPLOAD_ID FROM INVOICE_UPLOADS WHERE PARENT_UPLOAD_ID = :id ORDER BY PAGE_FROM', ['id' => $id]));
+        return ['upload' => $this->get($id, $user, true), 'bills' => $bills];
+    }
+
+    /** @return list<array{0: int, 1: int}> Page ranges, checked: ascending, not overlapping, at least two. */
+    private function splitRanges($requested, string $text, int $pageCount): array
+    {
+        if ($requested === null) {
+            $proposal = $this->splitProposal($text);
+            if ($proposal === null) {
+                throw new IngestionValidationException('No separate bills were found in this PDF; send the page ranges to split it.');
+            }
+            return array_map(static fn (array $bill) => [$bill['page_from'], $bill['page_to']], $proposal['bills']);
+        }
+        if (!is_array($requested) || !array_is_list($requested) || count($requested) < 2 || count($requested) > self::MAX_SPLIT_BILLS) {
+            throw new IngestionValidationException('Give 2 to ' . self::MAX_SPLIT_BILLS . ' bills, each with page_from and page_to.');
+        }
+        $ranges = [];
+        $previous = 0;
+        foreach ($requested as $number => $bill) {
+            $from = $bill['page_from'] ?? null;
+            $to = $bill['page_to'] ?? null;
+            if (!is_int($from) || !is_int($to) || $from < 1 || $to < $from || $to > $pageCount) {
+                throw new IngestionValidationException('Bill ' . ($number + 1) . ': pages must be whole numbers from 1 to ' . $pageCount . ', with page_to not before page_from.');
+            }
+            if ($from <= $previous) {
+                throw new IngestionValidationException('Bill ' . ($number + 1) . ': page ranges must be in order and must not overlap.');
+            }
+            $ranges[] = [$from, $to];
+            $previous = $to;
+        }
+        return $ranges;
+    }
+
+    private function pageInvoiceNumber(string $page): ?string
+    {
+        return trim($page) === '' ? null : ($this->quickExtract($page)['invoice_number'] ?? null);
+    }
+
+    /** The parser's values for a piece of text, or [] if it fails (used only to propose a split). */
+    private function quickExtract(string $text): array
+    {
+        try {
+            return IngestionContract::normalize($this->extractor->extract($text));
+        } catch (Throwable) {
+            return [];
+        }
     }
 
     /**
@@ -324,7 +610,10 @@ SQL, [
     public function document(int $id, array $user): array
     {
         $this->requirePermission($user, 'read');
-        $row = $this->db->selectOne('SELECT UPLOAD_ID, UPLOADED_BY, STORED_FILENAME, MIME_TYPE, ORIGINAL_FILENAME FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id', ['id' => $id]);
+        // A bill split from a PDF shows the original PDF (its pages are PAGE_FROM to PAGE_TO).
+        $row = $this->db->selectOne('SELECT u.UPLOAD_ID, u.UPLOADED_BY, COALESCE(u.STORED_FILENAME, p.STORED_FILENAME) AS STORED_FILENAME, u.MIME_TYPE, '
+            . 'COALESCE(p.ORIGINAL_FILENAME, u.ORIGINAL_FILENAME) AS ORIGINAL_FILENAME '
+            . 'FROM INVOICE_UPLOADS u LEFT JOIN INVOICE_UPLOADS p ON p.UPLOAD_ID = u.PARENT_UPLOAD_ID WHERE u.UPLOAD_ID = :id', ['id' => $id]);
         $this->requireVisible($row, $user);
         $path = $this->storagePath($row['STORED_FILENAME']);
         if (!is_file($path)) {
@@ -338,7 +627,8 @@ SQL, [
     private function runExtractor(string $text, $ocrConfidence): array
     {
         try {
-            $contract = IngestionContract::normalize($this->extractor->extract($text));
+            // The parser reads lines; page breaks are just line breaks to it.
+            $contract = IngestionContract::normalize($this->extractor->extract(str_replace(self::PAGE_BREAK, "\n", $text)));
         } catch (InvalidArgumentException $error) {
             error_log('Invoice extraction returned an invalid result: ' . $error->getMessage());
             return [null, 'The extractor returned an unusable result. Try again or enter the values manually.'];
@@ -356,7 +646,7 @@ SQL, [
 
     private function findDuplicate(string $sha256, array $user): ?int
     {
-        $sql = 'SELECT UPLOAD_ID FROM INVOICE_UPLOADS WHERE FILE_SHA256 = :sha256 AND STATUS <> :discarded';
+        $sql = 'SELECT UPLOAD_ID FROM INVOICE_UPLOADS WHERE FILE_SHA256 = :sha256 AND STATUS <> :discarded AND PARENT_UPLOAD_ID IS NULL';
         $binds = ['sha256' => $sha256, 'discarded' => 'DISCARDED'];
         if (!self::isAdmin($user)) {
             // Do not reveal other people's uploads to non-admins.
@@ -373,7 +663,7 @@ SQL, [
         return $json === null || $json === '' ? null : json_decode((string) $json, true, 64, JSON_THROW_ON_ERROR);
     }
 
-    private function mapRow(array $row): array
+    private function mapRow(array $row, bool $isAdmin = false): array
     {
         $browserExtraction = self::decodeJson($row['EXTRACTION_JSON']);
         $serverExtraction = self::decodeJson($row['SERVER_EXTRACTION_JSON']);
@@ -397,23 +687,41 @@ SQL, [
                 'error' => $row['SERVER_ERROR'],
                 'read_at' => $row['SERVER_READ_AT'],
                 'used' => $useServer,
+                // Copied from an earlier upload of the identical file instead of reading it again.
+                'reused' => $row['SERVER_REUSED_FROM'] !== null,
+                // Upload IDs of other people are not revealed to non-admins.
+                'reused_from' => $isAdmin && $row['SERVER_REUSED_FROM'] !== null ? (int) $row['SERVER_REUSED_FROM'] : null,
             ],
             'extraction' => $useServer ? $serverExtraction : $browserExtraction,
             'error' => $row['ERROR_MESSAGE'],
             'invoice_id' => $row['INVOICE_ID'] === null ? null : (int) $row['INVOICE_ID'],
             'uploaded_by' => $row['UPLOADED_BY'] === null ? null : (int) $row['UPLOADED_BY'],
             'created_at' => $row['CREATED_AT'],
+            // One bill of a PDF that held several: the original upload and this bill's pages in it.
+            'parent_upload_id' => $row['PARENT_UPLOAD_ID'] === null ? null : (int) $row['PARENT_UPLOAD_ID'],
+            'page_from' => $row['PAGE_FROM'] === null ? null : (int) $row['PAGE_FROM'],
+            'page_to' => $row['PAGE_TO'] === null ? null : (int) $row['PAGE_TO'],
         ];
         if (array_key_exists('RAW_TEXT', $row)) {
             $upload['browser_text'] = $row['RAW_TEXT'];
             $upload['server_text'] = $row['SERVER_TEXT'];
+            // Both readings' values, whichever is used ("extraction" is the one in use).
+            $upload['browser_extraction'] = $browserExtraction;
+            $upload['server_extraction'] = $serverExtraction;
             $upload['raw_text'] = $useServer ? $row['SERVER_TEXT'] : $row['RAW_TEXT'];
             // Unclear browser readings get another try on the server, once (unless that try failed).
-            $reasons = in_array($row['STATUS'], ['UPLOADED', 'EXTRACTED'], true) && $row['RAW_TEXT'] !== null
+            $reasons = in_array($row['STATUS'], ['UPLOADED', 'EXTRACTED'], true) && $row['RAW_TEXT'] !== null && !in_array($row['TEXT_SOURCE'], self::SERVER_TEXT_TYPES, true)
                 ? ReadingQuality::unclearReasons($browserExtraction, $upload['ocr_confidence'], (string) $row['RAW_TEXT'], $row['TEXT_SOURCE'])
                 : [];
             $upload['unclear_reasons'] = $reasons;
             $upload['needs_server_read'] = $reasons !== [] && $row['SERVER_READ_AT'] === null;
+            // A PDF that seems to hold several bills: the proposed split (null otherwise).
+            $upload['bill_split'] = $row['MIME_TYPE'] === 'application/pdf' && $row['PARENT_UPLOAD_ID'] === null
+                && in_array($row['STATUS'], ['UPLOADED', 'EXTRACTED'], true) && $upload['raw_text'] !== null
+                ? $this->splitProposal((string) $upload['raw_text']) : null;
+            $upload['split_into'] = $row['STATUS'] === 'SPLIT'
+                ? array_map('intval', array_column($this->db->select('SELECT UPLOAD_ID FROM INVOICE_UPLOADS WHERE PARENT_UPLOAD_ID = :id ORDER BY PAGE_FROM', ['id' => (int) $row['UPLOAD_ID']]), 'UPLOAD_ID'))
+                : [];
         }
 
         return $upload;
@@ -448,7 +756,7 @@ SQL, [
     /** Accepts dated paths and the flat names used by uploads stored before dated folders existed. */
     private function storagePath(string $storedName): string
     {
-        if (!preg_match('#^(?:\d{4}/(?:0[1-9]|1[0-2])/week-[1-5]/)?[a-f0-9]{32}\.(?:pdf|png|jpg)$#D', $storedName)) {
+        if (!preg_match('#^(?:\d{4}/(?:0[1-9]|1[0-2])/week-[1-5]/)?[a-f0-9]{32}\.(?:pdf|png|jpg|txt|docx)$#D', $storedName)) {
             throw new RuntimeException('Unexpected stored file name.');
         }
         return $this->storageDir . '/' . $storedName;
@@ -459,6 +767,15 @@ SQL, [
         if (!is_dir($directory) && !mkdir($directory, 0770, true) && !is_dir($directory)) {
             throw new RuntimeException('Cannot create the upload storage directory.');
         }
+    }
+
+    /** Line breaks as \n, tabs and page breaks kept, other control characters (which can break storage and display) removed. */
+    private static function cleanText(string $text): string
+    {
+        // Form feeds stay: they separate pages (see PAGE_BREAK). Blank space around a page break is dropped.
+        $text = (string) preg_replace('/[^\P{Cc}\n\t\f]/u', '', str_replace(["\r\n", "\r"], "\n", $text));
+        // Each page break is kept, even around a blank page, so page numbers stay right.
+        return trim((string) preg_replace('/[ \t\n]*\f[ \t\n]*/', self::PAGE_BREAK, $text), " \t\n");
     }
 
     /** Keeps the user's file name for display only; it is never used as a path. */

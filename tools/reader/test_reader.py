@@ -25,6 +25,28 @@ import reader  # noqa: E402
 UPRIGHT_TEXT = ["ACME OFFICE SUPPLIES LTD", "Invoice No: FAKE-77", "Total", "108.00"]
 
 
+def text_pdf(pages):
+    """A PDF with a real text layer: one list of lines per page."""
+    font = 3 + 2 * len(pages)
+    objects = ['<< /Type /Catalog /Pages 2 0 R >>',
+               '<< /Type /Pages /Kids [' + ' '.join(f'{3 + 2 * i} 0 R' for i in range(len(pages))) + f'] /Count {len(pages)} >>']
+    for index, lines in enumerate(pages):
+        stream = 'BT /F1 11 Tf 50 780 Td 15 TL ' + ' '.join(f"({line}) '" for line in lines) + ' ET'
+        objects.append(f'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 {font} 0 R >> >> /Contents {4 + 2 * index} 0 R >>')
+        objects.append(f'<< /Length {len(stream)} >>\nstream\n{stream}\nendstream')
+    objects.append('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+    out = bytearray(b'%PDF-1.4\n')
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f'{number} 0 obj\n{body}\nendobj\n'.encode('latin-1')
+    xref = len(out)
+    out += f'xref\n0 {len(objects) + 1}\n0000000000 65535 f \n'.encode()
+    out += b''.join(f'{offset:010d} 00000 n \n'.encode() for offset in offsets)
+    out += f'trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'.encode()
+    return bytes(out)
+
+
 def banded_page(width=400, height=300, vertical=False):
     """White page with three black bands of 'text': horizontal rows, or vertical columns when sideways."""
     page = Image.new("RGB", (width, height), "white")
@@ -205,7 +227,28 @@ class ReaderTest(unittest.TestCase):
         path.write_bytes(buffer.getvalue())
         result = self.reader.read(path, max_pages=2)
         self.assertEqual(result["pages"], 2)
-        self.assertIn("first 2 of 3 pages", result["warnings"][0])
+        self.assertIn("pages 1-2 of 3", result["warnings"][0])
+        self.assertEqual(result["text"].count(reader.PAGE_BREAK), 1, "pages are separated by a form feed")
+
+    def test_text_layer_pages_are_separated_and_a_page_range_can_be_read(self):
+        path = self.dir / "bills.pdf"
+        path.write_bytes(text_pdf([["Invoice No: A-1", "Total 10.00 and some more words"],
+                                   ["Invoice No: B-2", "Total 20.00 and some more words"],
+                                   ["Invoice No: C-3", "Total 30.00 and some more words"]]))
+        whole = self.reader.read(path)
+        self.assertEqual(whole["source"], "pdf_text")
+        self.assertEqual(whole["text"].split(reader.PAGE_BREAK)[1].splitlines()[0], "Invoice No: B-2")
+        self.assertEqual(whole["pages"], 3)
+        part = self.reader.read(path, first_page=2, last_page=2)
+        self.assertNotIn(reader.PAGE_BREAK, part["text"])
+        self.assertIn("B-2", part["text"])
+        self.assertNotIn("A-1", part["text"])
+        self.assertNotIn("C-3", part["text"])
+        self.assertEqual(part["warnings"], [], "reading exactly the asked pages is not a cut")
+        tail = self.reader.read(path, max_pages=1, first_page=2)
+        self.assertIn("C-3", tail["text"], "the text layer reads up to 20 pages, whatever max_pages (OCR) is")
+        with self.assertRaises(reader.InputError):
+            self.reader.read(path, first_page=4)
 
     def test_unsupported_missing_and_damaged_files_are_input_errors(self):
         text_file = self.dir / "notes.pdf"

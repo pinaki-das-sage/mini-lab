@@ -31,7 +31,7 @@
 .status--EXTRACTED { background: #e8f7ed; color: #1e5c3a; }
 .status--UPLOADED { background: #fff6e0; color: #7a5400; }
 .value-missing { color: #a62938; font-style: italic; }
-.notice:not(.notice--error):not(.notice--success) { color: #263b6a; background: #edf1f9; border: 1px solid #c9d3e3; }
+.notice:not(.notice--error):not(.notice--success):not(.notice--warning) { color: #263b6a; background: #edf1f9; border: 1px solid #c9d3e3; }
 .result-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .result h2 { overflow-wrap: anywhere; }
 #upload-rows td:nth-child(2) { overflow-wrap: anywhere; }
@@ -39,7 +39,7 @@
 
 /* Original document shown inside the result card, with a tab for the text read from it. */
 .tabs { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: .75rem; border-bottom: 1px solid #dfe5f0; }
-.tab { padding: .45rem .9rem; border: 0; border-bottom: 3px solid transparent; background: none; color: #5a6477; font: inherit; font-weight: 600; cursor: pointer; }
+.tab { padding: .45rem .7rem; border: 0; border-bottom: 3px solid transparent; background: none; color: #5a6477; font: inherit; font-weight: 600; cursor: pointer; }
 .tab[aria-selected="true"] { border-bottom-color: #354fc4; color: #172033; }
 .tab:focus-visible { outline: 3px solid #536dfe; outline-offset: 2px; }
 .preview { display: grid; gap: .75rem; justify-items: center; max-height: 75vh; min-height: 12rem; margin-bottom: .4rem; padding: .75rem; overflow: auto; border: 1px solid #dfe5f0; border-radius: .5rem; background: #e9edf4; }
@@ -47,3 +47,54 @@
 .preview img { width: auto; max-width: 100%; }
 .preview__status { margin: 0; align-self: center; }
 .server-status { margin: .75rem 0 0; }
+
+/* Workflow steps across the top (mockup: Upload & extract → Review → Approval → Export). */
+.workflow { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+.workflow li { flex: 1 1 10rem; padding: .55rem .8rem; border: 1px solid #dfe5f0; border-radius: .5rem; background: #fff; color: #5a6477; font-weight: 600; font-size: .9rem; }
+.workflow li span { margin-right: .35rem; color: #8a93a6; font-variant-numeric: tabular-nums; }
+.workflow li.is-current { border-color: #354fc4; color: #172033; box-shadow: inset 0 -3px 0 #354fc4; }
+
+/* Sample invoices. */
+.samples { margin-top: 0; }
+.samples summary { cursor: pointer; font-weight: 600; }
+.sample-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: .35rem 1.5rem; margin: .75rem 0 0; padding-left: 1.2rem; }
+
+/* Several files at once. */
+.batch { margin-top: 1rem; }
+.batch__title { margin: 0 0 .4rem; font-size: 1rem; }
+.batch td { vertical-align: middle; }
+.batch__state.is-done { color: #1e5c3a; font-weight: 600; }
+.batch__state.is-error { color: #792433; }
+.batch-choice p { margin: 0 0 .5rem; }
+
+/* Several bills in one PDF. */
+.split-panel { margin: 0 0 1.25rem; padding: 1rem; border: 1px solid #c9d3e3; border-radius: .5rem; background: #f8faff; }
+.split-panel h3 { margin-top: 0; }
+.split-panel .page-input { width: 5.5rem; padding: .35rem .5rem; }
+.split-bills { margin: 0; padding-left: 1.2rem; }
+
+.json-title { margin: .75rem 0 .3rem; font-size: .9rem; }
+.json-title:first-child { margin-top: 0; }
+.preview__text { width: 100%; max-height: 60vh; background: #fff; }
+
+/* Review form (mockup screens 10-18). */
+.review-grid { margin-bottom: 1rem; }
+.review-form label { display: grid; gap: .3rem; font-weight: 600; }
+.required { margin-left: .25rem; color: #a62938; font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.review-lines input, .review-lines select { min-width: 7rem; padding: .45rem .5rem; }
+.review-lines [data-line-field="description"] { min-width: 15rem; }
+.label-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem; }
+.review-lines .number-input { min-width: 6rem; text-align: right; }
+.review-lines td { vertical-align: top; }
+.review-lines th .hint { display: block; }
+.review-actions { align-items: center; margin-top: 1rem; }
+.review-actions .spacer { flex: 1; }
+[aria-invalid="true"] { border-color: #a62938 !important; background: #fff7f7; }
+.field-problem { display: block; color: #792433; font-size: .8rem; font-weight: 400; }
+.notice--warning { color: #6b4700; background: #fff6e0; border: 1px solid #ecd28e; }
+.notice--warning ul { margin: .35rem 0 0; padding-left: 1.2rem; }
+#review-line-sum { font-weight: 400; }
+#review-line-sum.is-mismatch { color: #a62938; }
+.review input:disabled, .review select:disabled { color: #172033; background: #f5f7fb; }
+.status--SPLIT { background: #eef2ff; color: #263b6a; }
+.status--CONFIRMED { background: #e8f7ed; color: #1e5c3a; }

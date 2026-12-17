@@ -1,0 +1,122 @@
+"""
+Purpose: HTTP checks for Team 2's review endpoints (lookups, review draft, confirm), using the server harness of
+tests/test_ingestion_http.py with a SQLite stand-in for Oracle. Runs without a browser.
+
+@author    Team 2 (Ingestion)
+@copyright 2026 Sage Intacct Corporation, All Rights Reserved
+"""
+import io
+import sys
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_ingestion_http as harness  # noqa: E402  (reuses its PHP server, sessions and request helper)
+
+request = harness.request
+
+
+def review_checks(base, temp):
+    api = base + '/ingestion/index.php/api'
+    admin, admin_csrf = harness.sign_in(base, 'admin', 'admin')
+    anonymous = harness.new_session()
+
+    # Lookups: active vendors and GL accounts only.
+    status, data, _ = request(admin, api + '/lookups')
+    assert status == 200, (status, data)
+    assert [v['name'] for v in data['vendors']] == ['Acme Office Supplies Ltd', 'Server Read Supplies Ltd'], data
+    assert [a['number'] for a in data['gl_accounts']] == ['6100', '6200'], data
+    status, _, _ = request(anonymous, api + '/lookups')
+    assert status == 401, status
+    status, _, _ = request(admin, api + '/lookups', 'POST', {}, csrf=admin_csrf)
+    assert status == 405, status
+
+    # A text invoice is extracted at upload; its review draft starts from the extraction, vendor matched by name.
+    text = (b'Acme Office Supplies Ltd\nInvoice No: REV-1\nInvoice Date: 01/12/2026\nDue Date: 31/12/2026\n'
+            b'Subtotal 100.00\nTax 8.00\nTotal 108.00 USD\n')
+    status, data, _ = request(admin, api + '/uploads', 'POST', csrf=admin_csrf, files={'file': ('rev-1.txt', text, 'text/plain')})
+    assert status == 201 and data['upload']['status'] == 'EXTRACTED', (status, data)
+    upload_id = data['upload']['id']
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}/review')
+    assert status == 200 and data['source'] == 'extraction', (status, data)
+    draft = data['review']
+    assert draft['vendor_id'] == 1001 and data['vendor_suggestion']['matched_by'] == 'name', data
+    assert draft['invoice_number'] == 'REV-1' and draft['total'] == '108.00' and len(draft['lines']) == 1, draft
+    assert not data['can_confirm'] and any(p['field'] == 'lines[1].gl_account_id' for p in data['problems']), data
+
+    # Saving needs PUT with the CSRF token; malformed values come back as 422 with a problem per field.
+    draft['lines'][0]['gl_account_id'] = 2001
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}/review', 'PUT', draft)
+    assert status == 403 and 'CSRF' in data['error'], (status, data)
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}/review', 'PUT', {**draft, 'invoice_date': '01/12/2026'}, csrf=admin_csrf)
+    assert status == 422 and data['problems'][0]['field'] == 'invoice_date', (status, data)
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}/review', 'PUT', draft, csrf=admin_csrf)
+    assert status == 200 and data['source'] == 'saved' and data['can_confirm'] and data['problems'] == [], (status, data)
+
+    # Confirming: incomplete is 422 with problems; complete is 201 with the new invoice.
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}/confirm', 'POST', {**draft, 'due_date': None}, csrf=admin_csrf)
+    assert status == 422 and data['problems'][0]['field'] == 'due_date', (status, data)
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}/confirm', 'POST', draft, csrf=admin_csrf)
+    assert status == 201 and data['invoice_id'] == 3000 and data['upload']['status'] == 'CONFIRMED', (status, data)
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}/confirm', 'POST', draft, csrf=admin_csrf)
+    assert status == 422 and 'already confirmed as invoice #3000' in data['error'], (status, data)
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}/review')
+    assert status == 200 and data['invoice_id'] == 3000 and not data['can_confirm'], (status, data)
+    status, data, _ = request(admin, f'{api}/uploads/999999/review')
+    assert status == 404, (status, data)
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}/review', 'DELETE', csrf=admin_csrf)
+    assert status == 405, (status, data)
+
+
+def word_file(paragraphs):
+    """A minimal .docx: one paragraph per line."""
+    body = ''.join(f'<w:p><w:r><w:t xml:space="preserve">{line}</w:t></w:r></w:p>' for line in paragraphs)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        archive.writestr('word/document.xml', '<?xml version="1.0" encoding="UTF-8"?><w:document '
+                         'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + body + '</w:body></w:document>')
+    return buffer.getvalue()
+
+
+def docx_and_split_checks(base):
+    api = base + '/ingestion/index.php/api'
+    admin, csrf = harness.sign_in(base, 'admin', 'admin')
+    docx_mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+    # A Word invoice is read on the server at upload.
+    word = word_file(['Acme Office Supplies Ltd', 'Invoice No: WORD-1', 'Invoice Date: 01/12/2026', 'Total 45.00 USD'])
+    status, data, _ = request(admin, api + '/uploads', 'POST', csrf=csrf, files={'file': ('bill.docx', word, docx_mime)})
+    assert status == 201 and data['upload']['text_source'] == 'docx' and data['upload']['extraction']['invoice_number'] == 'WORD-1', (status, data)
+    status, data, _ = request(admin, api + '/uploads', 'POST', csrf=csrf, files={'file': ('bill.pdf', word, 'application/pdf')})
+    assert status == 422 and 'Word (.docx)' in data['error'], (status, data)
+
+    # A PDF holding two bills: the reading keeps page breaks, a split is proposed, and splitting makes two uploads.
+    pdf = harness.make_pdf(['Two bills in one file'])
+    status, data, _ = request(admin, api + '/uploads', 'POST', csrf=csrf, files={'file': ('two-bills.pdf', pdf, 'application/pdf')})
+    assert status == 201, (status, data)
+    upload_id = data['upload']['id']
+    pages = 'Acme Office Supplies Ltd\nInvoice No: P-1\nTotal 10.00 USD\fAcme Office Supplies Ltd\nInvoice No: P-2\nTotal 20.00 USD'
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}/text', 'POST', {'text': pages, 'source': 'pdf_text'}, csrf=csrf)
+    assert status == 200 and [b['invoice_number'] for b in data['upload']['bill_split']['bills']] == ['P-1', 'P-2'], (status, data)
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}/split', 'POST', {'bills': [{'page_from': 2, 'page_to': 1}]}, csrf=csrf)
+    assert status == 422, (status, data)
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}/split', 'POST', csrf=csrf)
+    assert status == 201 and data['upload']['status'] == 'SPLIT' and len(data['bills']) == 2, (status, data)
+    second = data['bills'][1]
+    assert second['page_from'] == 2 and second['extraction']['invoice_number'] == 'P-2', second
+    status, body, headers = request(admin, f"{api}/uploads/{second['id']}/document")
+    assert status == 200 and body == pdf and 'application/pdf' in headers.get('Content-Type', ''), (status, headers)
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}/split', 'POST', {}, csrf=csrf)
+    assert status == 422, (status, data)
+
+
+def main():
+    harness.api_checks = lambda base, temp: (review_checks(base, temp), docx_and_split_checks(base))
+    harness.browser_checks = lambda base, temp: None
+    harness.main()
+    print('Review, Word and split HTTP checks passed (SQLite stand-in; Oracle not exercised).')
+
+
+if __name__ == '__main__':
+    main()
