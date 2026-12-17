@@ -20,7 +20,7 @@ const csv = get("csv");
 const previous = get("back");
 const next = get("next");
 const config = JSON.parse(dashboard.dataset.feeder);
-const defaultEngine = config.charts[dashboard.dataset.view];
+const defaultEngine = config.charts.default;
 const state = readReportState(location.search, defaultEngine, config.charts.engines);
 const notify = createToast(get("toast"), get("toast-text"), get("toast-announcement"), get("toast-close"));
 addWorkflowQueues(form.elements.status);
@@ -33,10 +33,12 @@ let pendingSearch;
 let csvRequest;
 const chartHistory = createChartHistory(filterKeys);
 const remember = (replace = false) => writeReportState(state, defaultEngine, replace);
+dashboard.dataset.chartTheme = state.engine;
 const chartManager = createChartManager(
   [...dashboard.querySelectorAll("[data-widget]")].filter(widget => !widget.hidden), engine, get("chart-state"), selectChart,
   (label, key) => { state.engine = key; remember(); notify("Chart library switched to " + label); },
   { defaultEngine: state.engine, engines: config.charts.engines,
+    onRenderEngine: key => { dashboard.dataset.chartTheme = key; },
     canGoBack: kind => chartHistory.canGoBack(kind, state), onBack: backChart },
 );
 const period = get("period");
@@ -181,7 +183,15 @@ function syncPeriod() {
     return state.from === range.from && state.to === range.to;
   }) ?? "custom";
 }
+const quickViews = dashboard.querySelectorAll("[data-quick-status]");
+quickViews.forEach(button => button.addEventListener("click", () => {
+  changeFilters({ status: button.dataset.quickStatus });
+}));
+
 function syncMeasures() {
+  quickViews.forEach(button => {
+    button.setAttribute("aria-pressed", String(!state.flag && !state.stage && state.status === button.dataset.quickStatus));
+  });
   const allCurrencies = state.currency === "all";
   measure.querySelector('[value="value"]').disabled = false;
   vendorSort.querySelector('[value="value"]').disabled = allCurrencies;
@@ -214,12 +224,6 @@ function restore(query, keepChartHistory = false, notice = "") {
 window.addEventListener("popstate", () => restore(location.search));
 createSavedViews(get("saved-views"), "intelliflow:export:views:" + dashboard.dataset.userId + ":" + location.pathname,
   () => state, query => { restore(query); remember(); }, notify);
-dashboard.querySelectorAll("[data-dashboard-view]").forEach(link => link.addEventListener("click", () => {
-  const url = new URL(location.href);
-  url.searchParams.set("view", link.dataset.dashboardView);
-  url.searchParams.delete("engine");
-  link.href = url.href;
-}));
 form.addEventListener("submit", event => { event.preventDefault(); changeFilters({ q: form.elements.q.value.trim() }); });
 dashboard.addEventListener("change", event => {
   if (event.target.form === form && filterKeys.includes(event.target.name) && event.target.name !== "q") changeFilters(readFilter(event.target));
@@ -242,7 +246,7 @@ get("clear").addEventListener("click", () => {
 get("refresh").addEventListener("click", () => {
   chartManager.retry();
   applyReportChanges(state, { q: form.elements.q.value.trim() });
-  syncFilters(form, chips, state, changeFilters); remember(); load();
+  syncMeasures(); syncFilters(form, chips, state, changeFilters); remember(); load();
 });
 get("group").addEventListener("change", event => changeFilters({ group: event.target.value }, "Processing volume grouping updated"));
 vendorSort.addEventListener("change", event => changeFilters({ vendorSort: event.target.value }, "Vendor ranking updated"));

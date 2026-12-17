@@ -1,10 +1,11 @@
+import { chartAppearance } from "./appearance.js";
 import { pointLabel } from "../chart-data.js";
 
 export function renderChart(container, model, select) {
-  const { rows, series, kind, format } = model;
+  const { rows, series, kind, format, appearance } = chartAppearance("echarts", model);
   const chart = globalThis.echarts.init(container, null, { renderer: "canvas" });
   const trend = kind === "trend";
-  const common = { animation: false, textStyle: { fontFamily: "system-ui" },
+  const common = { animation: false, textStyle: { fontFamily: "system-ui", color: appearance.ink },
     tooltip: { confine: true, renderMode: "richText" } };
   let options;
   if (kind === "approval") {
@@ -15,7 +16,7 @@ export function renderChart(container, model, select) {
     options = {
       tooltip: { ...common.tooltip, formatter: formattedPoint },
       series: [{
-        type: "pie", radius: ["48%", "73%"], center: ["42%", "46%"], data,
+        type: "pie", radius: ["35%", "78%"], center: ["50%", "45%"], data,
         label: { show: false }, itemStyle: { borderColor: "#fff", borderWidth: 2 },
       }],
     };
@@ -23,9 +24,10 @@ export function renderChart(container, model, select) {
   } else {
     const labelWidth = Math.min(125, Math.floor(container.clientWidth * .35));
     const categories = { type: "category", data: rows.map(row => row.label),
-      axisLabel: trend ? { hideOverlap: true } : { width: labelWidth, overflow: "truncate" } };
+      axisLabel: trend ? { hideOverlap: true, color: appearance.ink } : { width: labelWidth, overflow: "truncate", color: appearance.ink } };
     const axis = { type: "value", minInterval: trend ? 1 : null,
-      axisLabel: { formatter: value => Intl.NumberFormat(undefined, { notation: "compact" }).format(value) } };
+      splitLine: { lineStyle: { color: appearance.grid, type: "dashed" } },
+      axisLabel: { color: appearance.ink, formatter: value => Intl.NumberFormat(undefined, { notation: "compact" }).format(value) } };
     options = {
       tooltip: { ...common.tooltip, trigger: "item",
         formatter: item => trend
@@ -35,8 +37,8 @@ export function renderChart(container, model, select) {
       xAxis: trend ? categories : axis, yAxis: trend ? axis : { ...categories, inverse: true },
       series: trend ? series.map(item => ({ name: item.label, type: "bar", stack: "invoices",
         data: item.values, itemStyle: { color: item.color } }))
-        : [{ type: "bar", barMaxWidth: 18, data: rows.map(row => ({ value: row.value, itemStyle: { color: row.color } })),
-          itemStyle: { borderRadius: [0, 4, 4, 0] } }],
+        : [{ type: "bar", barMaxWidth: 24, data: rows.map(row => ({ value: row.value, itemStyle: { color: row.color } })),
+          itemStyle: { borderRadius: [0, 2, 2, 0] } }],
     };
     if (trend) options.legend = { type: "scroll", top: 0 };
   }

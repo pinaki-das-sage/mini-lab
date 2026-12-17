@@ -1,13 +1,13 @@
 # Export dashboard
 
-The Export module provides two permission-checked views:
+The Export module provides one permission-checked Finance overview at `/export/index.php`, with five metrics,
+four interactive charts, work queues, bill details and approval-cycle metrics.
 
-- `/export/index.php`: compact Chart.js overview, five metrics and two interactive charts.
-- `/export/index.php?view=studio`: detailed ECharts studio, four charts, work queues and approval-cycle metrics.
-
-Both views can switch between Chart.js, ECharts, D3 and ApexCharts without reloading the report. Existing
-`?view=chartjs`/`?view=overview`/`?view=ap` links open the overview; `?view=echarts` opens the studio.
-The default renderer and allowed engines are configured in `app/export/services/dashboard_config.php`.
+Use the **Chart library** dropdown to switch between Chart.js, Apache ECharts, D3.js and ApexCharts on this page.
+All chart panels and reports stay available when switching. The default renderer and enabled engines are configured
+in `app/export/services/dashboard_config.php` (`charts.default` and `charts.engines`). Previous `?view=overview`,
+`?view=studio`, `?view=chartjs`, `?view=echarts` and `?view=ap` links open this same dashboard.
+Bookmarks can use the `engine` query parameter to select an initial chart library.
 
 ## Configurable data feeder
 
@@ -82,5 +82,5 @@ python3 tests/test_http.py
 Use a current Node runtime with ES-module syntax detection for the module tests. PHP report and HTTP tests require
 PDO SQLite; browser checks require Chromium, Composer dependencies and network access to the chart CDNs.
 `PHP_BIN` and `CHROMIUM_BIN` can select test executables. Fixtures and Smarty compilation run in temporary copies.
-An optional `EXPORT_REVIEW_SCREENSHOTS` directory captures the overview/studio at desktop and mobile sizes.
+An optional `EXPORT_REVIEW_SCREENSHOTS` directory captures the dashboard with different engines at desktop and mobile sizes.
 Oracle-specific SQL and production connectivity still require validation against the configured Oracle environment.

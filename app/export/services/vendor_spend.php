@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-/** Statuses match the INVOICES status constraint. */
+/** Read filters also accept statuses found in deployed invoice data. */
 function intelliFlowInvoiceStatuses(): array
 {
     return [
@@ -9,6 +9,7 @@ function intelliFlowInvoiceStatuses(): array
         'EXTRACTED' => 'Extracted',
         'PENDING_REVIEW' => 'Pending review',
         'PENDING_APPROVAL' => 'Pending approval',
+        'PARTIALLY_APPROVED' => 'Partially approved',
         'APPROVED' => 'Approved',
         'REJECTED' => 'Rejected',
         'EXPORTED' => 'Exported',

@@ -1,15 +1,16 @@
+import { chartAppearance } from "./appearance.js";
 import { pointLabel } from "../chart-data.js";
 
 export function renderChart(container, model, select) {
   const d3 = globalThis.d3;
-  const { rows, series, kind, format } = model;
+  const { rows, series, kind, format, appearance } = chartAppearance("d3", model);
   function draw() {
     container.replaceChildren();
     const width = container.clientWidth;
     const height = container.clientHeight;
     if (!width || !height) return;
     const svg = d3.select(container).append("svg").attr("viewBox", [0, 0, width, height])
-      .attr("role", "group").attr("aria-label", kind + " chart");
+      .style("color", appearance.ink).attr("role", "group").attr("aria-label", kind + " chart");
     const tip = d3.select(container).append("div").attr("class", "ap-tooltip").attr("hidden", true);
     const bind = (marks, label, filter) => marks.attr("tabindex", 0).attr("role", "button").attr("aria-label", label)
       .on("mouseenter focus", (_, datum) => tip.text(label(datum)).attr("hidden", null))
@@ -35,14 +36,18 @@ export function renderChart(container, model, select) {
       const captions = svg.selectAll(".caption").data(rows).join("g")
         .attr("transform", (_, index) => "translate(" + ((index % 2) * width / 2 + 6) + "," + (height - legendHeight + 10 + Math.floor(index / 2) * 17) + ")");
       captions.append("circle").attr("r", 4).attr("cy", -4).attr("fill", row => row.color);
-      captions.append("text").attr("x", 9).attr("font-size", 10).text(row => row.label);
+      captions.append("text").attr("x", 9).attr("font-size", 10).attr("fill", appearance.ink).text(row => {
+        const limit = Math.max(8, Math.floor((width / 2 - 16) / 6));
+        return row.label.length > limit ? row.label.slice(0, limit - 1) + "\u2026" : row.label;
+      });
       return;
     }
     const compact = d3.format("~s");
     if (kind === "vendor" || kind === "currency") {
       const margin = Math.min(140, Math.floor(width * .35));
       const axisY = d3.scaleBand().domain(d3.range(rows.length)).range([5, height - 24]).padding(.24);
-      const axisX = d3.scaleLinear().domain([0, d3.max(rows, row => row.value) || 1]).nice().range([margin, width - 14]);
+      const axisX = d3.scaleLinear().domain([0, d3.max(rows, row => row.value) || 1]).nice().range([margin, width - 18]);
+      const center = index => axisY(index) + axisY.bandwidth() / 2;
       svg.append("g").attr("transform", "translate(0," + (height - 24) + ")").call(d3.axisBottom(axisX).ticks(4, "~s"));
       svg.append("g").attr("transform", "translate(" + margin + ",0)").call(d3.axisLeft(axisY).tickSize(0)
         .tickFormat(index => {
@@ -50,10 +55,17 @@ export function renderChart(container, model, select) {
           const limit = Math.floor(margin / 6);
           return label.length > limit ? label.slice(0, limit - 1) + "…" : label;
         }));
-      bind(svg.selectAll("rect").data(rows).join("rect").attr("x", margin)
-        .attr("y", (_, index) => axisY(index)).attr("height", axisY.bandwidth())
-        .attr("width", row => Math.max(2, axisX(row.value) - margin)).attr("rx", 3).attr("fill", row => row.color),
-      row => pointLabel(row, format), row => row.filter);
+      const marks = svg.selectAll(".ap-d3-point").data(rows).join("g").attr("class", "ap-d3-point");
+      marks.append("line").attr("x1", margin).attr("x2", row => axisX(row.value))
+        .attr("y1", (_, index) => center(index)).attr("y2", (_, index) => center(index))
+        .attr("stroke", row => row.color).attr("stroke-width", 3);
+      const radius = Math.min(6, axisY.bandwidth() / 2);
+      marks.append("circle").attr("cx", row => axisX(row.value)).attr("cy", (_, index) => center(index))
+        .attr("r", radius).attr("fill", row => row.color);
+      // Make the full row clickable, even for very small values.
+      marks.append("rect").attr("x", margin).attr("y", (_, index) => axisY(index))
+        .attr("width", width - margin).attr("height", axisY.bandwidth()).attr("fill", "transparent");
+      bind(marks, row => pointLabel(row, format), row => row.filter);
       return;
     }
 
@@ -62,7 +74,7 @@ export function renderChart(container, model, select) {
     const legend = svg.selectAll(".legend").data(series).join("g")
       .attr("transform", (_, index) => "translate(" + (index % columns * width / columns + 7) + "," + (Math.floor(index / columns) * 16 + 12) + ")");
     legend.append("circle").attr("r", 4).attr("cy", -3).attr("fill", item => item.color);
-    legend.append("text").attr("x", 8).attr("font-size", 10).text(item => item.label);
+    legend.append("text").attr("x", 8).attr("font-size", 10).attr("fill", appearance.ink).text(item => width < 420 && item.key === "approved" ? "Approved" : item.label);
 
     const stacked = d3.stack().keys(d3.range(series.length)).value((index, key) => series[key].values[index])(d3.range(rows.length));
     const axisX = d3.scaleBand().domain(d3.range(rows.length)).range([42, width - 10]).padding(.17);
