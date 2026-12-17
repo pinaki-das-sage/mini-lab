@@ -266,7 +266,9 @@
         cell(row, vendor.currency_code);
         statusCell(row, vendor.status);
         cell(row, displayValue('source', vendor.source));
-        renderComments(cell(row), vendor.comments);
+        const commentsCell = cell(row);
+        commentsCell.className = 'vendor-comments';
+        renderComments(commentsCell, vendor.comments);
         const actions = document.createElement('td');
         actions.className = 'row-actions';
         actions.appendChild(actionButton('View', 'vendor-view', vendor));
@@ -280,17 +282,32 @@
         return row;
     }
 
-    function renderComments(td, comments) {
-        td.className = 'vendor-comments';
-        if (!comments) {
-            td.textContent = 'Not attempted';
+    function renderComments(container, comments) {
+        if (!comments || !comments.trim()) {
+            container.textContent = 'Not attempted';
             return;
         }
-        if (/^\s*error\b/i.test(comments)) td.appendChild(badge('Error', 'error'));
-        if (/^\s*success\b/i.test(comments)) td.appendChild(badge('Success', 'active'));
-        const message = document.createElement('div');
-        message.textContent = comments;
-        td.appendChild(message);
+        const content = document.createElement('div');
+        content.className = 'vendor-comments-content';
+        let lines = [comments];
+        if (/^\s*success\b/i.test(comments)) {
+            content.appendChild(badge('Success', 'active'));
+            const [summary, ...fields] = comments.split(/\s+(?=(?:key|id|href)[ \t]*:)/i);
+            const reason = summary.replace(/^\s*success\b[ \t]*:?/i, '').trim();
+            const vendorId = fields.find(field => /^id[ \t]*:/i.test(field))
+                ?.replace(/^id[ \t]*:/i, '').trim();
+            lines = [];
+            if (reason) lines.push(`Reason: ${reason}`);
+            if (vendorId) lines.push(`ID: ${vendorId}`);
+        } else if (/^\s*error\b/i.test(comments)) {
+            content.appendChild(badge('Error', 'error'));
+        }
+        for (const line of lines) {
+            const message = document.createElement('div');
+            message.textContent = line;
+            content.appendChild(message);
+        }
+        container.replaceChildren(content);
     }
 
     function glRow(account) {
@@ -406,9 +423,13 @@
             const dt = document.createElement('dt');
             dt.textContent = label;
             const dd = document.createElement('dd');
-            dd.textContent = value === null || value === undefined || value === ''
-                ? (vendorRef ? 'Not provided' : '-') : String(value);
-            if (preserveWhitespace) dd.style.whiteSpace = 'break-spaces';
+            if (vendorRef && label === 'Comments') {
+                renderComments(dd, value);
+            } else {
+                dd.textContent = value === null || value === undefined || value === ''
+                    ? (vendorRef ? 'Not provided' : '-') : String(value);
+                if (preserveWhitespace) dd.style.whiteSpace = 'break-spaces';
+            }
             dl.append(dt, dd);
         });
         const fullDetails = document.getElementById('record-additional');
@@ -500,8 +521,8 @@
                         ['Currency', vendor.currency_code],
                         ['Status', status],
                     ];
-                    if (vendor.comments !== null && vendor.comments !== undefined && vendor.comments !== '') {
-                        entries.push(['Comments', vendor.comments, true]);
+                    if (vendor.comments?.trim()) {
+                        entries.push(['Comments', vendor.comments]);
                     }
                     showDetails('Vendor Details', entries, { key: id, source });
                 } catch (err) { showMessage(err.message, true); }
@@ -568,26 +589,28 @@
         });
     }
 
-    document.getElementById('vendors-tab').addEventListener('click', () => setTab(true));
-    document.getElementById('gl-tab').addEventListener('click', () => setTab(false));
-    function setTab(vendors) {
-        document.getElementById('vendors-panel').hidden = !vendors;
-        document.getElementById('gl-panel').hidden = vendors;
-        document.getElementById('vendors-tab').className = 'master-tab' + (vendors ? ' is-selected' : '');
-        document.getElementById('gl-tab').className = 'master-tab' + (!vendors ? ' is-selected' : '');
-        document.getElementById('vendors-tab').setAttribute('aria-selected', String(vendors));
-        document.getElementById('gl-tab').setAttribute('aria-selected', String(!vendors));
-        document.getElementById('vendors-tab').tabIndex = vendors ? 0 : -1;
-        document.getElementById('gl-tab').tabIndex = vendors ? -1 : 0;
-        if (!vendors && hasGL && !glPage.loaded && !glPage.loading) loadPage(glPage);
-    }
-    [document.getElementById('vendors-tab'), document.getElementById('gl-tab')].forEach(tab => tab.addEventListener('keydown', event => {
-        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-            event.preventDefault();
-            const vendors = tab.id !== 'vendors-tab';
-            setTab(vendors);
-            (vendors ? document.getElementById('vendors-tab') : document.getElementById('gl-tab')).focus();
+    const tabs = Array.from(app.querySelectorAll('.master-tabs [role="tab"]'));
+    function setTab(activeTab) {
+        for (const tab of tabs) {
+            const selected = tab === activeTab;
+            document.getElementById(tab.getAttribute('aria-controls')).hidden = !selected;
+            tab.classList.toggle('is-selected', selected);
+            tab.setAttribute('aria-selected', String(selected));
+            tab.tabIndex = selected ? 0 : -1;
         }
-    }));
+        if (activeTab.id === 'gl-tab' && hasGL && !glPage.loaded && !glPage.loading) loadPage(glPage);
+    }
+    tabs.forEach((tab, index) => {
+        tab.addEventListener('click', () => setTab(tab));
+        tab.addEventListener('keydown', event => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            const direction = event.key === 'ArrowLeft' ? -1 : 1;
+            const nextTab = tabs[(index + direction + tabs.length) % tabs.length];
+            setTab(nextTab);
+            nextTab.focus();
+        });
+    });
+    if (tabs.length) setTab(tabs[0]);
     document.getElementById('record-dialog-close').addEventListener('click', () => document.getElementById('record-dialog').close());
 })();

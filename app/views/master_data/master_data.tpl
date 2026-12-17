@@ -9,10 +9,11 @@ Purpose: Provides vendor and GL-account master-data management.
   </div>
   <div id="master-data-message" class="notice" role="status" hidden></div>
   <div class="master-tabs" role="tablist" aria-label="Master data types">
-    <button id="vendors-tab" class="master-tab is-selected" type="button" role="tab" aria-selected="true" aria-controls="vendors-panel">Vendors</button>
-    <button id="gl-tab" class="master-tab" type="button" role="tab" aria-selected="false" aria-controls="gl-panel" tabindex="-1">GL Accounts</button>
+    {if $show_vendor_tab}<button id="vendors-tab" class="master-tab is-selected" type="button" role="tab" aria-selected="true" aria-controls="vendors-panel">Vendors</button>{/if}
+    {if $permissions.gl_accounts.read}<button id="gl-tab" class="master-tab{if !$show_vendor_tab} is-selected{/if}" type="button" role="tab" aria-selected="{if $show_vendor_tab}false{else}true{/if}" aria-controls="gl-panel"{if $show_vendor_tab} tabindex="-1"{/if}>GL Accounts</button>{/if}
   </div>
 
+  {if $show_vendor_tab}
   <section id="vendors-panel" class="master-panel" role="tabpanel" aria-labelledby="vendors-tab">
   {if !$permissions.vendors.read}<div class="card"><h2>Vendors</h2><p>You do not have permission to view vendors.</p>{if $permissions.vendors.create}<button id="vendor-create" class="button" type="button">Create Vendor</button>{/if}</div>
   {else}
@@ -91,10 +92,10 @@ Purpose: Provides vendor and GL-account master-data management.
     </dialog>
   {/if}
   </section>
+  {/if}
 
-  <section id="gl-panel" class="master-panel" role="tabpanel" aria-labelledby="gl-tab" hidden>
-  {if !$permissions.gl_accounts.read}<div class="card"><h2>GL Accounts</h2><p>You do not have permission to view GL accounts.</p></div>
-  {else}
+  {if $permissions.gl_accounts.read}
+  <section id="gl-panel" class="master-panel" role="tabpanel" aria-labelledby="gl-tab"{if $show_vendor_tab} hidden{/if}>
     <div class="master-toolbar card"><form id="gl-filters" class="filter-form">
       <div class="master-filter-fields">
         <div class="filter-group"><label for="gl-search">Search GL accounts</label><input id="gl-search" data-filter="search" type="search" maxlength="100" placeholder="Account ID or name"></div>
@@ -119,8 +120,8 @@ Purpose: Provides vendor and GL-account master-data management.
     <nav id="gl-pagination" class="master-pagination" aria-label="GL account pages" hidden>
       <span class="pagination-summary" aria-live="polite"></span><div class="pagination-buttons"></div>
     </nav>
-  {/if}
   </section>
+  {/if}
   <dialog id="record-dialog" class="record-dialog" aria-labelledby="record-dialog-title">
     <div class="dialog-heading"><h2 id="record-dialog-title">Record details</h2><button id="record-dialog-close" class="button button--secondary" type="button">Close</button></div>
     <dl id="record-details" class="details-list"></dl>
@@ -128,4 +129,4 @@ Purpose: Provides vendor and GL-account master-data management.
   </dialog>
 </section>
 {/block}
-{block name='scripts'}<script src="{$base_path|escape}/assets/master_data/master_data.js?v=11" defer></script>{/block}
+{block name='scripts'}<script src="{$base_path|escape}/assets/master_data/master_data.js?v=12" defer></script>{/block}

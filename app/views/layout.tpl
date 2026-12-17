@@ -19,7 +19,7 @@ Purpose: Defines the reusable Smarty page layout and navigation.
     {if !empty($user)}
     <nav aria-label="Primary navigation">
       <a href="{$base_path|escape}/index.php">Home</a>
-      <a href="{$base_path|escape}/master_data/index.php">Master Data</a>
+      {if $can_access_master_data}<a href="{$base_path|escape}/master_data/index.php">Master Data</a>{/if}
       <a href="{$base_path|escape}/ingestion/index.php">Ingestion</a>
       <a href="{$base_path|escape}/approvals/index.php">Approvals</a>
       <a href="{$base_path|escape}/export/index.php">Export</a>

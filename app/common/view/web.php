@@ -111,6 +111,7 @@ function intelliFlowRender(string $template, array $values = []): void
     $smarty->setCompileDir($compileDir);
     $smarty->assign('base_path', intelliFlowBasePath());
     $smarty->assign('csrf', $_SESSION['csrf'] ?? '');
+    $smarty->assign('can_access_master_data', isset($values['user']) && intelliFlowCanAccessMasterData($values['user']));
     foreach ($values as $name => $value) { $smarty->assign($name, $value); }
     $smarty->display($template);
 }

@@ -1,13 +1,12 @@
 <?php
 /**
- * Purpose: Exposes session authentication and administrator-only JSON user CRUD.
+ * Purpose: Exposes session authentication, administrator-only JSON user CRUD, and team API routes.
  *
  * @author    Pinaki Das <pinaki.das@sage.com>
  * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
  */
 declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/app/common/view/web.php';
-require_once dirname(__DIR__, 2) . '/app/master_data/api/APIHandler.php';
 
 function apiReply(int $status, array $body): void
 {
@@ -53,10 +52,6 @@ try {
     }
 
     $user = intelliFlowCurrentUser();
-    if ($path === 'master_data' || str_starts_with($path, 'master_data/')) {
-        [$status, $body] = APIHandler::handle($method, $path, $user);
-        apiReply($status, $body);
-    }
     if ($user === null) { apiReply(401, ['error' => 'Sign in first.']); }
     if ($path === 'session' && $method === 'GET') {
         apiReply(200, ['user' => apiUser($user), 'csrf_token' => $_SESSION['csrf']]);
@@ -66,24 +61,48 @@ try {
         intelliFlowSignOut();
         apiReply(200, ['message' => 'Signed out.']);
     }
+    // Team routes check their own object permissions.
+    if ($path === 'master_data' || str_starts_with($path, 'master_data/')) {
+        require_once dirname(__DIR__, 2) . '/app/master_data/api/APIHandler.php';
+        [$status, $reply] = APIHandler::handle($method, $path, $user);
+        apiReply($status, $reply);
+    }
+    if (str_starts_with($path, 'approvals/')) {
+        require_once dirname(__DIR__, 2) . '/app/approvals/api/routes.php';
+        [$status, $reply] = intelliFlowApprovalsApi(intelliFlowApprovalService(), $method, $path, $_GET, $user,
+            intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null), 'apiBody');
+        apiReply($status, $reply);
+    }
     if (!intelliFlowCan($user, 'users', 'read')) { apiReply(403, ['error' => 'Only administrators can manage users.']); }
+    if (preg_match('#^users(?:/([1-9][0-9]{0,11})(?:/(update|delete))?)?$#D', $path, $match)) {
+        $id = isset($match[1]) ? (int) $match[1] : null;
+        $action = $match[2] ?? null;
+        $allowedMethods = $id === null ? ['GET', 'POST'] : ($action === null ? ['GET'] : ['POST']);
+        if (!in_array($method, $allowedMethods, true)) {
+            header('Allow: ' . implode(', ', $allowedMethods));
+            apiReply(405, ['error' => 'Method not allowed.']);
+        }
+        if ($method === 'POST' && !intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
+            apiReply(403, ['error' => 'Invalid CSRF token.']);
+        }
+
+        $service = intelliFlowUserService();
+        if ($method === 'GET') {
+            if ($id === null) { apiReply(200, ['users' => array_map('apiUser', $service->listUsers())]); }
+            apiReply(200, ['user' => apiUser($service->getUser($id))]);
+        }
+        if ($id === null) { apiReply(201, ['user' => apiUser($service->create(apiBody()))]); }
+        if ($action === 'update') { apiReply(200, ['user' => apiUser($service->update($id, apiBody()))]); }
+        $service->delete($id);
+        apiReply(200, ['message' => 'User deleted.']);
+    }
     if (in_array($method, ['POST', 'PUT', 'DELETE'], true) && !intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
         apiReply(403, ['error' => 'Invalid CSRF token.']);
     }
     if ($path === 'objects' && $method === 'GET') {
         apiReply(200, ['objects' => intelliFlowObjects(), 'actions' => intelliFlowActions()]);
     }
-    $service = intelliFlowUserService();
-    if ($path === 'users' && $method === 'GET') { apiReply(200, ['users' => array_map('apiUser', $service->listUsers())]); }
-    if ($path === 'users' && $method === 'POST') { apiReply(201, ['user' => apiUser($service->create(apiBody()))]); }
-    if (preg_match('#^users/([1-9][0-9]{0,11})$#D', $path, $match)) {
-        $id = (int) $match[1];
-        if ($method === 'GET') { apiReply(200, ['user' => apiUser($service->getUser($id))]); }
-        if ($method === 'PUT') { apiReply(200, ['user' => apiUser($service->update($id, apiBody()))]); }
-        if ($method === 'DELETE') { $service->delete($id); apiReply(200, ['message' => 'User deleted.']); }
-        apiReply(405, ['error' => 'Method not allowed.']);
-    }
-    if ($path === 'users' || $path === 'session' || $path === 'objects') { apiReply(405, ['error' => 'Method not allowed.']); }
+    if ($path === 'session' || $path === 'objects') { apiReply(405, ['error' => 'Method not allowed.']); }
     apiReply(404, ['error' => 'Endpoint not found.']);
 } catch (UserValidationException $exception) {
     apiReply(422, ['error' => $exception->getMessage()]);

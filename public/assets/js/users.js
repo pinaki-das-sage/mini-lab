@@ -34,7 +34,26 @@
     }
 
     function updatePermissionVisibility() {
-        document.getElementById('permission-editor').hidden = role.value === 'admin';
+        const isAdmin = role.value === 'admin';
+        const presetButtons = document.getElementById('preset-buttons');
+        if (presetButtons) presetButtons.hidden = isAdmin;
+        document.querySelectorAll('#permission-editor tbody tr').forEach((row) => {
+            row.hidden = isAdmin && !row.hasAttribute('data-admin-grantable');
+        });
+    }
+
+    // Mirrors the user-type table in the approvals design doc.
+    const PRESETS = {
+        normal: { invoices: ['create', 'read', 'update'], approvals: ['read'] },
+        approver1: { invoices: ['read'], approvals: ['read'], approval_level_1: ['update'] },
+        approver2: { invoices: ['read'], approvals: ['read'], approval_level_2: ['update'] },
+    };
+
+    function applyPreset(name) {
+        const preset = PRESETS[name];
+        form.querySelectorAll('[data-object]').forEach((checkbox) => {
+            checkbox.checked = !checkbox.disabled && (preset[checkbox.dataset.object] || []).includes(checkbox.dataset.action);
+        });
     }
 
     function editUser(user = null) {
@@ -46,7 +65,7 @@
         form.elements.active.checked = user ? user.active : true;
         form.elements.password.required = !user;
         form.querySelectorAll('[data-object]').forEach((checkbox) => {
-            checkbox.checked = !!(user && user.permissions && user.permissions[checkbox.dataset.object] && user.permissions[checkbox.dataset.object][checkbox.dataset.action]);
+            checkbox.checked = !checkbox.disabled && user?.permissions?.[checkbox.dataset.object]?.[checkbox.dataset.action] === true;
         });
         document.getElementById('editor-title').textContent = user ? 'Edit user' : 'New user';
         updatePermissionVisibility();
@@ -88,7 +107,7 @@
             remove.addEventListener('click', async () => {
                 if (!window.confirm(`Delete user ${user.username}?`)) return;
                 try {
-                    await request('/users/' + user.id, { method: 'DELETE' });
+                    await request('/users/' + user.id + '/delete', { method: 'POST' });
                     editor.hidden = true;
                     await loadUsers();
                     showMessage('User deleted.');
@@ -101,12 +120,30 @@
     document.getElementById('new-user').addEventListener('click', () => editUser());
     document.getElementById('cancel-user').addEventListener('click', () => { editor.hidden = true; });
     role.addEventListener('change', updatePermissionVisibility);
+    form.querySelectorAll('[data-preset]').forEach((button) => {
+        button.addEventListener('click', () => applyPreset(button.dataset.preset));
+    });
+    // A user may approve at only one level; the server enforces the same rule.
+    const levelBoxes = form.querySelectorAll('tr[data-admin-grantable] [data-object]');
+    levelBoxes.forEach((checkbox) => {
+        checkbox.addEventListener('change', () => {
+            if (checkbox.checked && Array.from(levelBoxes).some((other) => other !== checkbox && other.checked)) {
+                checkbox.checked = false;
+                window.alert('A user can be an approver for only one approval level.');
+            }
+        });
+    });
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
+        const approvalsRead = form.querySelector('[data-object="approvals"][data-action="read"]');
+        if (role.value !== 'admin' && Array.from(levelBoxes).some((box) => box.checked) && approvalsRead && !approvalsRead.checked) {
+            window.alert('Approval level users also need Approvals: Read.');
+            return;
+        }
         const permissions = {};
         form.querySelectorAll('[data-object]').forEach((checkbox) => {
             if (!permissions[checkbox.dataset.object]) permissions[checkbox.dataset.object] = {};
-            permissions[checkbox.dataset.object][checkbox.dataset.action] = checkbox.checked;
+            permissions[checkbox.dataset.object][checkbox.dataset.action] = !checkbox.disabled && checkbox.checked;
         });
         const id = form.elements.id.value;
         const payload = {
@@ -118,7 +155,7 @@
         };
         if (form.elements.password.value) payload.password = form.elements.password.value;
         try {
-            await request(id ? '/users/' + id : '/users', { method: id ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+            await request(id ? '/users/' + id + '/update' : '/users', { method: 'POST', body: JSON.stringify(payload) });
             editor.hidden = true;
             await loadUsers();
             showMessage(id ? 'User updated.' : 'User created.');

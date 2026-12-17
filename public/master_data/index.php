@@ -43,13 +43,26 @@ if (($_GET['view'] ?? null) === 'vendor') {
     return;
 }
 
+if (!intelliFlowCanAccessMasterData($user)) {
+    http_response_code(403);
+    intelliFlowRender('error.tpl', [
+        'user' => $user,
+        'title' => 'Access denied',
+        'message' => 'You do not have permission to access Master Data.',
+    ]);
+    return;
+}
+
+$vendorRead = intelliFlowCan($user, 'vendors', 'read');
+$vendorCreate = intelliFlowCan($user, 'vendors', 'create');
 intelliFlowRender('master_data/master_data.tpl', [
     'user' => $user,
     'title' => 'Master Data',
+    'show_vendor_tab' => $vendorRead || $vendorCreate,
     'permissions' => [
         'vendors' => [
-            'read' => intelliFlowCan($user, 'vendors', 'read'),
-            'create' => intelliFlowCan($user, 'vendors', 'create'),
+            'read' => $vendorRead,
+            'create' => $vendorCreate,
         ],
         'gl_accounts' => [
             'read' => intelliFlowCan($user, 'gl_accounts', 'read'),

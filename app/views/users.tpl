@@ -20,10 +20,10 @@ Purpose: Provides the administrator user list and per-object permission editor.
       <label class="check-label"><input name="active" type="checkbox" checked> Active</label>
       <div id="permission-editor"><h3>Object permissions</h3><p>Permissions are granted to non-admin users. User management is admin-only.</p>
       <div class="table-wrap"><table><thead><tr><th>Object</th>{foreach $actions as $action}<th>{$action|capitalize|escape}</th>{/foreach}</tr></thead>
-      <tbody>{foreach $objects as $key => $label}<tr><th scope="row">{$label|escape}</th>{foreach $actions as $action}<td><label class="permission-check"><input type="checkbox" data-object="{$key|escape}" data-action="{$action|escape}"><span class="sr-only">{$action|escape} {$label|escape}</span></label></td>{/foreach}</tr>{/foreach}</tbody></table></div></div>
+      <tbody>{foreach $objects as $key => $label}<tr><th scope="row">{$label|escape}</th>{foreach $actions as $action}<td><label class="permission-check"><input type="checkbox" data-object="{$key|escape}" data-action="{$action|escape}"{if empty($object_actions[$key][$action])} disabled{/if}><span class="sr-only">{$action|escape} {$label|escape}</span></label></td>{/foreach}</tr>{/foreach}</tbody></table></div></div>
       <div class="form-actions"><button class="button" type="submit">Save user</button><button id="cancel-user" class="button button--secondary" type="button">Cancel</button></div>
     </form>
   </section>
 </section>
 {/block}
-{block name='scripts'}<script src="{$base_path|escape}/assets/js/users.js" defer></script>{/block}
+{block name='scripts'}<script src="{$base_path|escape}/assets/js/users.js?v=2" defer></script>{/block}
