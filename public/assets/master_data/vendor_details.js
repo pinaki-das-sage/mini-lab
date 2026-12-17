@@ -100,20 +100,7 @@
 
     function comments(value) {
         const content = element('div', 'vendor-comments-content');
-        if (/^\s*success\b/i.test(value)) {
-            const [summary, ...details] = value.split(/\s+(?=(?:key|id|href)[ \t]*:)/i);
-            const reason = summary.replace(/^\s*success\b[ \t]*:?/i, '').trim();
-            const vendorId = details.find(field => /^id[ \t]*:/i.test(field))
-                ?.replace(/^id[ \t]*:/i, '').trim();
-            content.append(element('span', 'status-badge status-badge--active', 'Success'));
-            if (reason) content.append(element('div', null, 'Reason: ' + reason));
-            if (vendorId) content.append(element('div', null, 'ID: ' + vendorId));
-        } else {
-            if (/^\s*error\b/i.test(value)) {
-                content.append(element('span', 'status-badge status-badge--error', 'Error'));
-            }
-            content.append(element('div', null, value));
-        }
+        content.append(element('span', 'status-badge status-badge--error', 'Error'), element('div', null, value));
         return content;
     }
 
@@ -270,7 +257,13 @@
                 ['1099 Box', details.form1099?.box],
             ])),
         ];
-        if (syncComments) additional.push(section('Synchronization Comments', comments(syncComments)));
+        if (/^success(?:\s*$|: Vendor synchronized with Sage Intacct\.| Vendor (?:synchronization|processing) completed\.)/i.test(syncComments ?? '')) {
+            additional.push(section('Synchronization Status', element('span', 'status-badge status-badge--active', 'Success')));
+        } else if (syncComments === 'PENDING: Sage Intacct synchronization is awaiting confirmation.') {
+            additional.push(section('Synchronization Status', element('p', null, 'Awaiting confirmation')));
+        } else if (syncComments) {
+            additional.push(section('Synchronization Comments', comments(syncComments)));
+        }
 
         renderTabs([
             ['Supplier', [

@@ -95,6 +95,7 @@
 
     function fieldValue(record, field) {
         if (field === 'sync') {
+            if (syncCommentState(record.comments) === 'failure') return 'Failed';
             if (record.source === 'intacct') return 'In Sage Intacct';
             return record.can_sync ? 'Unsynchronized' : 'Unverified';
         }
@@ -258,6 +259,13 @@
         if (status) td.replaceChildren(badge(status.label, status.badge));
     }
 
+    function syncCommentState(comments) {
+        if (!comments?.trim()) return 'unattempted';
+        if (/^\s*success(?:\s*$|: Vendor synchronized with Sage Intacct\.| Vendor (?:synchronization|processing) completed\.)/i.test(comments)) return 'success';
+        if (comments === 'PENDING: Sage Intacct synchronization is awaiting confirmation.') return 'pending';
+        return 'failure';
+    }
+
     function vendorRow(vendor) {
         const row = document.createElement('tr');
         cell(row, vendor.code); cell(row, vendor.name); cell(row, vendor.email_address);
@@ -265,10 +273,17 @@
         cell(row, vendor.payment_term_code).style.whiteSpace = 'break-spaces';
         cell(row, vendor.currency_code);
         statusCell(row, vendor.status);
-        cell(row, displayValue('source', vendor.source));
+        const sourceCell = cell(row, displayValue('source', vendor.source));
+        const outcome = syncCommentState(vendor.comments);
+        if (outcome === 'pending') sourceCell.append(' — Awaiting confirmation');
         const commentsCell = cell(row);
         commentsCell.className = 'vendor-comments';
-        renderComments(commentsCell, vendor.comments);
+        commentsCell.textContent = outcome === 'unattempted' ? 'Not attempted' : '';
+        if (outcome === 'success') {
+            commentsCell.style.textAlign = 'center';
+            commentsCell.appendChild(badge('Success', 'active'));
+        }
+        if (outcome === 'failure') renderComments(commentsCell, vendor.comments);
         const actions = document.createElement('td');
         actions.className = 'row-actions';
         actions.appendChild(actionButton('View', 'vendor-view', vendor));
@@ -283,30 +298,11 @@
     }
 
     function renderComments(container, comments) {
-        if (!comments || !comments.trim()) {
-            container.textContent = 'Not attempted';
-            return;
-        }
         const content = document.createElement('div');
         content.className = 'vendor-comments-content';
-        let lines = [comments];
-        if (/^\s*success\b/i.test(comments)) {
-            content.appendChild(badge('Success', 'active'));
-            const [summary, ...fields] = comments.split(/\s+(?=(?:key|id|href)[ \t]*:)/i);
-            const reason = summary.replace(/^\s*success\b[ \t]*:?/i, '').trim();
-            const vendorId = fields.find(field => /^id[ \t]*:/i.test(field))
-                ?.replace(/^id[ \t]*:/i, '').trim();
-            lines = [];
-            if (reason) lines.push(`Reason: ${reason}`);
-            if (vendorId) lines.push(`ID: ${vendorId}`);
-        } else if (/^\s*error\b/i.test(comments)) {
-            content.appendChild(badge('Error', 'error'));
-        }
-        for (const line of lines) {
-            const message = document.createElement('div');
-            message.textContent = line;
-            content.appendChild(message);
-        }
+        const message = document.createElement('div');
+        message.textContent = comments;
+        content.append(badge('Error', 'error'), message);
         container.replaceChildren(content);
     }
 
@@ -464,7 +460,7 @@
                 updateFilterOptions(vendorPage);
                 renderPage(vendorPage);
             }
-            showMessage(/^success\b/i.test(vendor.comments || '') ? vendor.comments : 'Vendor is available in Sage Intacct.');
+            showMessage('Vendor is available in Sage Intacct.');
         } catch (err) {
             showMessage(err.message, true);
         } finally {
@@ -521,9 +517,10 @@
                         ['Currency', vendor.currency_code],
                         ['Status', status],
                     ];
-                    if (vendor.comments?.trim()) {
-                        entries.push(['Comments', vendor.comments]);
-                    }
+                    const outcome = syncCommentState(vendor.comments);
+                    if (outcome === 'failure') entries.push(['Comments', vendor.comments]);
+                    if (outcome === 'success') entries.push(['Synchronization status', 'Success']);
+                    if (outcome === 'pending') entries.push(['Synchronization status', 'Awaiting confirmation']);
                     showDetails('Vendor Details', entries, { key: id, source });
                 } catch (err) { showMessage(err.message, true); }
             }

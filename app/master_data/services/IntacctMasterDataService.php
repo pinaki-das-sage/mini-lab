@@ -12,6 +12,8 @@ final class IntacctMasterDataService
         'term.id', 'currency', 'status',
     ];
     private const ACCOUNT = 'general-ledger/account';
+    private const SUCCESS = 'Success';
+    private const FAILURE = 'Vendor synchronization failed';
     private const PENDING = 'PENDING: Sage Intacct synchronization is awaiting confirmation.';
     private const UNCERTAIN = 'ERROR [RECONCILIATION_REQUIRED]: ';
 
@@ -143,9 +145,14 @@ final class IntacctMasterDataService
                 throw new MasterDataConflictException('The saved Sage Intacct key could not be verified. Review the existing link before syncing.');
             }
             $payload = IntacctVendorConverter::convertOracleVendorToIntacct($vendor);
-        } catch (IntacctException | MasterDataValidationException | MasterDataConflictException $error) {
+        } catch (IntacctException $error) {
+            $failure = $this->awaitingConfirmation($vendor)
+                ? $this->commentText($error->responseMessage ?? '')
+                : $this->saveFailure($vendor, $error->responseMessage);
+            throw new IntacctException($failure, $error->httpStatus);
+        } catch (MasterDataValidationException | MasterDataConflictException $error) {
             if (!$this->awaitingConfirmation($vendor)) {
-                $this->saveFailure($vendor, 'ERROR: ' . $error->getMessage());
+                $this->saveFailure($vendor, $error->getMessage());
             }
             throw $error;
         }
@@ -169,7 +176,7 @@ final class IntacctMasterDataService
             }
         } catch (IntacctException $error) {
             if (!$error->createSent || in_array($error->httpStatus, [400, 401, 403, 404, 422], true)) {
-                $failure = $this->saveFailure($vendor, 'ERROR: ' . $error->getMessage());
+                $failure = $this->saveFailure($vendor, $error->responseMessage);
                 throw new IntacctException($failure, $error->httpStatus);
             }
             try {
@@ -178,19 +185,13 @@ final class IntacctMasterDataService
                 $record = null;
             }
             if ($record === null) {
-                $failure = $this->saveFailure($vendor, self::UNCERTAIN . $error->getMessage()
-                    . ' Check Sage Intacct for this vendor before another creation can be attempted.');
-                throw new MasterDataConflictException($failure);
+                // Keep the pending claim until a subsequent lookup can verify the remote outcome.
+                throw new MasterDataConflictException($this->commentText($error->responseMessage ?? ''));
             }
         }
 
         $this->intacct->invalidateQueryCache(self::VENDOR, self::VENDOR_FIELDS);
-        try {
-            $local = $this->reconcile($vendor, $record);
-        } catch (MasterDataConflictException $error) {
-            $failure = $this->saveFailure($vendor, self::UNCERTAIN . $error->getMessage());
-            throw new MasterDataConflictException($failure);
-        }
+        $local = $this->reconcile($vendor, $record);
         // The create response can contain identity fields only. Use the submitted fields until the list reloads.
         $record = (object) (get_object_vars($record) + $payload);
         return $this->vendorRow($record, $local['comments']);
@@ -242,15 +243,11 @@ final class IntacctMasterDataService
     private function reconcile(array $vendor, object $record, bool $passive = false): array
     {
         $key = (string) $record->key;
-        if ($vendor['intacct_vendor_id'] === $key && !$this->awaitingConfirmation($vendor)) { return $vendor; }
-        $identity = $this->intacct->publicDetails((object) [
-            'id' => $record->id,
-            'key' => $key,
-            'href' => $this->href($record, self::VENDOR),
-        ]);
-        $success = $this->commentText("SUCCESS: Vendor synchronized with Sage Intacct.\n"
-            . "Key: {$identity->key}\nID: {$identity->id}\nHref: {$identity->href}");
-        $comments = $passive && !$this->awaitingConfirmation($vendor) ? $vendor['comments'] : $success;
+        if ($vendor['intacct_vendor_id'] === $key
+            && ($vendor['comments'] === self::SUCCESS || ($passive && !$this->awaitingConfirmation($vendor)))) {
+            return $vendor;
+        }
+        $comments = $passive && !$this->awaitingConfirmation($vendor) ? $vendor['comments'] : self::SUCCESS;
         for ($attempt = 0; $attempt < 2; $attempt++) {
             try {
                 if ($this->oracle->saveVendorSync($vendor, $key, $comments)) {
@@ -259,7 +256,8 @@ final class IntacctMasterDataService
                     return $vendor;
                 }
                 $current = $this->oracle->getVendor($vendor['id']);
-                if ($current['intacct_vendor_id'] === $key && !$this->awaitingConfirmation($current)) {
+                if ($current['intacct_vendor_id'] === $key
+                    && ($current['comments'] === self::SUCCESS || ($passive && !$this->awaitingConfirmation($current)))) {
                     return $current;
                 }
                 break;
@@ -271,9 +269,9 @@ final class IntacctMasterDataService
         throw new MasterDataConflictException('The vendor exists in Sage Intacct, but its Oracle link could not be saved. Refresh to reconcile the existing record.');
     }
 
-    private function saveFailure(array $vendor, string $message): string
+    private function saveFailure(array $vendor, ?string $message): string
     {
-        $message = $this->commentText($message);
+        $message = $this->commentText($message ?? '');
         try {
             $this->oracle->saveVendorSync($vendor, $vendor['intacct_vendor_id'], $message);
         } catch (Throwable $error) {
@@ -287,11 +285,11 @@ final class IntacctMasterDataService
     {
         $message = trim(preg_replace('/(?!\n)[\p{Cc}\p{Cf}]/u', '', $message) ?? $message);
         preg_match('/\A[\s\S]{0,2000}/u', $message, $match);
-        $message = substr($match[0] ?? 'ERROR: Sage Intacct returned an invalid message.', 0, 4000);
+        $message = substr($match[0] ?? '', 0, 4000);
         while (preg_match('//u', $message) !== 1) {
             $message = substr($message, 0, -1);
         }
-        return $message;
+        return $message === '' ? self::FAILURE : $message;
     }
 
     private function vendorRow(object $record, ?string $comments): array

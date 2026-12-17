@@ -222,6 +222,7 @@ th, td { padding: .7rem; border-bottom: 1px solid #dfe5f0; }
 #master-data-app .vendor-comments { min-width:8rem; max-width:18rem; text-align:left; }
 :is(#master-data-app, #vendor-details-page) .vendor-comments-content { display:flex; flex-direction:column; align-items:flex-start; gap:.25rem; text-align:left; }
 :is(#master-data-app, #vendor-details-page) .vendor-comments-content > div { max-width:100%; white-space:pre-wrap; overflow-wrap:anywhere; }
+#master-data-app .vendor-comments .status-badge--error { align-self:center; }
 #master-data-app #record-additional, #vendor-details-page .vendor-details-heading a { text-decoration:none; }
 :is(#master-data-app, #vendor-details-page) .status-badge--error { color:#792433; background:#fff0f0; }
 .status-badge { display:inline-block; padding:.15rem .55rem; border-radius:999px; font-size:.82rem; font-weight:700; }

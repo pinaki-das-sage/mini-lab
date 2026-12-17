@@ -6,8 +6,12 @@ require_once __DIR__ . '/IntacctQueryCache.php';
 
 final class IntacctException extends RuntimeException
 {
-    public function __construct(string $message, public int $httpStatus = 0, public bool $createSent = false)
-    {
+    public function __construct(
+        string $message,
+        public int $httpStatus = 0,
+        public bool $createSent = false,
+        public ?string $responseMessage = null
+    ) {
         parent::__construct($message);
     }
 }
@@ -232,25 +236,35 @@ final class IntacctClient
                 ? 'Sage Intacct request timed out.' : 'Sage Intacct is currently unreachable.', $status, $idempotencyKey !== null);
         }
         $response = json_decode($raw);
+        $responseErrors = array_values(array_filter([
+            $response->error ?? null,
+            $response->{'ia::error'} ?? null,
+            $response->errors ?? null,
+        ], static fn ($error) => $error !== null));
         if ($status < 200 || $status >= 300) {
             error_log(sprintf('Sage Intacct request failed (HTTP %d).', $status));
             if ($isOAuth) {
                 throw new IntacctException(self::oauthError($response, $status, $passwordGrant));
             }
-            $details = $this->errorDetails($response->error ?? $response->{'ia::error'}
-                ?? $response->errors ?? $response->{'ia::result'} ?? $response);
+            $details = $this->errorDetails($responseErrors[0] ?? $response->{'ia::result'} ?? $response);
             throw new IntacctException(
                 'Sage Intacct HTTP ' . $status . ($details ? ': ' . implode(' | ', $details) : '.'),
                 $status,
-                $idempotencyKey !== null
+                $idempotencyKey !== null,
+                implode(' | ', $this->errorDetails($responseErrors ?: ($response->{'ia::result'} ?? $response), true))
             );
         }
-        if (!is_object($response) || isset($response->error) || isset($response->{'ia::error'}) || isset($response->errors)) {
+        if (!is_object($response) || $responseErrors !== []) {
             if ($isOAuth) {
                 throw new IntacctException(is_object($response) ? self::oauthError($response, $status, $passwordGrant)
                     : 'Sage Intacct returned an invalid OAuth token response.');
             }
-            throw new IntacctException('Sage Intacct returned an invalid response.', $status, $idempotencyKey !== null);
+            throw new IntacctException(
+                'Sage Intacct returned an invalid response.',
+                $status,
+                $idempotencyKey !== null,
+                implode(' | ', $this->errorDetails($responseErrors, true))
+            );
         }
         return $response;
     }
@@ -335,27 +349,49 @@ final class IntacctClient
         }
     }
 
-    private function errorDetails($error): array
+    private function errorDetails($error, bool $messagesOnly = false): array
     {
         $details = [];
         if (is_object($error)) {
-            $code = $error->code ?? $error->errorCode ?? null;
-            $message = $error->message ?? $error->description ?? $error->errorDescription ?? null;
-            if (is_string($code) || is_string($message)) {
-                $details[] = $this->tokens->redact(
-                    (is_string($code) ? '[' . $code . '] ' : '') . (is_string($message) ? $message : '')
-                );
+            if ($messagesOnly) {
+                foreach (['message', 'description', 'errorDescription', 'detail'] as $field) {
+                    $value = $error->$field ?? null;
+                    if (!is_string($value)) { continue; }
+                    $message = $this->cleanErrorMessage($value);
+                    if ($message !== null) {
+                        $details[] = $message;
+                        break;
+                    }
+                }
+            } else {
+                $code = $error->code ?? $error->errorCode ?? null;
+                $message = $error->message ?? $error->description ?? $error->errorDescription ?? null;
+                if (is_string($code) || is_string($message)) {
+                    $details[] = $this->tokens->redact(
+                        (is_string($code) ? '[' . $code . '] ' : '') . (is_string($message) ? $message : '')
+                    );
+                }
             }
-            foreach (['details', 'errors', 'error', 'additionalInfo'] as $field) {
+            foreach (['details', 'errors', 'error', 'additionalInfo', 'ia::error'] as $field) {
                 if (isset($error->$field)) {
-                    $details = array_merge($details, $this->errorDetails($error->$field));
+                    $details = array_merge($details, $this->errorDetails($error->$field, $messagesOnly));
                 }
             }
         } elseif (is_array($error)) {
             foreach ($error as $item) {
-                $details = array_merge($details, $this->errorDetails($item));
+                $details = array_merge($details, $this->errorDetails($item, $messagesOnly));
             }
+        } elseif ($messagesOnly && is_string($error) && !preg_match('/\A[A-Za-z0-9_-]+\z/', trim($error))) {
+            $message = $this->cleanErrorMessage($error);
+            if ($message !== null) { $details[] = $message; }
         }
         return array_values(array_unique($details));
+    }
+
+    private function cleanErrorMessage(string $value): ?string
+    {
+        $lines = preg_split('/(?:^|\R)[\t ]*(?:stack trace\b|traceback\b|#\d+\s|at\s+\S+\()/i', $value, 2);
+        $message = trim($lines[0]);
+        return $message === '' || is_array(json_decode($message, true)) ? null : $this->tokens->redact($message);
     }
 }
