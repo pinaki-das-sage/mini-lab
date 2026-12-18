@@ -94,12 +94,12 @@ try {
     $flash = $_SESSION['approvals_flash'] ?? null;
     unset($_SESSION['approvals_flash']);
     $approverOnly = $approvalLevels !== [] && ($user['role'] ?? '') !== 'admin';
-    $view = $_GET['view'] ?? ($approverOnly ? 'level' . $approvalLevels[0] : 'all');
+    $view = $_GET['view'] ?? ($approverOnly ? 'waiting' : 'all');
     $reader = new ApprovalInvoiceReader($db);
 
     if ($view === 'all' || $view === 'waiting') {
-        if ($approverOnly) {
-            approvalsFail($user, 403, 'Approvers work from their level queues only.');
+        if ($view === 'waiting' && ($user['role'] ?? '') !== 'admin' && $approvalLevels === []) {
+            approvalsFail($user, 403, 'Waiting approvals are for approvers only.');
         }
         if (!intelliFlowCan($user, 'invoices', 'read')) {
             approvalsFail($user, 403, 'You do not have permission to view invoices.');
@@ -109,6 +109,14 @@ try {
             : ['PENDING_APPROVAL', 'PARTIALLY_APPROVED'];
         $search = is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']), 0, 100) : '';
         $status = is_string($_GET['status'] ?? null) && in_array($_GET['status'], $statuses, true) ? $_GET['status'] : '';
+        // A level 1 approver only waits on submitted bills; a level 2 approver only on partially approved ones.
+        if ($view === 'waiting' && ($user['role'] ?? '') !== 'admin' && $approvalLevels === [1]) {
+            $statuses = ['PENDING_APPROVAL'];
+            $status = 'PENDING_APPROVAL';
+        } elseif ($view === 'waiting' && ($user['role'] ?? '') !== 'admin' && $approvalLevels === [2]) {
+            $statuses = ['PARTIALLY_APPROVED'];
+            $status = 'PARTIALLY_APPROVED';
+        }
         $page = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT);
         $perPage = filter_var($_GET['per_page'] ?? ApprovalInvoiceReader::PAGE_SIZES[0], FILTER_VALIDATE_INT);
         $result = $view === 'all'

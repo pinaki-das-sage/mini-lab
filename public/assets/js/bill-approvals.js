@@ -28,9 +28,8 @@ if (document.querySelector('[data-bill-view-toggle]')) {
     };
 
     const applyView = (view) => {
-        const isList = view === 'list';
-        document.querySelectorAll('.bill-cards').forEach((billList) => {
-            billList.classList.toggle('bill-cards--list', isList);
+        document.querySelectorAll('[data-bill-view-panel]').forEach((panel) => {
+            panel.hidden = panel.dataset.billViewPanel !== view;
         });
         document.querySelectorAll('[data-bill-view]').forEach((button) => {
             const active = button.dataset.billView === view;

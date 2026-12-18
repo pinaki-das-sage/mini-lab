@@ -14,7 +14,7 @@ Purpose: Level approvals screen: one section per approval level the user holds, 
     <button type="button" class="view-toggle__button view-toggle__button--active" data-bill-view="cards" aria-pressed="true">Cards</button>
     <button type="button" class="view-toggle__button" data-bill-view="list" aria-pressed="false">List</button>
   </div>
-  <div class="bill-cards">
+  <div class="bill-cards" data-bill-view-panel="cards">
   {foreach $section.invoices as $invoice}
     <article class="bill-card">
       <header class="bill-card__header">
@@ -42,6 +42,31 @@ Purpose: Level approvals screen: one section per approval level the user holds, 
   {foreachelse}
     <p class="hint">No invoices are waiting for level {$section.level|escape} approval.</p>
   {/foreach}
+  </div>
+  <div class="table-wrap" data-bill-view-panel="list" hidden>
+    <table class="bill-table">
+      <thead>
+        <tr><th>Invoice</th><th>Vendor</th><th>Total</th><th>Submitted by</th><th>Waiting since</th>{if $section.level == 2}<th>Approved at level 1 by</th>{/if}<th>GL coding</th><th>Actions</th></tr>
+      </thead>
+      <tbody>
+        {foreach $section.invoices as $invoice}
+          <tr>
+            <td><strong>{$invoice.invoice_number|escape}</strong><br><span class="hint">Bill ID {$invoice.id|escape}</span></td>
+            <td>{$invoice.vendor_name|escape}</td>
+            <td>{$invoice.total_amount|escape} {$invoice.currency_code|escape}</td>
+            <td>{$invoice.submitted_by|escape}</td>
+            <td>{$invoice.waiting_since|escape}<br><span class="hint">Levels needed {$invoice.required_levels|escape}</span></td>
+            {if $section.level == 2}<td>{$invoice.level1_by|default:'Unknown'|escape}{if $invoice.level1_at} <span class="hint">({$invoice.level1_at|escape})</span>{/if}</td>{/if}
+            <td{if $invoice.line_count > 0} class="bill-card__gl--{if $invoice.gl_ready}active{else}inactive{/if}"{/if}>{if $invoice.line_count == 0}—{elseif $invoice.gl_ready}Active{else}Inactive{/if}</td>
+            <td class="bill-table__actions">
+              <form method="post" action="{$base_path|escape}/approvals/index.php"><input type="hidden" name="csrf" value="{$csrf|escape}"><input type="hidden" name="action" value="open_detail"><input type="hidden" name="invoice_id" value="{$invoice.id|escape}"><button type="submit" class="button button--small button--secondary">Review</button></form>
+            </td>
+          </tr>
+        {foreachelse}
+          <tr><td colspan="{if $section.level == 2}8{else}7{/if}" class="hint">No invoices are waiting for level {$section.level|escape} approval.</td></tr>
+        {/foreach}
+      </tbody>
+    </table>
   </div>
 </div>
 

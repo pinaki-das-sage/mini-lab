@@ -14,7 +14,7 @@ Purpose: Bill approvals, All bills section: every bill, shared by all employees,
     <button type="button" class="view-toggle__button view-toggle__button--active" data-bill-view="cards" aria-pressed="true">Cards</button>
     <button type="button" class="view-toggle__button" data-bill-view="list" aria-pressed="false">List</button>
   </div>
-  <div class="bill-cards">
+  <div class="bill-cards" data-bill-view-panel="cards">
     {foreach $invoices as $invoice}
       <article class="bill-card bill-card--{$invoice.status|lower|escape}">
         <header class="bill-card__header">
@@ -51,6 +51,42 @@ Purpose: Bill approvals, All bills section: every bill, shared by all employees,
     {foreachelse}
       <p class="hint">No bills found.</p>
     {/foreach}
+  </div>
+  <div class="table-wrap" data-bill-view-panel="list" hidden>
+    <table class="bill-table">
+      <thead>
+        <tr><th>Invoice</th><th>Vendor</th><th>Invoice date</th><th>Total</th><th>Status</th><th>Submitted by</th><th>GL account</th><th>Actions</th></tr>
+      </thead>
+      <tbody>
+        {foreach $invoices as $invoice}
+          <tr>
+            <td><strong>{$invoice.invoice_number|escape}</strong><br><span class="hint">Bill ID {$invoice.id|escape}</span></td>
+            <td>{$invoice.vendor_name|escape}</td>
+            <td>{$invoice.invoice_date|default:'—'|escape}</td>
+            <td>{$invoice.total_amount|escape} {$invoice.currency_code|escape}</td>
+            <td><span class="bill-card__status bill-card__status--{$invoice.status|lower|escape}">{$invoice.status_label|escape}</span></td>
+            <td>{if $invoice.submitted_by}{$invoice.submitted_by|escape}{if $invoice.submitted_at}<br><span class="hint">{$invoice.submitted_at|escape}</span>{/if}{else}not submitted yet{/if}</td>
+            <td{if $invoice.gl_status} class="bill-card__gl--{$invoice.gl_status|lower|escape}"{/if}>{$invoice.gl_status|default:'—'|escape}</td>
+            <td class="bill-table__actions">
+              <a class="bill-card__link" href="{$base_path|escape}/approvals/index.php?view=detail&amp;id={$invoice.id|escape:'url'}">View details</a>
+              {if ($invoice.status === 'EXTRACTED' || $invoice.status === 'REJECTED') && $can_submit}
+              <a class="button button--small button--secondary" href="{$base_path|escape}/ingestion/index.php?view=edit&amp;invoice_id={$invoice.id|escape:'url'}">Edit</a>
+              {/if}
+              {if $invoice.status === 'EXTRACTED' && $can_submit}
+              <form method="post" action="{$base_path|escape}/approvals/index.php">
+                <input type="hidden" name="csrf" value="{$csrf|escape}">
+                <input type="hidden" name="action" value="submit">
+                <input type="hidden" name="invoice_id" value="{$invoice.id|escape}">
+                <button class="button button--small" type="submit">Submit</button>
+              </form>
+              {/if}
+            </td>
+          </tr>
+        {foreachelse}
+          <tr><td colspan="8" class="hint">No bills found.</td></tr>
+        {/foreach}
+      </tbody>
+    </table>
   </div>
   {include file='approvals/bills_pager.tpl'}
 </div>

@@ -14,7 +14,7 @@ Purpose: Bill approvals, Waiting approvals section: submitted, partially approve
     <button type="button" class="view-toggle__button view-toggle__button--active" data-bill-view="cards" aria-pressed="true">Cards</button>
     <button type="button" class="view-toggle__button" data-bill-view="list" aria-pressed="false">List</button>
   </div>
-  <div class="bill-cards">
+  <div class="bill-cards" data-bill-view-panel="cards">
     {foreach $invoices as $invoice}
       <article class="bill-card bill-card--{$invoice.status|lower|escape}">
         <header class="bill-card__header">
@@ -35,7 +35,7 @@ Purpose: Bill approvals, Waiting approvals section: submitted, partially approve
         <footer class="bill-card__footer">
           <a class="bill-card__link" href="{$base_path|escape}/approvals/index.php?view=detail&amp;id={$invoice.id|escape:'url'}">View details</a>
           <div class="bill-card__buttons">
-            {if ($invoice.status === 'PENDING_APPROVAL' || $invoice.status === 'REJECTED') && $can_submit}
+            {if $invoice.status === 'REJECTED' && $can_submit}
             <a class="button button--small button--secondary" href="{$base_path|escape}/ingestion/index.php?view=edit&amp;invoice_id={$invoice.id|escape:'url'}">Edit</a>
             {/if}
             {include file='approvals/waiting_actions.tpl' invoice=$invoice}
@@ -45,6 +45,35 @@ Purpose: Bill approvals, Waiting approvals section: submitted, partially approve
     {foreachelse}
       <p class="hint">No bills found.</p>
     {/foreach}
+  </div>
+  <div class="table-wrap" data-bill-view-panel="list" hidden>
+    <table class="bill-table">
+      <thead>
+        <tr><th>Invoice</th><th>Vendor</th><th>Total</th><th>Stage</th><th>Submitted by</th><th>Level 1</th><th>Level 2</th><th>Actions</th></tr>
+      </thead>
+      <tbody>
+        {foreach $invoices as $invoice}
+          <tr class="bill-table__row--{$invoice.status|lower|escape}">
+            <td><strong>{$invoice.invoice_number|escape}</strong><br><span class="hint">Bill ID {$invoice.id|escape}</span></td>
+            <td>{$invoice.vendor_name|escape}</td>
+            <td>{$invoice.total_amount|escape} {$invoice.currency_code|escape}</td>
+            <td><span class="bill-card__status bill-card__status--{$invoice.status|lower|escape}">{$invoice.stage|escape}</span></td>
+            <td>{if $invoice.submitted_by}{$invoice.submitted_by|escape}{if $invoice.submitted_at}<br><span class="hint">{$invoice.submitted_at|escape}</span>{/if}{else}not submitted yet{/if}</td>
+            <td>{if $invoice.level1_by}{$invoice.level1_by|escape}<br><span class="hint">{$invoice.level1_at|escape}</span>{else}Yet to be approved{/if}</td>
+            <td>{if $invoice.level2_by}{$invoice.level2_by|escape}<br><span class="hint">{$invoice.level2_at|escape}</span>{elseif $invoice.required_levels == 1}Not required{else}Yet to be approved{/if}</td>
+            <td class="bill-table__actions">
+              <a class="bill-card__link" href="{$base_path|escape}/approvals/index.php?view=detail&amp;id={$invoice.id|escape:'url'}">View details</a>
+              {if $invoice.status === 'REJECTED' && $can_submit}
+              <a class="button button--small button--secondary" href="{$base_path|escape}/ingestion/index.php?view=edit&amp;invoice_id={$invoice.id|escape:'url'}">Edit</a>
+              {/if}
+              {include file='approvals/waiting_actions.tpl' invoice=$invoice}
+            </td>
+          </tr>
+        {foreachelse}
+          <tr><td colspan="8" class="hint">No bills found.</td></tr>
+        {/foreach}
+      </tbody>
+    </table>
   </div>
   {include file='approvals/bills_pager.tpl'}
 </div>
