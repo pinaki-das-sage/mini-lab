@@ -8,7 +8,7 @@
     const pageSize = 20;
     const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
     const vendorPage = createPage('vendor', 'code', 10, 'vendors');
-    const glPage = createPage('gl', 'number', 4, 'GL accounts');
+    const glPage = createPage('gl', 'number', 7, 'GL accounts');
     const syncingVendors = new Set();
     const vendorStatuses = new Map([
         ['ACTIVE', { label: 'Active', badge: 'active' }],
@@ -111,6 +111,7 @@
     function updateFilterOptions(state) {
         const form = document.getElementById(state.prefix + '-filters');
         for (const select of form.querySelectorAll('select[data-filter]')) {
+            if (select.dataset.filterOptions === 'static') continue;
             const field = select.dataset.filter;
             const selected = select.value;
             const values = [...new Set(state.records.map(record => fieldValue(record, field)))].filter(Boolean);
@@ -130,6 +131,10 @@
             value: control.tagName === 'SELECT' ? control.value : control.value.trim().toLocaleLowerCase(),
         })).filter(filter => filter.value);
         state.page = 1;
+        if (state.prefix === 'gl') {
+            loadPage(state, false, true);
+            return;
+        }
         renderPage(state);
     }
 
@@ -309,6 +314,7 @@
     function glRow(account) {
         const row = document.createElement('tr');
         cell(row, account.number); cell(row, account.name);
+        cell(row, account.accountType); cell(row, account.normalBalance); cell(row, account.closingType);
         statusCell(row, account.status);
         const actions = document.createElement('td');
         actions.className = 'row-actions';
@@ -317,7 +323,7 @@
         return row;
     }
 
-    async function loadPage(state, refresh = false) {
+    async function loadPage(state, refresh = false, showLoading = false) {
         const { prefix, columns, label } = state;
         const body = document.getElementById(prefix + '-rows');
         const error = document.getElementById(prefix + '-error');
@@ -328,7 +334,7 @@
         refreshButton.disabled = true;
         error.hidden = true;
         if (warning) warning.hidden = true;
-        if (refresh || !state.loaded) {
+        if (refresh || showLoading || !state.loaded) {
             state.loaded = false;
             document.getElementById(prefix + '-pagination').hidden = true;
             emptyRow(body, columns, (refresh ? 'Refreshing ' : 'Loading ') + label + '…');
@@ -336,7 +342,19 @@
 
         try {
             const path = prefix === 'vendor' ? '/master_data/vendors' : '/master_data/gl_accounts';
-            const result = await api(path + (refresh ? '?refresh=1' : ''));
+            const params = new URLSearchParams();
+            if (prefix === 'gl') {
+                const form = document.getElementById('gl-filters');
+                const search = form.querySelector('[data-filter="search"]').value.trim();
+                if (search) params.set('search', search);
+                for (const field of ['accountType', 'normalBalance', 'closingType']) {
+                    const value = form.querySelector('[data-filter="' + field + '"]').value;
+                    if (value) params.set(field, value);
+                }
+            }
+            if (refresh) params.set('refresh', '1');
+            const query = params.toString();
+            const result = await api(path + (query ? '?' + query : ''));
             if (requestId !== state.requestId) return;
             if (!Array.isArray(result.data)) throw new Error('The server returned an invalid list.');
 
@@ -580,7 +598,16 @@
                 try {
                     const account = await getGL(id);
                     const status = vendorStatuses.get(account.status)?.label ?? account.status;
-                    showDetails('GL Account Details', [['GL Account ID', account.id], ['Account Number', account.number], ['Account Name', account.name], ['Account Type', account.account_type], ['Active Status', status], ['Intacct GL Account ID', account.intacct_gl_account_id]]);
+                    showDetails('GL Account Details', [
+                        ['GL Account ID', account.id],
+                        ['Account Number', account.number],
+                        ['Account Name', account.name],
+                        ['Account Type', account.accountType ?? account.account_type],
+                        ['Normal Balance', account.normalBalance],
+                        ['Closing Type', account.closingType],
+                        ['Active Status', status],
+                        ['Intacct GL Account ID', account.intacct_gl_account_id],
+                    ]);
                 } catch (err) { showMessage(err.message, true); }
             }
         });

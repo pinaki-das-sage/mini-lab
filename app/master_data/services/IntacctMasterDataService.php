@@ -102,17 +102,45 @@ final class IntacctMasterDataService
             + ['details' => $this->intacct->publicDetails($record)];
     }
 
-    public function listGLAccounts(?string $search, ?string $active, bool $refresh = false): array
-    {
+    public function listGLAccounts(
+        ?string $search,
+        ?string $active,
+        bool $refresh = false,
+        ?string $accountType = null,
+        ?string $normalBalance = null,
+        ?string $closingType = null
+    ): array {
         $this->validateSearch($search);
         $active = $active === null ? null : strtoupper(trim($active));
         if ($active !== null && !in_array($active, ['Y', 'N'], true)) {
             throw new MasterDataValidationException('GL-account active value must be Y or N.');
         }
+        $accountType = $accountType === null ? null : trim($accountType);
+        $normalBalance = $normalBalance === null ? null : trim($normalBalance);
+        $closingType = $closingType === null ? null : trim($closingType);
+        $accountType = $accountType === '' ? null : $accountType;
+        $normalBalance = $normalBalance === '' ? null : $normalBalance;
+        $closingType = $closingType === '' ? null : $closingType;
+        if ($accountType !== null && !in_array($accountType, ['balanceSheet', 'incomeStatement'], true)) {
+            throw new MasterDataValidationException('GL-account accountType must be balanceSheet or incomeStatement.');
+        }
+        if ($normalBalance !== null && !in_array($normalBalance, ['debit', 'credit'], true)) {
+            throw new MasterDataValidationException('GL-account normalBalance must be debit or credit.');
+        }
+        if ($closingType !== null && !in_array($closingType, ['non-closing account', 'closing account'], true)) {
+            throw new MasterDataValidationException('GL-account closingType must be non-closing account or closing account.');
+        }
         $rows = [];
-        foreach ($this->intacct->queryForListing(self::ACCOUNT, ['key', 'id', 'name', 'status', 'href'], $refresh) as $record) {
+        foreach ($this->intacct->queryForListing(
+            self::ACCOUNT,
+            ['key', 'id', 'name', 'accountType', 'normalBalance', 'closingType', 'status', 'href'],
+            $refresh
+        ) as $record) {
             $row = $this->accountRow($record);
             if (($active === null || $row['active'] === ($active === 'Y'))
+                && ($accountType === null || $row['accountType'] === $accountType)
+                && ($normalBalance === null || $row['normalBalance'] === $normalBalance)
+                && ($closingType === null || $row['closingType'] === $closingType)
                 && $this->matchesSearch($search, $row['number'], $row['name'])) {
                 $rows[] = $row;
             }
@@ -322,6 +350,9 @@ final class IntacctMasterDataService
             'number' => (string) ($safe->id ?? ''),
             'name' => $this->text($safe->name ?? null),
             'account_type' => $this->text($safe->accountType ?? null),
+            'accountType' => $this->text($safe->accountType ?? null),
+            'normalBalance' => $this->text($safe->normalBalance ?? null),
+            'closingType' => $this->text($safe->closingType ?? null),
             'intacct_gl_account_id' => (string) $record->key,
             'status' => $status,
             'active' => in_array($status, ['ACTIVE', 'ACTIVE_NON_POSTING'], true),

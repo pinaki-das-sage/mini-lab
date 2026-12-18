@@ -102,6 +102,9 @@ Purpose: Provides vendor and GL-account master-data management.
         <div class="filter-group"><label for="gl-filter-id">Account ID</label><input id="gl-filter-id" data-filter="number" type="search"></div>
         <div class="filter-group"><label for="gl-filter-name">Account name</label><input id="gl-filter-name" data-filter="name" type="search"></div>
         <div class="filter-group"><label for="gl-status">Status</label><select id="gl-status" data-filter="status"><option value="">All</option></select></div>
+        <div class="filter-group"><label for="gl-account-type">Account Type</label><select id="gl-account-type" data-filter="accountType" data-filter-options="static"><option value="">All</option><option value="balanceSheet">Balance Sheet</option><option value="incomeStatement">Income Statement</option></select></div>
+        <div class="filter-group"><label for="gl-normal-balance">Normal Balance</label><select id="gl-normal-balance" data-filter="normalBalance" data-filter-options="static"><option value="">All</option><option value="debit">Debit</option><option value="credit">Credit</option></select></div>
+        <div class="filter-group"><label for="gl-closing-type">Closing Type</label><select id="gl-closing-type" data-filter="closingType" data-filter-options="static"><option value="">All</option><option value="non-closing account">Non-Closing Account</option><option value="closing account">Closing Account</option></select></div>
       </div>
       <div class="master-filter-actions">
         <button class="button button--secondary" type="submit">Apply Filters</button>
@@ -112,11 +115,14 @@ Purpose: Provides vendor and GL-account master-data management.
     </form></div>
     <p id="gl-error" class="notice notice--error" role="alert" hidden></p>
     <div class="card table-wrap master-table-wrap"><table id="gl-table" class="gl-table"><thead><tr>
-      <th scope="col" aria-sort="ascending"><button class="master-sort" type="button" data-sort="number">Account ID <span aria-hidden="true">↑</span></button></th>
+      <th scope="col" aria-sort="ascending"><button class="master-sort" type="button" data-sort="number">Account Number <span aria-hidden="true">↑</span></button></th>
       <th scope="col"><button class="master-sort" type="button" data-sort="name">Account Name <span aria-hidden="true">↕</span></button></th>
+      <th scope="col"><button class="master-sort" type="button" data-sort="accountType">Account Type <span aria-hidden="true">↕</span></button></th>
+      <th scope="col"><button class="master-sort" type="button" data-sort="normalBalance">Normal Balance <span aria-hidden="true">↕</span></button></th>
+      <th scope="col"><button class="master-sort" type="button" data-sort="closingType">Closing Type <span aria-hidden="true">↕</span></button></th>
       <th scope="col"><button class="master-sort" type="button" data-sort="status">Status <span aria-hidden="true">↕</span></button></th>
       <th scope="col">Actions</th>
-    </tr></thead><tbody id="gl-rows"><tr><td colspan="4">Loading GL accounts...</td></tr></tbody></table></div>
+    </tr></thead><tbody id="gl-rows"><tr><td colspan="7">Loading GL accounts...</td></tr></tbody></table></div>
     <nav id="gl-pagination" class="master-pagination" aria-label="GL account pages" hidden>
       <span class="pagination-summary" aria-live="polite"></span><div class="pagination-buttons"></div>
     </nav>
@@ -129,4 +135,4 @@ Purpose: Provides vendor and GL-account master-data management.
   </dialog>
 </section>
 {/block}
-{block name='scripts'}<script src="{$base_path|escape}/assets/master_data/master_data.js?v=12" defer></script>{/block}
+{block name='scripts'}<script src="{$base_path|escape}/assets/master_data/master_data.js?v=13" defer></script>{/block}

@@ -46,7 +46,7 @@ Paths are relative to `/api/index.php` under the app's base URL. All routes requ
 | `POST /master_data/vendors` | `vendors.create` and CSRF token | Creates an Oracle vendor. |
 | `POST /master_data/vendors/{vendorId}/sync` | `vendors.read`, `vendors.create`, and CSRF token | Synchronizes the Oracle vendor with Intacct. |
 | `GET /master_data/vendors/payment_terms` | `vendors.create` | Lists active Intacct AP payment terms. |
-| `GET /master_data/gl_accounts` | `gl_accounts.read` | Lists Intacct GL accounts and accepts `search`, `active=Y`, `active=N`, and `refresh=1`. |
+| `GET /master_data/gl_accounts` | `gl_accounts.read` | Lists Intacct GL accounts and accepts `search`, `active=Y`, `active=N`, `accountType`, `normalBalance`, `closingType`, and `refresh=1`. |
 | `GET /master_data/gl_accounts/{glAccountId}` | `gl_accounts.read` | Fetches an Intacct GL account by REST key. |
 
 Send the session's CSRF token in the `X-CSRF-Token` header for POST requests. Vendor status filters accept `ACTIVE`, `ACTIVE_NON_POSTING`, and `INACTIVE`. See the [Master Data OpenAPI schema](../../openapi/master_data/master-data.yaml) for request and response details.

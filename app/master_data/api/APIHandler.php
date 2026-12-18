@@ -76,8 +76,18 @@ final class APIHandler
             if (!intelliFlowCan($user, 'gl_accounts', 'read')) { return [403, ['error' => 'You do not have permission to read GL accounts.']]; }
             $search = isset($_GET['search']) && is_string($_GET['search']) ? $_GET['search'] : null;
             $active = isset($_GET['active']) && is_string($_GET['active']) ? $_GET['active'] : null;
+            $accountType = $_GET['accountType'] ?? null;
+            $normalBalance = $_GET['normalBalance'] ?? null;
+            $closingType = $_GET['closingType'] ?? null;
+            if (($accountType !== null && !is_string($accountType))
+                || ($normalBalance !== null && !is_string($normalBalance))
+                || ($closingType !== null && !is_string($closingType))) {
+                throw new MasterDataValidationException('GL-account filters must be strings.');
+            }
             $refresh = ($_GET['refresh'] ?? null) === '1';
-            return [200, ['success' => true, 'data' => self::intacctService($user)->listGLAccounts($search, $active, $refresh)]];
+            return [200, ['success' => true, 'data' => self::intacctService($user)->listGLAccounts(
+                $search, $active, $refresh, $accountType, $normalBalance, $closingType
+            )]];
         }
         if (preg_match('#^master_data/gl_accounts/([A-Za-z0-9_-]{1,50})$#D', $path, $match) && $method === 'GET') {
             if (!intelliFlowCan($user, 'gl_accounts', 'read')) { return [403, ['error' => 'You do not have permission to read GL accounts.']]; }

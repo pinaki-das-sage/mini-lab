@@ -203,13 +203,25 @@ glAccounts:
         in: query
         description: Filter by active state.
         schema: {type: string, enum: ['Y', 'N']}
+      - name: accountType
+        in: query
+        description: Filter GL accounts by account type.
+        schema: {type: string, enum: [balanceSheet, incomeStatement]}
+      - name: normalBalance
+        in: query
+        description: Filter GL accounts by normal balance.
+        schema: {type: string, enum: [debit, credit]}
+      - name: closingType
+        in: query
+        description: Filter GL accounts by period-end closing type.
+        schema: {type: string, enum: ['non-closing account', 'closing account']}
       - name: refresh
         in: query
         description: Bypass the Sage Intacct query cache when set to 1.
         schema: {type: integer, enum: [1]}
     responses:
       '200':
-        description: GL-account records matching the optional filters.
+        description: GL-account records matching the optional filters; supplied filters are combined using AND.
         content:
           application/json:
             schema:
@@ -329,12 +341,15 @@ CreateVendorRequest:
     status: {type: string, enum: [ACTIVE, ACTIVE_NON_POSTING, INACTIVE]}
 GLAccount:
   type: object
-  required: [id, number, name, account_type, active, source]
+  required: [id, number, name, account_type, accountType, normalBalance, closingType, active, source]
   properties:
     id: {type: string, pattern: '^[A-Za-z0-9_-]{1,50}$'}
     number: {type: string}
     name: {type: [string, 'null']}
     account_type: {type: [string, 'null']}
+    accountType: {type: [string, 'null'], enum: [balanceSheet, incomeStatement, null]}
+    normalBalance: {type: [string, 'null'], enum: [debit, credit, null]}
+    closingType: {type: [string, 'null'], enum: ['non-closing account', 'closing account', null]}
     intacct_gl_account_id: {type: string}
     active: {type: boolean}
     status: {type: string}
