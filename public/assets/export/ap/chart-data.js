@@ -1,6 +1,6 @@
 export const statusLabels = {
   DRAFT: "Draft", EXTRACTED: "Extracted", PENDING_REVIEW: "Pending review",
-  PENDING_APPROVAL: "Pending approval", APPROVED: "Approved", REJECTED: "Rejected",
+  PENDING_APPROVAL: "Pending approval", PARTIALLY_APPROVED: "Partially approved", APPROVED: "Approved", REJECTED: "Rejected",
   EXPORTED: "Exported", EXPORT_FAILED: "Export failed", SUBMITTED: "Submitted for approval",
   READY: "Ready to export", VENDOR_SETUP: "Vendor setup",
 };
@@ -86,18 +86,22 @@ export function buildChartData(data, state) {
   if (state.vendorSort === "value") vendor.rows.sort((a, b) => b.value - a.value || a.label.localeCompare(b.label));
 
   const needsCurrency = state.approvalMode === "value" && data.currency === "all";
-  const groups = (needsCurrency ? [] : data.workflow).map(row => [row.WORKFLOW,
-    Number(state.approvalMode === "count" ? row.INVOICE_COUNT : row.TOTAL_VALUE)]);
-  const total = groups.reduce((sum, [, value]) => sum + value, 0);
-  const approval = {
-    kind: "approval", emptyMessage: needsCurrency ? "Choose a currency to show bill value." : "", format: state.approvalMode === "count" ? number : format,
-    rows: groups.filter(([, value]) => value > 0).map(([key, value]) => ({
-      label: statusLabels[key] ?? key, value, color: statusColors[key],
-      filter: key === "READY" ? { flag: "ready", status: "" }
-        : key === "VENDOR_SETUP" ? { flag: "vendor_setup", status: "" } : { status: key },
-      description: new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(value / total),
-    })),
-  };
+  function workflowModel(source) {
+    const groups = (needsCurrency ? [] : source).map(row => [row.WORKFLOW,
+      Number(state.approvalMode === "count" ? row.INVOICE_COUNT : row.TOTAL_VALUE)]);
+    const total = groups.reduce((sum, [, value]) => sum + value, 0);
+    return {
+      kind: "approval", emptyMessage: needsCurrency ? "Choose a currency to show bill value." : "", format: state.approvalMode === "count" ? number : format,
+      rows: groups.filter(([, value]) => value > 0).map(([key, value]) => ({
+        label: statusLabels[key] ?? key, value, color: statusColors[key],
+        filter: key === "READY" ? { flag: "ready", status: "" }
+          : key === "VENDOR_SETUP" ? { flag: "vendor_setup", status: "" } : { status: key },
+        selected: key === "READY" ? state.flag === "ready"
+          : key === "VENDOR_SETUP" ? state.flag === "vendor_setup" : state.status === key && !state.flag,
+        description: new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(value / total),
+      })),
+    };
+  }
   const currency = {
     kind: "currency", format: number,
     rows: data.currencyMix.map(row => ({
@@ -105,7 +109,11 @@ export function buildChartData(data, state) {
       filter: { currency: row.CODE }, description: money(row.TOTAL_VALUE, row.CODE),
     })),
   };
-  return { trend, vendor, approval, currency };
+  return {
+    trend, vendor, currency,
+    approval: workflowModel(data.workflow),
+    apexApproval: workflowModel(data.workflowOptions ?? data.workflow),
+  };
 }
 
 export function pointLabel(point, format) {

@@ -13,7 +13,7 @@ vendorSpend:
         description: Filter to one invoice status. An omitted or empty value includes all statuses.
         schema:
           type: string
-          enum: ['', DRAFT, EXTRACTED, PENDING_REVIEW, PENDING_APPROVAL, APPROVED, REJECTED, EXPORTED, EXPORT_FAILED]
+          enum: ['', DRAFT, EXTRACTED, PENDING_REVIEW, PENDING_APPROVAL, PARTIALLY_APPROVED, APPROVED, REJECTED, EXPORTED, EXPORT_FAILED]
     responses:
       '200':
         description: USD totals for vendors with matching invoices. The array is empty if no invoices match.

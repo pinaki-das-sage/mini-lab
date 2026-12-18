@@ -145,9 +145,6 @@
   .ap-plot { height: 250px; }
 }
 
-.ap-view-tabs { display: flex; gap: .4rem; flex-wrap: wrap; border-bottom: 1px solid var(--ap-line); padding: .5rem 0 .8rem; }
-.ap-view-tabs a { padding: .55rem .85rem; border-radius: .5rem; text-decoration: none; color: var(--ap-muted); font-weight: 650; }
-.ap-view-tabs a[aria-current=page] { color: #fff; background: var(--ap-accent); }
 .ap-fields > input, .ap-fields > select { align-self: end; }
 .ap-fields > label[for=ap-search], .ap-fields > label[for=ap-status] { align-self: end; }
 .ap-saved { margin: .85rem 0; }

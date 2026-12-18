@@ -9,6 +9,10 @@ const numeric = value => (typeof value === "number" || typeof value === "string"
 const count = value => numeric(value) && Number.isInteger(Number(value)) && Number(value) >= 0;
 const amount = value => value === null || numeric(value);
 const code = value => typeof value === "string" && /^[A-Z]{3}$/.test(value);
+function workflowRows(rows) {
+  return Array.isArray(rows) && rows.every(row => row && typeof row.WORKFLOW === "string"
+    && count(row.INVOICE_COUNT) && amount(row.TOTAL_VALUE));
+}
 function invoiceRows(rows) {
   return Array.isArray(rows) && rows.every(row => row && row.INVOICE_ID != null && typeof row.INVOICE_NUMBER === "string"
     && typeof row.VENDOR_NAME === "string" && typeof row.STATUS === "string" && code(row.CURRENCY_CODE) && numeric(row.TOTAL_AMOUNT)
@@ -32,7 +36,7 @@ export function validateReport(data, section = "report") {
       !data.currencyMix.every(row => code(row.CODE) && count(row.INVOICE_COUNT) && numeric(row.TOTAL_VALUE)) ||
       !data.trend.every(row => typeof row.PERIOD_START === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.PERIOD_START) && count(row.INVOICE_COUNT)) ||
       !data.vendors.every(row => typeof row.VENDOR_NAME === "string" && row.VENDOR_ID != null && count(row.INVOICE_COUNT) && amount(row.TOTAL_VALUE)) ||
-      !data.workflow.every(row => typeof row.WORKFLOW === "string" && count(row.INVOICE_COUNT) && amount(row.TOTAL_VALUE))) {
+      !workflowRows(data.workflow) || (data.workflowOptions !== undefined && !workflowRows(data.workflowOptions))) {
     throw new Error("Invalid dashboard response from the data loader.");
   }
   return data;
