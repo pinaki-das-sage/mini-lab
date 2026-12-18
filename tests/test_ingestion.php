@@ -94,13 +94,14 @@ final class BrokenExtractor implements InvoiceExtractor
 
 $good = IngestionContract::normalize([
     'extractor' => 'test',
-    'vendor' => ['name' => "  Acme\n Supplies ", 'tax_id' => null],
+    'vendor' => ['name' => "  Acme\n Supplies ", 'tax_id' => null, 'location' => "  12 Main\n Road  "],
     'invoice_number' => 'INV-1', 'invoice_date' => '2026-12-01', 'due_date' => '2026-12-31', 'currency' => 'usd',
     'subtotal' => '100', 'tax' => 8, 'total' => 108.0,
     'lines' => [['description' => 'A', 'quantity' => '2', 'unit_price' => '50', 'amount' => '100.00']],
     'confidence' => 91.256,
 ]);
 check($good['vendor']['name'] === 'Acme Supplies', 'Whitespace in text fields is collapsed.');
+check($good['vendor']['location'] === '12 Main Road', 'Vendor location is normalized as optional contract text.');
 check($good['currency'] === 'USD', 'Currency is upper-cased.');
 check([$good['subtotal'], $good['tax'], $good['total']] === ['100.00', '8.00', '108.00'], 'Money becomes 2-decimal strings from strings, ints and floats.');
 check($good['lines'][0]['quantity'] === '2.0000' && $good['lines'][0]['line_number'] === 1, 'Quantities keep 4 decimals; lines are numbered.');
@@ -147,6 +148,16 @@ check($parse("Invoice Date: 05/12/2026", 'MDY')['invoice_date'] === '2026-05-12'
 check($parse("Invoice Date: 13/12/2026", 'MDY')['invoice_date'] === '2026-12-13', 'An unambiguous date ignores the setting.');
 $billTo = $parse("Bill To:\nBuyer Corp Pvt Ltd\nInvoice #A-77\nSeller Supplies Ltd\nTotal 50.00");
 check($billTo['vendor']['name'] === 'Seller Supplies Ltd', 'The customer in a "Bill To" block is not taken as the vendor.');
+$address = $parse("Blue River Hardware Pvt Ltd\n12 River Road\nSpringfield, IL 62704\nGSTIN: 29ABCDE1234F1Z5\nInvoice No: BRH-1\nTotal 50.00");
+check($address['vendor']['location'] === '12 River Road, Springfield, IL 62704', 'The address below the vendor name is extracted as one location.');
+$pinAddress = $parse("BLUE RIVER HARDWARE PVT LTD\n12 Industrial Estate, Pune 411001 GSTIN: 29ABCDE1234F1Z5\nTAX INVOICE\nInvoice No: BRH-2026-0912\nTotal 5428.00 INR");
+check($pinAddress['vendor']['location'] === '12 Industrial Estate, Pune 411001', 'A six-digit Indian PIN is recognized even when OCR puts GSTIN after the address on the same line.');
+$inlinePinAddress = $parse("BLUE RIVER HARDWARE PVT LTD, 12 Industrial Estate, Pune 411001 GSTIN: 29ABCDE1234F1Z5\nInvoice No: BRH-2026-0913\nTotal 5428.00 INR");
+check($inlinePinAddress['vendor']['location'] === '12 Industrial Estate, Pune 411001', 'An inline vendor address ending in a six-digit PIN is extracted without its vendor name or GSTIN.');
+$inlineAddress = $parse("Registered Office: Blue River Hardware Pvt Ltd, 4th Floor, 12 Pine Road\nInvoice No: BRH-2\nTotal 50.00");
+check($inlineAddress['vendor']['location'] === '4th Floor, 12 Pine Road', 'An address on the vendor name line is extracted without its registered-office label.');
+$customerAddress = $parse("Blue River Hardware Pvt Ltd\nInvoice No: BRH-3\nBill To:\n42 Buyer Road\nSpringfield, IL 62704\nTotal 50.00");
+check($customerAddress['vendor']['location'] === null, 'A billing address is not mistaken for the vendor location.');
 $idOnly = $parse("Acme Ltd\nTax ID: TAX-0042\nInvoice No: 9\nTotal: 20.00 USD");
 check($idOnly['tax'] === null && $idOnly['vendor']['tax_id'] === 'TAX-0042', 'A tax ID number is not read as a tax amount.');
 check($parse("Northwind\nInvoice No 5\nSubtotal 10.00\nTotal 12.00")['tax'] === '2.00', 'Missing tax is derived from total minus subtotal.');

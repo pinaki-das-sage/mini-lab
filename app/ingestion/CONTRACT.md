@@ -52,7 +52,7 @@ The browser only ever sends **raw text**. Field values are always produced and v
 {
   "contract_version": "1",
   "extractor": "mock",
-  "vendor": { "name": "Acme Supplies Ltd", "tax_id": "GSTIN-29ABCDE1234F1Z5" },
+  "vendor": { "name": "Acme Supplies Ltd", "tax_id": "GSTIN-29ABCDE1234F1Z5", "location": "12 Main Street, Springfield, IL 62704" },
   "invoice_number": "INV-1042",
   "invoice_date": "2026-12-01",
   "due_date": "2026-12-31",
@@ -74,7 +74,7 @@ The browser only ever sends **raw text**. Field values are always produced and v
 | --- | --- | --- |
 | `contract_version` | string | Always `"1"` for this version. |
 | `extractor` | string | Which extractor produced it: `rules` (rule-based parser, default) or `mock` (fixed sample values), set by `INTELLIFLOW_EXTRACTOR`. |
-| `vendor.name`, `vendor.tax_id` | string or null | Free text, as read; the review step matches it to an active vendor in `VENDORS`. |
+| `vendor.name`, `vendor.tax_id`, `vendor.location` | string or null | Free text, as read; location is the invoice-specific address near or on the vendor-name line, kept as one value (max 1,000 characters). The parser treats a six-digit Indian PIN as a strong location signal and ignores trailing tax/contact labels such as GSTIN. The reviewer should verify OCR guesses. The review step matches the name/tax ID to an active vendor in `VENDORS`. |
 | `invoice_number` | string or null | Required before confirmation; max 100 characters. |
 | `invoice_date`, `due_date` | `YYYY-MM-DD` or null | Invoice date required; due date must not be earlier. |
 | `currency` | 3 upper-case letters or null | Required before confirmation. |
@@ -92,6 +92,9 @@ Base URL: `{APP_BASE_PATH}/ingestion/index.php/api`. Session cookie required (sa
 | Method and path | Permission | Request | Response |
 | --- | --- | --- | --- |
 | `GET /uploads` | `invoices` read | — | `{"uploads": [Upload…]}` — latest 50; non-admins see only their own. |
+| `GET /summary` | `invoices` read | — | `{"summary": {"total_invoices": 12, "needs_review": 3, "submitted": 2}}`; admins see all uploads and other users see their own uploads. Total counts distinct `UPLOAD_ID` values from `INVOICE_UPLOADS`, excluding `DISCARDED`; Needs Review counts uploads with status `EXTRACTED`; Submitted counts uploads linked to invoices whose status is `PENDING_APPROVAL`. Linked invoice rows are not counted separately. |
+| `GET /workspace` | `invoices` read | Optional `search` (upload ID, file name, vendor, or invoice number), display `status` (`UPLOADED`, `EXTRACTED`, `CONFIRMED`, `SUBMITTED`, `APPROVED`, `REJECTED`, or `EXPORTED`), `uploaded_date` (`YYYY-MM-DD`), `page` (default 1), and `page_size` (10, 25, or 50) | `{"uploads": [WorkspaceRow…], "pagination": {"page", "page_size", "total", "total_pages"}}`. Lists upload records only. The backend derives the display label from `INVOICE_UPLOADS.STATUS` and, for confirmed uploads, the linked `INVOICES.STATUS`. Confirmed uploads remain listed, while discarded uploads and split parents are excluded. |
+| `GET /workspace/invoices/{id}` | `invoices` read, owned invoice or admin | Invoice ID | `{"invoice": Invoice}` with the invoice header fields and `LINES`; this read-only endpoint is separate from the upload-only workspace list. |
 | `POST /uploads` | `invoices` create | multipart form, field `file`: one PDF, PNG, JPEG, Word (`.docx`) or TXT file, max `INTELLIFLOW_UPLOAD_MAX_BYTES` (default 10 MB); TXT max 30,000 bytes | `201 {"upload": Upload, "duplicate_of": id or null}`. For a TXT or Word file the upload is already `EXTRACTED` and includes the detailed fields. A duplicate may already carry a copied `server_reading`. Several files: one request each. |
 | `POST /uploads/{id}/split` | `invoices` create, own upload or admin; an original PDF, status `UPLOADED` or `EXTRACTED`, text with 2+ pages | optional JSON `{"bills": [{"page_from": 1, "page_to": 2}, …]}` (2 to 50 bills, in order, not overlapping; pages may be left out, e.g. a cover letter); no body or `{}` = the proposed `bill_split` | `201 {"upload": Upload (status SPLIT), "bills": [Upload, …]}`. `422` when the ranges are invalid or no split is proposed. |
 | `GET /uploads/{id}` | `invoices` read, own upload or admin | — | `{"upload": Upload}` including the detailed text fields |
@@ -102,6 +105,8 @@ Base URL: `{APP_BASE_PATH}/ingestion/index.php/api`. Session cookie required (sa
 | `GET /uploads/{id}/review` | `invoices` read, own upload or admin | — | `Review` (below). |
 | `PUT /uploads/{id}/review` | `invoices` create, own upload or admin; status `UPLOADED` or `EXTRACTED` | JSON `Draft` (below); any completeness | `Review` with `source` `saved`. `422 {"error", "problems": [{"field", "message"}]}` for malformed values. |
 | `POST /uploads/{id}/confirm` | `invoices` create, own upload or admin; status `UPLOADED` or `EXTRACTED` | JSON `Draft`, complete | `201 {"invoice_id": id, "upload": Upload}`: the draft is saved, `INVOICES` (status `EXTRACTED`) and `INVOICE_ITEMS` are created in one transaction, and the upload becomes `CONFIRMED`. `422 {"error", "problems"}` when anything is missing or inconsistent (nothing is saved). Then call Team 3's Submit for approval with `invoice_id`. |
+
+`WorkspaceRow` fields are `invoice_id` (kept internally for linking), `upload_id` (the ID displayed in the table), `file_name`, `vendor`, `uploaded_by`, `status` (raw `INVOICE_UPLOADS.STATUS`), `status_label` (backend-derived display label), `reviewed` (`true` when a review draft has been saved, otherwise `false`), `uploaded_at`, `invoice_number`, and `upload_status` (same value as raw `status`). For `CONFIRMED` uploads, `EXTRACTED`, `PENDING_APPROVAL`, `APPROVED`, `REJECTED`, and `EXPORTED` invoice states display as Confirmed, Submitted, Approved, Rejected, and Exported respectively. Missing links fall back to Confirmed; unrecognized linked invoice states display Status unavailable. The Reviewed column is independent of status.
 
 `Upload` object:
 
@@ -135,6 +140,7 @@ Detailed responses (`GET /uploads/{id}`, `POST /uploads/{id}/text`, and `POST /u
 ```json
 {
   "vendor_id": 1001, "vendor_name": "Blue River Hardware Pvt Ltd",
+  "location": "12 River Road, Springfield, IL 62704",
   "invoice_number": "BRH-1", "invoice_date": "2026-11-14", "due_date": "2026-12-14", "currency": "INR",
   "subtotal": "100.00", "tax": "18.00", "total": "118.00",
   "lines": [
@@ -143,7 +149,7 @@ Detailed responses (`GET /uploads/{id}`, `POST /uploads/{id}/text`, and `POST /u
 }
 ```
 
-Format rules (a value that breaks one is a `422` on save and confirm): IDs are positive whole numbers (text accepted); dates `YYYY-MM-DD`; currency 3 letters (stored upper case); amounts are non-negative **text** with at most 2 decimals (quantity and unit price 4), returned padded (`"45"` becomes `"45.00"`); text is trimmed and inner spaces collapsed, empty text means `null`; `invoice_number` at most 100 characters, `vendor_name` 200, line `description` 1,000, `project_code` 50; at most 200 lines. `vendor_name` is the name as read, for display only; `vendor_id` is what is stored.
+Format rules (a value that breaks one is a `422` on save and confirm): IDs are positive whole numbers (text accepted); dates `YYYY-MM-DD`; currency 3 letters (stored upper case); amounts are non-negative **text** with at most 2 decimals (quantity and unit price 4), returned padded (`"45"` becomes `"45.00"`); text is trimmed and inner spaces collapsed, empty text means `null`; `invoice_number` at most 100 characters, `vendor_name` 200, `location` 1,000, line `description` 1,000, `project_code` 50; at most 200 lines. `vendor_name` is the name as read, for display only; `vendor_id` is what is stored. The original `vendor.location` remains in the extraction JSON; the reviewer-edited `location` is stored in `INVOICES.VENDOR_LOCATION`.
 
 `Review` (response of `GET` and `PUT`):
 
@@ -170,6 +176,7 @@ Field mapping to the Sage Intacct AP bill (shown on the review form, used by Tea
 | Draft field | Stored in | Intacct AP bill |
 | --- | --- | --- |
 | `vendor_id` | `INVOICES.VENDOR_ID` | `vendor.id` (from `VENDORS.INTACCT_VENDOR_ID`) |
+| `location` | `INVOICES.VENDOR_LOCATION` | Not mapped in the current AP bill contract |
 | `invoice_number` | `INVOICES.INVOICE_NUMBER` | `billNumber` |
 | `invoice_date` | `INVOICES.INVOICE_DATE` | `createdDate` |
 | `due_date` | `INVOICES.DUE_DATE` | `dueDate` |

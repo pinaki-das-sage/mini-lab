@@ -152,6 +152,27 @@ function intelliFlowIngestionApi(string $path): void
         if ($path === 'lookups') {
             $method === 'GET' ? ingestionReply(200, $review->lookups($user)) : ingestionReply(405, ['error' => 'Method not allowed.']);
         }
+        if ($path === 'summary') {
+            $method === 'GET'
+                ? ingestionReply(200, ['summary' => $service->summary($user)])
+                : ingestionReply(405, ['error' => 'Method not allowed.']);
+        }
+        if ($path === 'workspace') {
+            $method === 'GET'
+                ? ingestionReply(200, $service->workspace($user, [
+                    'search' => $_GET['search'] ?? '',
+                    'status' => $_GET['status'] ?? '',
+                    'uploaded_date' => $_GET['uploaded_date'] ?? '',
+                    'page' => $_GET['page'] ?? 1,
+                    'page_size' => $_GET['page_size'] ?? 10,
+                ]))
+                : ingestionReply(405, ['error' => 'Method not allowed.']);
+        }
+        if (preg_match('#^workspace/invoices/([1-9][0-9]{0,11})$#D', $path, $match)) {
+            $method === 'GET'
+                ? ingestionReply(200, ['invoice' => $service->invoiceRecord((int) $match[1], $user)])
+                : ingestionReply(405, ['error' => 'Method not allowed.']);
+        }
         if ($path === 'uploads') {
             if ($method === 'GET') {
                 ingestionReply(200, ['uploads' => $service->listUploads($user)]);

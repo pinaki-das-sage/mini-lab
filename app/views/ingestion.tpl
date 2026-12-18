@@ -21,62 +21,125 @@ PDFs holding several bills, and lets a reviewer correct the values and confirm t
   data-tesseract-worker="{$base_path|escape}/assets/vendor/tesseract/worker.min.js"
   data-tesseract-core="{$base_path|escape}/assets/vendor/tesseract/core"
   data-tesseract-lang="{$base_path|escape}/assets/vendor/tesseract/lang">
-  <div class="page-heading"><div><p class="eyebrow">Team 2</p><h1>Ingestion</h1>
-  <p>Upload invoices: PDFs, photos, Word or text files, one or many at a time. Text is read in your browser (pdf.js, or OCR for photos and scans) or exactly on the server for Word and text files; unclear photos and scans get a second reading on the server. Then review the values, add GL coding and confirm the invoice.</p></div></div>
+  <section id="workspace-screen" class="workspace-screen">
+    <header class="workspace-header">
+      <div><h1>Ingestion</h1><p>Manage uploaded invoices, review extracted details, and track submissions.</p></div>
+      {if $can_upload}<button id="open-upload-modal" class="button" type="button">+ Upload Invoices</button>{/if}
+    </header>
 
-  <ol class="workflow" aria-label="Bill workflow">
-    <li class="is-current"><span>01</span> Upload &amp; extract</li>
-    <li><span>02</span> Review &amp; confirm</li>
-    <li><span>03</span> Approval </li>
-    <li><span>04</span> Export </li>
-  </ol>
+    <section class="summary-cards" aria-label="Invoice summary">
+      <article class="summary-card"><h2>Total Invoices</h2><p id="summary-total" class="summary-card__value" aria-live="polite">Loading…</p></article>
+      <article class="summary-card"><h2>Needs Review</h2><p id="summary-needs-review" class="summary-card__value" aria-live="polite">Loading…</p></article>
+      <article class="summary-card"><h2>Submitted</h2><p id="summary-submitted" class="summary-card__value" aria-live="polite">Loading…</p></article>
+      <p id="summary-error" class="summary-error" role="status" hidden></p>
+    </section>
 
-  {if $samples}
-  <details class="card samples">
-    <summary>Sample invoices to try <span class="hint">(made-up data)</span></summary>
-    <ul class="sample-list">
-      {foreach $samples as $sample}
-      <li><a href="{$base_path|escape}/samples/ingestion/{$sample.file|escape:'url'}" target="_blank" rel="noopener">{$sample.file|escape}</a> <span class="hint">{$sample.label|escape}</span></li>
-      {/foreach}
-    </ul>
-  </details>
-  {/if}
+    <div class="workspace-filters" role="search" aria-label="Filter invoices">
+      <label class="workspace-search"><span class="sr-only">Search invoices</span>
+        <input id="workspace-search" type="search" placeholder="Search upload ID, filename, vendor, invoice number" autocomplete="off">
+      </label>
+      <label><span class="sr-only">Status</span>
+        <select id="workspace-status">
+          <option value="">Status: All</option>
+          <option value="UPLOADED">Uploaded</option><option value="EXTRACTED">Extracted</option>
+          <option value="CONFIRMED">Confirmed</option><option value="SUBMITTED">Submitted</option>
+          <option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option>
+          <option value="EXPORTED">Exported</option>
+        </select>
+      </label>
+      <label><span class="sr-only">Upload date</span><input id="workspace-upload-date" type="date" aria-label="Upload date"></label>
+      <label class="workspace-page-size">Rows per page
+        <select id="workspace-page-size" aria-label="Rows per page">
+          <option value="10" selected>10</option><option value="25">25</option><option value="50">50</option>
+        </select>
+      </label>
+      <button id="clear-workspace-filters" class="button button--secondary" type="button">Clear Filters</button>
+    </div>
+
+    <section class="card workspace-table" aria-label="Invoices">
+      <div class="table-wrap"><table>
+        <thead><tr>
+          <th class="select-column"><input id="select-page" type="checkbox" aria-label="Select invoices on this page"></th>
+          <th>Upload ID</th><th>File Name</th><th>Vendor</th><th>Uploaded By</th>
+          <th>Status</th><th>Reviewed</th><th>Uploaded Date</th><th>Actions</th>
+        </tr></thead>
+        <tbody id="invoice-rows"><tr><td colspan="9">Loading…</td></tr></tbody>
+      </table></div>
+      <div class="workspace-pagination">
+        <span id="workspace-range" class="hint" aria-live="polite">Loading invoices…</span>
+        <div class="pagination-controls">
+          <button id="workspace-previous" class="button button--secondary button--small" type="button" aria-label="Previous page">‹</button>
+          <span id="workspace-page" aria-live="polite">1 / 1</span>
+          <button id="workspace-next" class="button button--secondary button--small" type="button" aria-label="Next page">›</button>
+        </div>
+      </div>
+    </section>
+  </section>
 
   {if $can_upload}
-  <form id="upload-form" class="card upload-card" novalidate>
-    <label id="drop-zone" class="drop-zone">
-      <input id="file-input" name="file" type="file" multiple
-        accept="application/pdf,image/png,image/jpeg,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.txt,text/plain" class="sr-only">
-      <strong>Choose files</strong> or drop them here
-      <span class="hint">PDF, PNG, JPEG, Word (.docx) or TXT · up to {$max_size_label|escape} each · at most {$batch_max_files|escape} files and {$batch_max_label|escape} at a time</span>
-    </label>
-    <div id="batch-choice" class="notice batch-choice" hidden>
-      <p id="batch-choice-text"></p>
-      <div class="form-actions">
-        <button id="batch-server" class="button button--small" type="button">Read them on the server</button>
-        <button id="batch-browser" class="button button--secondary button--small" type="button">Read them in this browser</button>
-        <button id="batch-cancel" class="button button--secondary button--small" type="button">Cancel</button>
+  <dialog id="upload-modal" class="upload-modal" aria-labelledby="upload-modal-title">
+    <header class="upload-modal__header">
+      <div><h2 id="upload-modal-title">Upload Invoices</h2><p>Upload PDF, PNG, JPEG, Word, or text invoices for processing.</p></div>
+      <button id="close-upload-modal" class="icon-button" type="button" aria-label="Close upload modal">×</button>
+    </header>
+    <form id="upload-form" class="upload-form" novalidate>
+      <label id="drop-zone" class="drop-zone">
+        <input id="file-input" name="file" type="file" multiple
+          accept="application/pdf,image/png,image/jpeg,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.txt,text/plain" class="sr-only">
+        <strong>Drag and drop invoices here</strong>
+        <span class="upload-browse">or Browse Files</span>
+        <span class="hint">PDF, PNG, JPEG, Word (.docx) or TXT · up to {$max_size_label|escape} each · at most {$batch_max_files|escape} files and {$batch_max_label|escape} total</span>
+      </label>
+      <section id="selected-files-panel" class="selected-files" hidden>
+        <div class="selected-files__heading"><h3>Selected files</h3><span id="selected-files-count" class="hint"></span></div>
+        <ul id="selected-files"></ul>
+      </section>
+      <div id="batch-choice" class="notice batch-choice" hidden>
+        <p id="batch-choice-text"></p>
+        <div class="form-actions">
+          <button id="batch-server" class="button button--small" type="button">Read them on the server</button>
+          <button id="batch-browser" class="button button--secondary button--small" type="button">Read them in this browser</button>
+          <button id="batch-cancel" class="button button--secondary button--small" type="button">Cancel</button>
+        </div>
       </div>
-    </div>
-    <div id="upload-progress" class="progress" hidden><div class="progress__bar"></div></div>
-    <ol id="steps" class="steps" hidden>
-      <li data-step="upload">Upload file</li>
-      <li data-step="read">Read text</li>
-      <li data-step="extract">Extract values</li>
-      <li data-step="server" hidden>Server re-read</li>
-    </ol>
-    <div id="batch" class="batch" hidden>
-      <h2 class="batch__title">This batch</h2>
-      <div class="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>Progress</th><th></th></tr></thead><tbody id="batch-rows"></tbody></table></div>
-    </div>
-  </form>
+      <div id="upload-progress" class="progress" hidden><div class="progress__bar"></div></div>
+      <ol id="steps" class="steps" hidden>
+        <li data-step="upload">Upload file</li>
+        <li data-step="read">Read text</li>
+        <li data-step="extract">Extract values</li>
+        <li data-step="server" hidden>Server re-read</li>
+      </ol>
+      <p id="upload-current-file" class="hint upload-current-file" aria-live="polite"></p>
+      <p id="upload-current-reading" class="hint read-info" aria-live="polite"></p>
+      <div id="batch" class="batch" hidden>
+        <h3 class="batch__title">Upload progress</h3>
+        <div class="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>Progress</th><th></th></tr></thead><tbody id="batch-rows"></tbody></table></div>
+      </div>
+      {if $user.role === 'admin'}<p class="hint server-status">Server reading: {if $server_read_available}available (unclear bills get a second reading with RapidOCR){else}not set up. Run tools/setup_reader.sh on the server{/if}</p>{/if}
+      <div id="ingestion-message" class="notice" role="status" hidden></div>
+      <div class="upload-modal__footer">
+        <button id="cancel-upload" class="button button--secondary" type="button">Cancel</button>
+        <button id="upload-start" class="button" type="button" disabled>Upload Files</button>
+      </div>
+    </form>
+  </dialog>
   {else}
-  <div class="notice">You can view uploads, but uploading needs the invoices create permission.</div>
+  <p class="hint upload-permission-note">You can view invoices, but uploading and editing require the invoices create permission.</p>
   {/if}
-  {if $user.role === 'admin'}<p class="hint server-status">Server reading: {if $server_read_available}available (unclear bills get a second reading with RapidOCR){else}not set up. Run tools/setup_reader.sh on the server{/if}</p>{/if}
 
-  <div id="ingestion-message" class="notice" role="status" hidden></div>
-
+  <section id="invoice-detail-screen" class="invoice-detail-screen" hidden>
+    <header class="detail-header">
+      <a id="back-to-invoices" class="button button--secondary" href="{$base_path|escape}/ingestion/index.php">← Back to Invoices</a>
+      <h1 id="detail-page-title">Invoice details</h1>
+      <button id="edit-invoice-detail" class="button" type="button" hidden>Edit details</button>
+    </header>
+    <div id="detail-message" class="notice" role="status" hidden></div>
+    <section id="invoice-only-detail" class="card invoice-only-detail" hidden>
+      <div class="page-heading"><h2 id="invoice-only-title"></h2><span id="invoice-only-status" class="status"></span></div>
+      <dl id="invoice-only-fields" class="invoice-facts"></dl>
+      <h3>Line items</h3>
+      <div class="table-wrap"><table><thead><tr><th>#</th><th>Description</th><th>Quantity</th><th>Unit price</th><th>Amount</th><th>GL Account</th><th>Project</th></tr></thead><tbody id="invoice-only-lines"></tbody></table></div>
+    </section>
   <section id="result" class="card result" hidden>
     <div class="page-heading"><h2 id="result-title">Result</h2><div class="result-actions"><button id="result-read" class="button button--small" type="button" hidden>Read text now</button><button id="result-server-read" class="button button--secondary button--small" type="button" hidden>Try again on the server</button></div></div>
     <p id="result-parent" class="hint" hidden></p>
@@ -100,16 +163,27 @@ PDFs holding several bills, and lets a reviewer correct the values and confirm t
         <p id="result-read-info" class="hint read-info"></p>
         <div class="tabs" role="tablist" aria-label="Document view">
           <button id="tab-original" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-original">Original document</button>
-          <button id="tab-browser-text" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-browser-text">Browser text</button>
-          <button id="tab-server-text" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-server-text">Server text</button>
           <button id="tab-json" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-json">Raw JSON</button>
         </div>
         <div id="panel-original" role="tabpanel" aria-labelledby="tab-original">
-          <div id="result-preview" class="preview"></div>
+          <div class="document-viewer">
+            <div id="result-preview" class="preview"></div>
+            <div class="preview-toolbar" aria-label="Document preview zoom controls">
+              <button id="preview-zoom-out" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+              <select id="preview-zoom-level" aria-label="Zoom level">
+                <option value="50">50%</option>
+                <option value="75">75%</option>
+                <option value="100" selected>100%</option>
+                <option value="125">125%</option>
+                <option value="150">150%</option>
+                <option value="175">175%</option>
+                <option value="200">200%</option>
+              </select>
+              <button id="preview-zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+            </div>
+          </div>
           <a id="result-document" class="hint" target="_blank" rel="noopener">Open in new tab</a>
         </div>
-        <div id="panel-browser-text" role="tabpanel" aria-labelledby="tab-browser-text" hidden><pre id="result-browser-text" class="raw-text"></pre></div>
-        <div id="panel-server-text" role="tabpanel" aria-labelledby="tab-server-text" hidden><pre id="result-server-text" class="raw-text"></pre></div>
         <div id="panel-json" role="tabpanel" aria-labelledby="tab-json" hidden>
           <h4 id="json-browser-title" class="json-title">Browser reading</h4><pre id="result-json-browser" class="raw-text"></pre>
           <h4 id="json-server-title" class="json-title">Server reading</h4><pre id="result-json-server" class="raw-text"></pre>
@@ -127,6 +201,7 @@ PDFs holding several bills, and lets a reviewer correct the values and confirm t
         <label><span class="label-text">Vendor <span class="required">Required</span></span>
           <select name="vendor_id" data-field="vendor_id"><option value="">Choose a vendor…</option></select>
           <span class="hint" id="review-vendor-hint">Intacct: vendor.id</span></label>
+        <label><span class="label-text">Location</span><textarea name="location" data-field="location" maxlength="1000" rows="2"></textarea></label>
         <label><span class="label-text">Bill number <span class="required">Required</span></span><input name="invoice_number" data-field="invoice_number" maxlength="100"><span class="hint">Intacct: billNumber</span></label>
         <label><span class="label-text">Bill date <span class="required">Required</span></span><input name="invoice_date" data-field="invoice_date" type="date"><span class="hint">Intacct: createdDate</span></label>
         <label><span class="label-text">Due date <span class="required">Required</span></span><input name="due_date" data-field="due_date" type="date"><span class="hint">Intacct: dueDate</span></label>
@@ -147,11 +222,6 @@ PDFs holding several bills, and lets a reviewer correct the values and confirm t
       </div>
     </form>
   </section>
-
-  <section class="card recent">
-    <div class="page-heading"><h2>Recent uploads</h2><button id="refresh-uploads" class="button button--secondary button--small" type="button">Refresh</button></div>
-    <div class="table-wrap"><table><thead><tr><th>ID</th><th>File</th><th>Type</th><th>Size</th><th>Status</th><th>Uploaded</th><th></th></tr></thead>
-    <tbody id="upload-rows"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>
   </section>
 </section>
 {/block}

@@ -19,7 +19,7 @@ window.IngestionReview = (() => {
     const saveButton = document.getElementById('review-save');
     const confirmButton = document.getElementById('review-confirm');
     const addLineButton = document.getElementById('review-add-line');
-    const HEADER = ['vendor_id', 'invoice_number', 'invoice_date', 'due_date', 'currency', 'subtotal', 'tax', 'total'];
+    const HEADER = ['vendor_id', 'location', 'invoice_number', 'invoice_date', 'due_date', 'currency', 'subtotal', 'tax', 'total'];
     const REVIEWABLE = ['UPLOADED', 'EXTRACTED', 'CONFIRMED'];
 
     let context = null;      // { api, csrf, canEdit, onChange }
@@ -182,7 +182,7 @@ window.IngestionReview = (() => {
         showProblems(response.problems);
         const confirmed = response.invoice_id != null;
         const editable = context.canEdit && !confirmed && ['UPLOADED', 'EXTRACTED'].includes(response.upload.status);
-        formElement.querySelectorAll('input, select').forEach((control) => { control.disabled = !editable; });
+        formElement.querySelectorAll('input, select, textarea').forEach((control) => { control.disabled = !editable; });
         [saveButton, confirmButton, addLineButton].forEach((element) => { element.hidden = !editable; });
         linesBody.querySelectorAll('button').forEach((element) => { element.hidden = !editable; });
         stateBadge.className = 'status status--' + (confirmed ? 'CONFIRMED' : (response.can_confirm ? 'EXTRACTED' : 'UPLOADED'));
@@ -300,9 +300,7 @@ window.IngestionReview = (() => {
         /** Shows the review of an upload, or hides the form when it cannot be reviewed (not read yet, or split). */
         show(upload, options) {
             context = options;
-            const workflow = [...document.querySelectorAll('.workflow li')];
             const reviewable = REVIEWABLE.includes(upload.status) && (upload.extraction || upload.status === 'CONFIRMED' || upload.raw_text);
-            workflow.forEach((step, index) => step.classList.toggle('is-current', index === (reviewable ? 1 : 0)));
             if (!reviewable) {
                 loading += 1;
                 section.hidden = true;

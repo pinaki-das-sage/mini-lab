@@ -50,10 +50,10 @@ final class ReviewTestDatabase
         $this->pdo->exec("CREATE TABLE GL_ACCOUNTS (GL_ACCOUNT_ID INTEGER PRIMARY KEY, ACCOUNT_NUMBER TEXT NOT NULL UNIQUE, ACCOUNT_NAME TEXT NOT NULL,
             ACCOUNT_TYPE TEXT NOT NULL, IS_ACTIVE TEXT NOT NULL DEFAULT 'Y')");
         $this->pdo->exec("CREATE TABLE INVOICES (INVOICE_ID INTEGER PRIMARY KEY, VENDOR_ID INTEGER NOT NULL REFERENCES VENDORS (VENDOR_ID),
-            INVOICE_NUMBER TEXT NOT NULL, INVOICE_DATE TEXT NOT NULL, DUE_DATE TEXT, CURRENCY_CODE TEXT NOT NULL,
+            VENDOR_LOCATION TEXT, INVOICE_NUMBER TEXT NOT NULL, INVOICE_DATE TEXT NOT NULL, DUE_DATE TEXT, CURRENCY_CODE TEXT NOT NULL,
             SUBTOTAL_AMOUNT NUMERIC NOT NULL, TAX_AMOUNT NUMERIC NOT NULL, TOTAL_AMOUNT NUMERIC NOT NULL, STATUS TEXT NOT NULL,
             SOURCE_FILENAME TEXT, AI_EXTRACTION_JSON TEXT, EXTRACTION_CONFIDENCE NUMERIC,
-            CREATED_AT TEXT DEFAULT CURRENT_TIMESTAMP, UPDATED_AT TEXT DEFAULT CURRENT_TIMESTAMP,
+            CREATED_BY INTEGER, CREATED_AT TEXT DEFAULT CURRENT_TIMESTAMP, UPDATED_AT TEXT DEFAULT CURRENT_TIMESTAMP,
             UNIQUE (VENDOR_ID, INVOICE_NUMBER),
             CHECK (ROUND(TOTAL_AMOUNT * 100) = ROUND(SUBTOTAL_AMOUNT * 100) + ROUND(TAX_AMOUNT * 100)),
             CHECK (DUE_DATE IS NULL OR DUE_DATE >= INVOICE_DATE))");
@@ -75,8 +75,12 @@ final class ReviewTestDatabase
     {
         $sql = (string) preg_replace('/^\s*BEGIN\s+(.*);\s*END;\s*$/s', '$1', $sql);
         $sql = (string) preg_replace('/FETCH FIRST (\d+) ROWS ONLY/', 'LIMIT $1', $sql);
+        $sql = (string) preg_replace('/OFFSET (\d+) ROWS FETCH NEXT (\d+) ROWS ONLY/i', 'LIMIT $2 OFFSET $1', $sql);
         $sql = (string) preg_replace("/TO_CHAR\\((\\w+), 'YYYY-MM-DD HH24:MI:SS'\\)/", '$1', $sql);
+        $sql = (string) preg_replace("/TO_CHAR\\((\\w+), 'YYYY-MM-DD'\\)/", '$1', $sql);
+        $sql = (string) preg_replace('/TO_CHAR\\(([\\w.]+)\\)/', '$1', $sql);
         $sql = (string) preg_replace("/TO_DATE\\((:\\w+), 'YYYY-MM-DD'\\)/", '$1', $sql);
+        $sql = (string) preg_replace('/\s+FROM DUAL\b/i', '', $sql);
         $sql = str_replace(['SYSTIMESTAMP', ' FOR UPDATE'], ['CURRENT_TIMESTAMP', ''], $sql);
         foreach ($this->next as $sequence => $value) {
             if (str_contains($sql, "$sequence.NEXTVAL")) {
@@ -132,7 +136,7 @@ $newText = static function (string $name, string $text) use ($work, $uploads, $u
     file_put_contents("$work/$name", $text);
     return $uploads->store("$work/$name", $name, $uploader, false)['upload'];
 };
-$gst = "Blue River Hardware Pvt Ltd\nGSTIN: 29ABCDE1234F1Z5\nInvoice No: BRH-1\nInvoice Date: 14/11/2026\nDue Date: 14/12/2026\n"
+$gst = "Blue River Hardware Pvt Ltd\n12 River Road\nSpringfield, IL 62704\nGSTIN: 29ABCDE1234F1Z5\nInvoice No: BRH-1\nInvoice Date: 14/11/2026\nDue Date: 14/12/2026\n"
     . "Description Qty Rate Amount\nHammer 2 50.00 100.00\nSubtotal 100.00\nTax 18.00\nTotal 118.00 INR\n";
 
 // ---- Lookups ------------------------------------------------------------------------------
@@ -144,17 +148,23 @@ check(failure(fn () => $review->lookups(['id' => 5, 'role' => 'non-admin', 'perm
 
 // ---- Draft from the extraction ---------------------------------------------------------------
 $upload = $newText('blue-river.txt', $gst);
+$initialSummary = $uploads->summary($uploader);
+check($initialSummary === ['total_invoices' => 1, 'needs_review' => 1, 'submitted' => 0], 'An extracted upload counts once in Total and Needs Review.');
+check($uploads->summary($other) === ['total_invoices' => 0, 'needs_review' => 0, 'submitted' => 0], 'Non-admin summary counts are limited to that user’s uploads.');
 $first = $review->get($upload['id'], $uploader);
 $draft = $first['review'];
 check($first['source'] === 'extraction' && $first['saved_at'] === null, 'Without a saved draft, the review starts from the extraction.');
 check($first['vendor_suggestion'] === ['id' => 1001, 'name' => 'Blue River Hardware', 'matched_by' => 'tax_id'], 'The vendor is matched by tax ID.');
 check($draft['vendor_id'] === 1001 && $draft['vendor_name'] === 'Blue River Hardware Pvt Ltd', 'The matched vendor is preselected and the name as read is kept.');
+check($draft['location'] === '12 River Road, Springfield, IL 62704', 'The extracted vendor location starts the review draft.');
 check($draft['invoice_number'] === 'BRH-1' && $draft['invoice_date'] === '2026-11-14' && $draft['due_date'] === '2026-12-14', 'Header values come from the extraction.');
 check($draft['currency'] === 'INR' && $draft['subtotal'] === '100.00' && $draft['tax'] === '18.00' && $draft['total'] === '118.00', 'Amounts come from the extraction as text.');
 check(count($draft['lines']) === 1 && $draft['lines'][0]['amount'] === '100.00' && $draft['lines'][0]['gl_account_id'] === null, 'Lines come from the extraction, without GL coding.');
 check(hasProblem($first['problems'], 'lines[1].gl_account_id') && $first['can_confirm'] === false, 'A line without a GL account blocks confirmation.');
 
 $receipt = $newText('acme.txt', "ACME OFFICE SUPPLIES\nInvoice No: AC-9\nInvoice Date: 01/12/2026\nTotal 45.00 USD\n");
+$receiptSummary = $uploads->summary($uploader);
+check($receiptSummary === ['total_invoices' => 2, 'needs_review' => 2, 'submitted' => 0], 'Each extracted upload is counted once in Total and Needs Review.');
 $acmeDraft = $review->get($receipt['id'], $uploader);
 check($acmeDraft['vendor_suggestion']['matched_by'] === 'name' && $acmeDraft['review']['vendor_id'] === 1002, 'Without a tax ID the vendor is matched by name, ignoring case and punctuation.');
 check(count($acmeDraft['review']['lines']) === 1 && $acmeDraft['review']['lines'][0]['amount'] === '45.00' && $acmeDraft['review']['tax'] === '0.00', 'Without recognised lines, one line for the subtotal is proposed (tax 0 when none was read).');
@@ -169,6 +179,7 @@ check($review->get($inactive['id'], $uploader)['vendor_suggestion'] === null, 'I
 // ---- Saving drafts ----------------------------------------------------------------------------
 $draft['lines'][0]['gl_account_id'] = 2001;
 $draft['lines'][0]['project_code'] = 'PRJ-104';
+$draft['location'] = 'Corrected location, Suite 2, Portland, OR 97201';
 $draft['due_date'] = '';
 $saved = $review->save($upload['id'], $uploader, $draft);
 check($saved['source'] === 'saved' && $saved['saved_at'] !== null && $saved['review']['due_date'] === null, 'A draft is saved even when incomplete (empty text becomes null).');
@@ -206,11 +217,19 @@ $noVendor['vendor_id'] = 999;
 check(hasProblem(failure(fn () => $review->confirm($upload['id'], $uploader, $noVendor))[1], 'vendor_id'), 'An unknown vendor is refused.');
 
 $confirmed = $review->confirm($upload['id'], $uploader, $complete);
+$confirmedSummary = $uploads->summary($uploader);
+check($confirmedSummary === ['total_invoices' => 4, 'needs_review' => 3, 'submitted' => 0], 'Total counts upload records; confirmation keeps the upload in Total and removes it from Needs Review.');
 $invoice = $db->selectOne('SELECT * FROM INVOICES WHERE INVOICE_ID = :id', ['id' => $confirmed['invoice_id']]);
 check($confirmed['invoice_id'] === 3001 && $invoice['STATUS'] === 'EXTRACTED', 'Confirming creates an invoice in EXTRACTED, ready for Team 3\'s Submit for approval.');
+$db->execute("UPDATE INVOICES SET STATUS = 'PENDING_APPROVAL' WHERE INVOICE_ID = :id", ['id' => $confirmed['invoice_id']]);
+check($uploads->summary($uploader) === ['total_invoices' => 4, 'needs_review' => 3, 'submitted' => 1], 'Only a linked invoice in PENDING_APPROVAL counts as submitted.');
 check((int) $invoice['VENDOR_ID'] === 1001 && $invoice['INVOICE_NUMBER'] === 'BRH-1' && $invoice['INVOICE_DATE'] === '2026-11-14' && $invoice['DUE_DATE'] === '2026-12-14', 'The invoice header holds the reviewed values.');
+check($invoice['VENDOR_LOCATION'] === 'Corrected location, Suite 2, Portland, OR 97201', 'The confirmed invoice stores the reviewer-corrected location.');
 check((float) $invoice['TOTAL_AMOUNT'] === 118.0 && (float) $invoice['TAX_AMOUNT'] === 18.0 && $invoice['CURRENCY_CODE'] === 'INR', 'Amounts and currency are stored.');
-check($invoice['SOURCE_FILENAME'] === 'blue-river.txt' && json_decode($invoice['AI_EXTRACTION_JSON'], true)['invoice_number'] === 'BRH-1', 'The original file name and the extraction used are kept on the invoice.');
+check($invoice['SOURCE_FILENAME'] === 'blue-river.txt'
+    && json_decode($invoice['AI_EXTRACTION_JSON'], true)['invoice_number'] === 'BRH-1'
+    && json_decode($invoice['AI_EXTRACTION_JSON'], true)['vendor']['location'] === '12 River Road, Springfield, IL 62704',
+    'The original file name and unedited extraction are kept on the invoice.');
 $items = $db->select('SELECT * FROM INVOICE_ITEMS WHERE INVOICE_ID = :id ORDER BY LINE_NUMBER', ['id' => $confirmed['invoice_id']]);
 check(count($items) === 1 && (int) $items[0]['LINE_NUMBER'] === 1 && (int) $items[0]['GL_ACCOUNT_ID'] === 2001 && $items[0]['PROJECT_CODE'] === 'PRJ-104' && (float) $items[0]['LINE_AMOUNT'] === 100.0, 'Lines are stored with their GL account and project.');
 check($confirmed['upload']['status'] === 'CONFIRMED' && $confirmed['upload']['invoice_id'] === 3001, 'The upload becomes CONFIRMED with its invoice ID.');

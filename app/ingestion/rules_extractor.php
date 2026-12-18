@@ -41,10 +41,15 @@ final class RuleBasedInvoiceExtractor implements InvoiceExtractor
         // OCR often reads the rupee sign in "Amount Paid (₹):" as "(2)", "(3)" or "(z)"; the digit must not become the total.
         $text = (string) preg_replace('/((?:amount|total|paid|payable|due)[^\n:()]{0,15}?)\s*\(\s*(?:₹|[23z7%?])\s*\)(?=\s*[:\-]?\s*\d|\s*[:\-]\s*$)/imu', '$1 (₹)', $text);
         $lines = self::lines($text);
+        $vendor = $this->vendorName($lines);
 
         $result = [
             'extractor' => 'rules',
-            'vendor' => ['name' => $this->vendorName($lines), 'tax_id' => $this->taxId($lines)],
+            'vendor' => [
+                'name' => $vendor['name'] ?? null,
+                'tax_id' => $this->taxId($lines),
+                'location' => $this->vendorLocation($lines, $vendor['line_index'] ?? null, $vendor['name'] ?? null),
+            ],
             'invoice_number' => $this->invoiceNumber($lines),
             'invoice_date' => $this->invoiceDate($lines),
             'due_date' => $this->labelledDate($lines, ['due date', 'payment due', 'due on', 'due by', 'pay by', 'due'], 'due_date'),
@@ -124,7 +129,8 @@ final class RuleBasedInvoiceExtractor implements InvoiceExtractor
 
     // ---- Vendor and identifiers ----------------------------------------------------------
 
-    private function vendorName(array $lines): ?string
+    /** @return ?array{name:string, line_index:int} */
+    private function vendorName(array $lines): ?array
     {
         // Lines under "Bill to" / "Ship to" describe the customer, not the vendor.
         $customerLines = [];
@@ -153,19 +159,98 @@ final class RuleBasedInvoiceExtractor implements InvoiceExtractor
             $name = trim(preg_split('/\s*(?:,|\s-\s|\bGSTIN\b|\bTax\s*ID\b|\bPhone\b|\bTel\b)/iu', $name)[0]);
             if (mb_strlen($name) >= 3 && mb_strlen($name) <= 120 && !preg_match('/^\W*(?:tax\s*)?invoice\b/iu', $name)) {
                 $this->warn('vendor.name', 'Vendor name was taken from a company-name line; check it.');
-                return $name;
+                return ['name' => $name, 'line_index' => $index];
             }
         }
-        foreach (array_slice($lines, 0, 5) as $index => $line) {
+        foreach (array_slice($lines, 0, 5, true) as $index => $line) {
             if (isset($customerLines[$index]) || str_contains($line, ':') || preg_match('/\d{3,}/', $line) || preg_match($greeting, $line)
                 || preg_match('/^(?:(?:tax\s*)?invoice|bill|receipt|payment\s*receipt|estimate|quotation|original|duplicate|page\b)/iu', $line)
                 || preg_match_all('/\p{L}/u', $line) < 3) {
                 continue;
             }
             $this->warn('vendor.name', 'Vendor name was guessed from the top of the document; check it.');
-            return mb_substr($line, 0, 120);
+            return ['name' => mb_substr($line, 0, 120), 'line_index' => $index];
         }
         return null;
+    }
+
+    private function vendorLocation(array $lines, ?int $vendorLineIndex, ?string $vendorName): ?string
+    {
+        if ($vendorLineIndex === null || !isset($lines[$vendorLineIndex])) {
+            return null;
+        }
+
+        $location = [];
+        $vendorLine = trim((string) preg_replace(
+            '/^(?:from|seller|supplier|vendor|sold\s*by)\s*[:\-]\s*/iu',
+            '',
+            $this->cleanLocationLine($lines[$vendorLineIndex])
+        ));
+        if ($vendorName !== null && $vendorName !== '') {
+            $vendorLine = trim((string) preg_replace(
+                '/^' . preg_quote($vendorName, '/') . '\b[\s,:;\-]*/iu',
+                '',
+                $vendorLine,
+                1
+            ));
+        }
+        if ($this->looksLikeLocation($vendorLine)) {
+            $location[] = $vendorLine;
+        }
+
+        $nextIndex = $vendorLineIndex + 1;
+        if ($location === []) {
+            $lastSearchIndex = min(count($lines) - 1, $vendorLineIndex + 3);
+            for ($index = $nextIndex; $index <= $lastSearchIndex; $index++) {
+                $candidate = $this->cleanLocationLine($lines[$index]);
+                if ($candidate === '' || $this->isLocationSectionBoundary($candidate)) {
+                    break;
+                }
+                if ($this->looksLikeLocation($candidate)) {
+                    $location[] = $candidate;
+                    $nextIndex = $index + 1;
+                    break;
+                }
+            }
+        }
+
+        if ($location === []) {
+            return null;
+        }
+
+        for ($index = $nextIndex; $index < count($lines) && count($location) < 3; $index++) {
+            $candidate = $this->cleanLocationLine($lines[$index]);
+            if ($candidate === '' || $this->isLocationSectionBoundary($candidate)) {
+                break;
+            }
+            $location[] = $candidate;
+        }
+
+        $value = mb_substr(implode(', ', $location), 0, 1000);
+        $this->warn('vendor.location', 'Vendor location was read from the lines near the vendor name; check it.');
+        return $value;
+    }
+
+    private function cleanLocationLine(string $line): string
+    {
+        $line = trim((string) preg_replace('/^(?:address|location|registered\s*office|regd\.?\s*office)\s*[:\-]\s*/iu', '', $line));
+        $line = (string) preg_replace(
+            '/\s+\b(?:gstin|gst\s*(?:no|number)|vat(?:\s*(?:no|id|number))?|tax\s*id|pan|phone|telephone|tel|mobile|email|fax)\b\s*[:#]?\s*.*$/iu',
+            '',
+            $line
+        );
+        return trim($line);
+    }
+
+    private function looksLikeLocation(string $value): bool
+    {
+        return preg_match('/(?<!\d)[1-9]\d{5}(?!\d)/u', $value) === 1
+            || preg_match('/\d|\b(?:address|location|po\s*box|street|st\.?|road|rd\.?|avenue|ave\.?|lane|ln\.?|drive|dr\.?|boulevard|blvd\.?|highway|hwy\.?|suite|ste\.?|unit|floor|flr\.?|building|bldg\.?|block|plot|sector|estate|district|postal|zip|pincode)\b/iu', $value) === 1;
+    }
+
+    private function isLocationSectionBoundary(string $line): bool
+    {
+        return preg_match('/\b(?:bill\s*to|ship(?:ped)?\s*to|sold\s*to|customer|buyer|consignee|invoice|inv\b|receipt|date|due|gstin|tax\s*id|vat|phone|telephone|tel|mobile|email|fax|subtotal|total|description|quantity|qty|unit\s*price)\b/iu', $line) === 1;
     }
 
     private function taxId(array $lines): ?string

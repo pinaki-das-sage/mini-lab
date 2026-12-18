@@ -51,6 +51,7 @@ final class IngestionContract
             'vendor' => [
                 'name' => $this->text($vendor['name'] ?? null, 'vendor.name', 200),
                 'tax_id' => $this->text($vendor['tax_id'] ?? null, 'vendor.tax_id', 50),
+                'location' => $this->text($vendor['location'] ?? null, 'vendor.location', 1000),
             ],
             'invoice_number' => $this->text($raw['invoice_number'] ?? null, 'invoice_number', 100),
             'invoice_date' => $this->date($raw['invoice_date'] ?? null, 'invoice_date'),

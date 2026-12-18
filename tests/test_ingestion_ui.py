@@ -41,7 +41,8 @@ def text_pdf(pages):
 
 
 def bill(number, amount, due='Due Date: 31/12/2026'):
-    return ['Acme Office Supplies Ltd', f'Invoice No: {number}', 'Invoice Date: 01/12/2026', due,
+    return ['Acme Office Supplies Ltd', '123 Main Street, Suite 5', 'Springfield, IL 62704',
+            f'Invoice No: {number}', 'Invoice Date: 01/12/2026', due,
             f'Subtotal {amount}', 'Tax 0.00', f'Total {amount} USD']
 
 
@@ -67,22 +68,38 @@ def ui_checks(base, temp):
         page.fill('input[name=password]', 'admin')
         page.click('button[type=submit]')
         page.goto(base + '/ingestion/index.php')
-        assert page.is_visible('.workflow') and 'Upload & extract' in page.text_content('.workflow')
+        assert page.is_visible('#workspace-screen') and 'Ingestion' in page.text_content('#workspace-screen')
+        assert page.locator('.summary-card').count() == 3
+        assert page.locator('.summary-card a, .summary-card button').count() == 0
+        assert 'Not implemented yet' not in page.text_content('#summary-submitted')
+        assert 'summary-card__value' in page.get_attribute('#summary-submitted', 'class')
+        headers = page.locator('thead th').all_text_contents()
+        assert headers[1] == 'Upload ID' and 'Invoice ID' not in headers, headers
+        assert page.locator('#workspace-page-size option').evaluate_all('(options) => options.map((option) => option.value)') == ['10', '25', '50']
+        assert page.locator('#workspace-page-size').evaluate("(element) => element.closest('.workspace-filters') !== null")
+        assert page.locator('#workspace-status option').evaluate_all('(options) => options.map((option) => option.value)') == ['', 'UPLOADED', 'EXTRACTED', 'CONFIRMED', 'SUBMITTED', 'APPROVED', 'REJECTED', 'EXPORTED']
+        assert page.get_by_text('Submit Selected').count() == 0
         assert page.query_selector('#file-input').get_attribute('multiple') is not None
 
         # A file type that is not accepted stops the whole batch before anything is uploaded.
+        page.click('#open-upload-modal')
         page.set_input_files('#file-input', [str(files / 'one.pdf'), str(files / 'notes.csv')])
         page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('notes.csv')")
         assert page.is_hidden('#batch'), 'Nothing was uploaded.'
 
         # Three files of three kinds at once: one progress row each; the last one is shown.
         page.set_input_files('#file-input', [str(files / 'one.pdf'), str(files / 'word.docx'), str(files / 'plain.txt')])
+        assert page.locator('#selected-files li').count() == 3
+        page.click('#upload-start')
         page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('3 of 3 files uploaded')", timeout=30000)
         states = page.locator('#batch-rows .batch__state').all_text_contents()
         assert len(states) == 3 and all('EXTRACTED' in state for state in states), states
-        assert 'plain.txt' in page.text_content('#result-title') and 'Read exactly on the server (text file)' in page.text_content('#result-read-info')
-        assert page.is_hidden('#tab-server-text') and 'Text read' in page.text_content('#tab-browser-text')
+        page.wait_for_function("document.getElementById('summary-total').textContent === '3' && document.getElementById('summary-needs-review').textContent === '3' && document.getElementById('summary-submitted').textContent === '0'")
+        assert page.locator('#tab-browser-text, #tab-server-text').count() == 0
+        assert page.locator('#tab-original, #tab-json').count() == 2
         page.locator('#batch-rows tr').nth(1).locator('button').click()
+        page.wait_for_function("new URLSearchParams(location.search).has('upload_id')")
+        assert 'word.docx' in page.text_content('#result-title') and 'Read exactly on the server (Word file)' in page.text_content('#result-read-info')
         page.wait_for_function("document.getElementById('result-title').textContent.includes('word.docx')")
         assert 'Word file cannot be shown here' in page.text_content('#result-preview') and 'UI-2' in page.text_content('#result-preview')
         assert page.is_hidden('#result-server-read') and page.is_hidden('#result-read'), 'Word files are never re-read.'
@@ -91,16 +108,19 @@ def ui_checks(base, temp):
         page.wait_for_selector('#review:not([hidden])')
         page.wait_for_function("document.querySelector('#review-form [name=invoice_number]').value === 'UI-2'")
         assert page.input_value('#review-form [name=vendor_id]') == '1001', 'The vendor is matched by name.'
+        assert page.input_value('#review-form [name=location]') == '123 Main Street, Suite 5, Springfield, IL 62704'
         assert page.input_value('#review-form [name=invoice_date]') == '2026-12-01' and page.input_value('#review-form [name=total]') == '50.00'
         assert 'Line 1 needs a GL account.' in page.text_content('#review-problems')
         assert page.get_attribute('#review-lines [data-line-field=gl_account_id]', 'aria-invalid') == 'true'
         assert 'Needs attention' in page.text_content('#review-state')
         page.select_option('#review-lines [data-line-field=gl_account_id]', '2001')
         page.fill('#review-lines [data-line-field=project_code]', 'PRJ-104')
+        page.fill('#review-form [name=location]', 'Corrected location, Suite 6, Portland, OR 97201')
         page.fill('#review-form [name=due_date]', '')
         assert 'Unsaved changes' in page.text_content('#review-saved')
         page.click('#review-save')
         page.wait_for_function("document.getElementById('review-saved').textContent.startsWith('Draft saved')")
+        assert page.input_value('#review-form [name=location]') == 'Corrected location, Suite 6, Portland, OR 97201'
         assert 'Due date is required.' in page.text_content('#review-problems') and 'GL account' not in page.text_content('#review-problems')
         page.click('#review-confirm')
         page.wait_for_function("document.querySelector('#review-form [name=due_date] + .hint + .field-problem, #review-form [name=due_date] + .field-problem') !== null")
@@ -108,40 +128,86 @@ def ui_checks(base, temp):
         page.click('#review-confirm')
         page.wait_for_function("document.getElementById('review-title').textContent.startsWith('Confirmed as invoice #')", timeout=15000)
         assert page.is_disabled('#review-form [name=invoice_number]') and page.is_hidden('#review-confirm'), 'A confirmed review is read-only.'
-        assert 'CONFIRMED' in page.text_content('#upload-rows')
+        page.click('#back-to-invoices')
+        page.fill('#workspace-search', 'word.docx')
+        page.wait_for_function("document.getElementById('invoice-rows').textContent.includes('word.docx')")
+        assert page.locator('#invoice-rows tr').first.text_content().find('Reviewed') >= 0
+        assert page.locator('#invoice-rows tr').first.locator('td').nth(1).text_content() != '—'
+        page.wait_for_function("document.getElementById('summary-total').textContent === '3' && document.getElementById('summary-needs-review').textContent === '2'")
         if SCREENSHOTS:
-            page.locator('#review').screenshot(path=os.path.join(SCREENSHOTS, 'ui-review-confirmed.png'))
+            page.locator('#workspace-screen').screenshot(path=os.path.join(SCREENSHOTS, 'ui-workspace.png'))
+
+        # A View opens read-only; the detail screen's explicit Edit action enables the existing review controls.
+        page.fill('#workspace-search', 'plain.txt')
+        page.wait_for_function("document.getElementById('invoice-rows').textContent.includes('plain.txt')")
+        page.locator('#invoice-rows tr button').first.click()
+        page.wait_for_selector('#review:not([hidden])')
+        assert page.is_disabled('#review-form [name=vendor_id]')
+        page.click('#edit-invoice-detail')
+        page.wait_for_function("document.querySelector('#review-form [name=vendor_id]').disabled === false")
+        page.select_option('#review-form [name=vendor_id]', '1002')
+        assert 'Unsaved changes' in page.text_content('#review-saved')
+        page.select_option('#review-form [name=vendor_id]', '1001')
+        page.click('#review-save')
+        page.wait_for_function("document.getElementById('review-saved').textContent.startsWith('Draft saved')")
+        page.click('#back-to-invoices')
+        page.click('#clear-workspace-filters')
 
         # A PDF holding two bills (after a covering letter): pages are kept apart, a split is proposed and done.
+        page.click('#open-upload-modal')
         page.set_input_files('#file-input', str(files / 'bills.pdf'))
+        page.click('#upload-start')
+        page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('1 of 1 files uploaded')", timeout=30000)
+        parent_state = page.locator('#batch-rows .batch__state').first.text_content()
+        parent_id = int(parent_state.split()[0].lstrip('#'))
+        page.locator('#batch-rows tr button').click()
         page.wait_for_selector('#split-panel:not([hidden])', timeout=20000)
         assert '2 bills found in this 3-page PDF' in page.text_content('#split-title')
-        assert '── Page 2 ──' in page.text_content('#result-browser-text'), 'Page breaks are shown in the text.'
         assert [page.input_value(f'#split-rows tr:nth-child({row}) [data-field={field}]') for row in (1, 2) for field in ('page_from', 'page_to')] == ['1', '2', '3', '3']
+        assert 'SP-1' in page.text_content('#result-fields')
         assert 'SP-2' in page.text_content('#split-rows')
         if SCREENSHOTS:
             page.locator('#result').screenshot(path=os.path.join(SCREENSHOTS, 'ui-split-proposal.png'))
         page.click('#split-button')
-        page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('into 2 bills')", timeout=15000)
-        assert 'pages 1–2' in page.text_content('#result-parent') and 'bills (pages 1-2).pdf' in page.text_content('#result-title')
+        page.wait_for_function("document.getElementById('result-title').textContent.includes('bills (pages 1-2).pdf')", timeout=15000)
+        assert 'pages 1–2' in page.text_content('#result-parent')
         page.wait_for_selector('#result-preview canvas')
         assert [canvas.get_attribute('data-page') for canvas in page.query_selector_all('#result-preview canvas')] == ['1', '2'], 'Only the bill\'s own pages are shown.'
+        initial_width = page.locator('#result-preview canvas').first.evaluate('(canvas) => canvas.getBoundingClientRect().width')
+        page.click('#preview-zoom-in')
+        page.wait_for_function(
+            '(width) => { const canvas = document.querySelector("#result-preview canvas"); return document.getElementById("preview-zoom-level").value === "125" && canvas && canvas.getBoundingClientRect().width > width; }',
+            arg=initial_width,
+        )
+        page.click('#preview-zoom-out')
+        page.wait_for_function("document.getElementById('preview-zoom-level').value === '100'")
+        page.select_option('#preview-zoom-level', '150')
+        page.wait_for_function(
+            "document.getElementById('preview-zoom-level').value === '150' && document.querySelector('#result-preview canvas').style.width === '150%'"
+        )
         page.wait_for_function("document.querySelector('#review-form [name=invoice_number]').value === 'SP-1'")
-        page.click('#result-parent button')
+        page.goto(f'{base}/ingestion/index.php?upload_id={parent_id}')
         page.wait_for_function("document.getElementById('split-done').hidden === false")
-        assert page.is_hidden('#split-panel') and page.is_hidden('#review') and 'SPLIT' in page.text_content('#upload-rows')
+        page.click('#back-to-invoices')
 
         # Six PDFs at once: the page offers server reading; chosen, the server reads them one by one.
+        page.click('#open-upload-modal')
         page.set_input_files('#file-input', [str(files / f'big-{index}.pdf') for index in range(6)])
+        page.click('#upload-start')
         page.wait_for_selector('#batch-choice:not([hidden])')
         assert '6 files' in page.text_content('#batch-choice-text')
         page.click('#batch-server')
         page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('6 of 6 files uploaded')", timeout=60000)
         assert page.locator('#batch-rows tr').count() == 6
-        assert 'Server: OCR (RapidOCR)' in page.text_content('#result-read-info') and 'Browser:' not in page.text_content('#result-read-info')
+        page.locator('#batch-rows tr button').first.click()
+        page.wait_for_function("document.getElementById('result-read-info').textContent.includes('Server: OCR (RapidOCR)')")
+        assert 'Browser:' not in page.text_content('#result-read-info')
         if SCREENSHOTS:
             page.screenshot(path=os.path.join(SCREENSHOTS, 'ui-batch.png'), full_page=True)
+        page.click('#back-to-invoices')
+        page.click('#open-upload-modal')
         page.set_input_files('#file-input', [str(files / f'big-{index}.pdf') for index in range(6)])
+        page.click('#upload-start')
         page.wait_for_selector('#batch-choice:not([hidden])')
         page.click('#batch-cancel')
         page.wait_for_function("document.getElementById('batch-choice').hidden")

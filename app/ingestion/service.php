@@ -192,6 +192,225 @@ final class InvoiceUploadService
         return array_map(fn (array $row) => $this->mapRow($row, self::isAdmin($user)), $rows);
     }
 
+    /** Summary counts follow the same visibility scope as the upload list. */
+    public function summary(array $user): array
+    {
+        $this->requirePermission($user, 'read');
+        $sql = <<<'SQL'
+SELECT COUNT(DISTINCT u.UPLOAD_ID) AS TOTAL_INVOICES,
+       COUNT(DISTINCT CASE WHEN u.STATUS = 'EXTRACTED' THEN u.UPLOAD_ID END) AS NEEDS_REVIEW,
+       COUNT(DISTINCT CASE
+           WHEN i.STATUS = 'PENDING_APPROVAL' THEN u.UPLOAD_ID
+       END) AS SUBMITTED
+FROM INVOICE_UPLOADS u
+LEFT JOIN INVOICES i ON i.INVOICE_ID = u.INVOICE_ID
+WHERE u.STATUS <> 'DISCARDED'
+SQL;
+        $params = [];
+        if (!self::isAdmin($user)) {
+            $sql .= ' AND u.UPLOADED_BY = :user_id';
+            $params['user_id'] = (int) $user['id'];
+        }
+        $row = $this->db->selectOne($sql, $params);
+
+        return [
+            'total_invoices' => (int) $row['TOTAL_INVOICES'],
+            'needs_review' => (int) $row['NEEDS_REVIEW'],
+            'submitted' => (int) $row['SUBMITTED'],
+        ];
+    }
+
+    /**
+     * Paginated workspace over upload records; statuses come only from INVOICE_UPLOADS.
+     *
+     * @param array{search?: mixed, status?: mixed, uploaded_date?: mixed, page?: mixed, page_size?: mixed} $filters
+     * @return array{uploads: list<array<string, mixed>>, pagination: array{page: int, page_size: int, total: int, total_pages: int}}
+     */
+    public function workspace(array $user, array $filters): array
+    {
+        $this->requirePermission($user, 'read');
+        $page = filter_var($filters['page'] ?? 1, FILTER_VALIDATE_INT);
+        $pageSize = filter_var($filters['page_size'] ?? 10, FILTER_VALIDATE_INT);
+        if ($page === false || $page < 1 || $page > 1000000) {
+            throw new IngestionValidationException('Page must be a positive integer.');
+        }
+        if (!in_array($pageSize, [10, 25, 50], true)) {
+            throw new IngestionValidationException('Page size must be 10, 25, or 50.');
+        }
+
+        $search = $filters['search'] ?? '';
+        $status = $filters['status'] ?? '';
+        $uploadedDate = $filters['uploaded_date'] ?? '';
+        if (!is_string($search) || mb_strlen($search) > 200) {
+            throw new IngestionValidationException('Search text must be 200 characters or fewer.');
+        }
+        if (!is_string($status) || ($status !== '' && !in_array($status, [
+            'UPLOADED', 'EXTRACTED', 'CONFIRMED', 'SUBMITTED', 'APPROVED', 'REJECTED', 'EXPORTED',
+        ], true))) {
+            throw new IngestionValidationException('Choose a valid workspace status.');
+        }
+        if (!is_string($uploadedDate) || ($uploadedDate !== '' && (
+            !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $uploadedDate, $dateParts)
+            || !checkdate((int) $dateParts[2], (int) $dateParts[3], (int) $dateParts[1])
+        ))) {
+            throw new IngestionValidationException('Upload date must use YYYY-MM-DD.');
+        }
+
+        $search = trim(mb_strtolower($search));
+        $escapedSearch = strtr($search, ['\\' => '\\\\', '%' => '\\%', '_' => '\\_']);
+        $filters = ['search' => $escapedSearch, 'status' => $status, 'uploaded_date' => $uploadedDate];
+
+        $countParams = [];
+        $countSql = $this->workspaceCte($user, $countParams, 'count');
+        $countSql .= ' SELECT COUNT(*) AS TOTAL FROM workspace_rows w' . $this->workspaceWhere($filters, $countParams, 'count');
+        $total = (int) $this->db->selectOne($countSql, $countParams)['TOTAL'];
+        $totalPages = max(1, (int) ceil($total / $pageSize));
+        $page = min($page, $totalPages);
+
+        $rowParams = [];
+        $rowsSql = $this->workspaceCte($user, $rowParams, 'rows');
+        $rowsSql .= ' SELECT w.INVOICE_ID, w.UPLOAD_ID, w.FILE_NAME, w.VENDOR_NAME, w.UPLOADED_BY_NAME, '
+            . 'w.STATUS, w.STATUS_LABEL, w.REVIEWED, w.UPLOADED_AT, w.INVOICE_NUMBER, w.UPLOAD_STATUS '
+            . 'FROM workspace_rows w' . $this->workspaceWhere($filters, $rowParams, 'rows')
+            . ' ORDER BY w.UPLOADED_AT DESC, w.SORT_ID DESC'
+            . ' OFFSET ' . (($page - 1) * $pageSize) . ' ROWS FETCH NEXT ' . $pageSize . ' ROWS ONLY';
+        $rows = $this->db->select($rowsSql, $rowParams);
+
+        return [
+            'uploads' => array_map(static fn (array $row): array => [
+                'invoice_id' => $row['INVOICE_ID'] === null ? null : (int) $row['INVOICE_ID'],
+                'upload_id' => $row['UPLOAD_ID'] === null ? null : (int) $row['UPLOAD_ID'],
+                'file_name' => $row['FILE_NAME'],
+                'vendor' => $row['VENDOR_NAME'],
+                'uploaded_by' => $row['UPLOADED_BY_NAME'],
+                'status' => $row['STATUS'],
+                'status_label' => $row['STATUS_LABEL'],
+                'reviewed' => $row['REVIEWED'] === null ? null : (int) $row['REVIEWED'] === 1,
+                'uploaded_at' => $row['UPLOADED_AT'],
+                'invoice_number' => $row['INVOICE_NUMBER'],
+                'upload_status' => $row['UPLOAD_STATUS'],
+            ], $rows),
+            'pagination' => [
+                'page' => $page,
+                'page_size' => $pageSize,
+                'total' => $total,
+                'total_pages' => $totalPages,
+            ],
+        ];
+    }
+
+    /** Read-only view for invoice records without a linked upload row. */
+    public function invoiceRecord(int $id, array $user): array
+    {
+        $this->requirePermission($user, 'read');
+        $scope = '';
+        $params = ['id' => $id];
+        if (!self::isAdmin($user)) {
+            $scope = ' AND (i.CREATED_BY = :created_owner OR EXISTS ('
+                . 'SELECT 1 FROM INVOICE_UPLOADS u WHERE u.INVOICE_ID = i.INVOICE_ID AND u.UPLOADED_BY = :upload_owner))';
+            $params['created_owner'] = (int) $user['id'];
+            $params['upload_owner'] = (int) $user['id'];
+        }
+        $invoice = $this->db->selectOne(<<<'SQL'
+SELECT i.INVOICE_ID, i.INVOICE_NUMBER, i.SOURCE_FILENAME,
+       TO_CHAR(i.INVOICE_DATE, 'YYYY-MM-DD') AS INVOICE_DATE,
+       TO_CHAR(i.DUE_DATE, 'YYYY-MM-DD') AS DUE_DATE, i.CURRENCY_CODE,
+       i.SUBTOTAL_AMOUNT, i.TAX_AMOUNT, i.TOTAL_AMOUNT, i.STATUS, i.VENDOR_LOCATION, v.VENDOR_NAME,
+       TO_CHAR(i.CREATED_AT, 'YYYY-MM-DD HH24:MI:SS') AS CREATED_AT
+FROM INVOICES i
+JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID
+WHERE i.INVOICE_ID = :id
+SQL . $scope, $params);
+        if ($invoice === null) {
+            throw new IngestionNotFoundException('Invoice not found.');
+        }
+        $invoice['LINES'] = $this->db->select(<<<'SQL'
+SELECT LINE_NUMBER, DESCRIPTION, QUANTITY, UNIT_PRICE, LINE_AMOUNT, GL_ACCOUNT_ID, PROJECT_CODE
+FROM INVOICE_ITEMS
+WHERE INVOICE_ID = :id
+ORDER BY LINE_NUMBER
+SQL, ['id' => $id]);
+
+        return $invoice;
+    }
+
+    /** Builds one Oracle CTE for visible upload records and both workspace queries. */
+    private function workspaceCte(array $user, array &$params, string $suffix): string
+    {
+        $uploadScope = '';
+        if (!self::isAdmin($user)) {
+            $params['upload_owner_' . $suffix] = (int) $user['id'];
+            $uploadScope = ' AND u.UPLOADED_BY = :upload_owner_' . $suffix;
+        }
+
+        return <<<'SQL'
+WITH workspace_rows AS (
+    SELECT u.INVOICE_ID, u.UPLOAD_ID, u.ORIGINAL_FILENAME AS FILE_NAME,
+           COALESCE(v.VENDOR_NAME,
+                    JSON_VALUE(u.REVIEW_JSON, '$.vendor_name' RETURNING VARCHAR2(200) NULL ON ERROR),
+                    JSON_VALUE(u.EXTRACTION_JSON, '$.vendor.name' RETURNING VARCHAR2(200) NULL ON ERROR),
+                    'Pending Identification') AS VENDOR_NAME,
+           COALESCE(uploaded_user.DISPLAY_NAME, '—') AS UPLOADED_BY_NAME,
+           u.STATUS AS STATUS,
+           CASE
+               WHEN u.STATUS = 'UPLOADED' THEN 'Uploaded'
+               WHEN u.STATUS = 'EXTRACTED' THEN 'Extracted'
+               WHEN u.STATUS = 'CONFIRMED' AND linked_invoice.STATUS = 'PENDING_APPROVAL' THEN 'Submitted'
+               WHEN u.STATUS = 'CONFIRMED' AND linked_invoice.STATUS = 'APPROVED' THEN 'Approved'
+               WHEN u.STATUS = 'CONFIRMED' AND linked_invoice.STATUS = 'REJECTED' THEN 'Rejected'
+               WHEN u.STATUS = 'CONFIRMED' AND linked_invoice.STATUS = 'EXPORTED' THEN 'Exported'
+               WHEN u.STATUS = 'CONFIRMED' AND linked_invoice.INVOICE_ID IS NULL THEN 'Confirmed'
+               WHEN u.STATUS = 'CONFIRMED' AND linked_invoice.STATUS = 'EXTRACTED' THEN 'Confirmed'
+               ELSE 'Status unavailable'
+           END AS STATUS_LABEL,
+           CASE WHEN u.REVIEW_SAVED_AT IS NULL THEN 0 ELSE 1 END AS REVIEWED,
+           TO_CHAR(u.CREATED_AT, 'YYYY-MM-DD HH24:MI:SS') AS UPLOADED_AT,
+           COALESCE(JSON_VALUE(u.REVIEW_JSON, '$.invoice_number' RETURNING VARCHAR2(100) NULL ON ERROR),
+                    JSON_VALUE(u.EXTRACTION_JSON, '$.invoice_number' RETURNING VARCHAR2(100) NULL ON ERROR)) AS INVOICE_NUMBER,
+           u.STATUS AS UPLOAD_STATUS, u.UPLOAD_ID AS SORT_ID
+    FROM INVOICE_UPLOADS u
+    LEFT JOIN INVOICES linked_invoice
+      ON linked_invoice.INVOICE_ID = u.INVOICE_ID AND u.STATUS = 'CONFIRMED'
+    LEFT JOIN VENDORS v ON v.VENDOR_ID = JSON_VALUE(u.REVIEW_JSON, '$.vendor_id' RETURNING NUMBER NULL ON ERROR)
+    LEFT JOIN APP_USERS uploaded_user ON uploaded_user.USER_ID = u.UPLOADED_BY
+    WHERE u.STATUS IN ('UPLOADED', 'EXTRACTED', 'CONFIRMED')
+SQL . $uploadScope . <<<'SQL'
+)
+SQL;
+    }
+
+    /** Adds bound workspace filters; suffixes keep Oracle named binds unique across the count and row queries. */
+    private function workspaceWhere(array $filters, array &$params, string $suffix): string
+    {
+        $conditions = [];
+        if ($filters['search'] !== '') {
+            $searchConditions = [];
+            foreach ([
+                'upload' => 'LOWER(TO_CHAR(w.UPLOAD_ID))',
+                'file' => 'LOWER(w.FILE_NAME)',
+                'vendor' => 'LOWER(w.VENDOR_NAME)',
+                'number' => 'LOWER(w.INVOICE_NUMBER)',
+            ] as $key => $expression) {
+                $name = 'search_' . $key . '_' . $suffix;
+                $searchConditions[] = $expression . ' LIKE :' . $name . " ESCAPE '\\'";
+                $params[$name] = '%' . $filters['search'] . '%';
+            }
+            $conditions[] = '(' . implode(' OR ', $searchConditions) . ')';
+        }
+        if ($filters['status'] !== '') {
+            $name = 'status_' . $suffix;
+            $conditions[] = "UPPER(REPLACE(w.STATUS_LABEL, ' ', '_')) = :" . $name;
+            $params[$name] = $filters['status'];
+        }
+        if ($filters['uploaded_date'] !== '') {
+            $name = 'uploaded_date_' . $suffix;
+            $conditions[] = 'SUBSTR(w.UPLOADED_AT, 1, 10) = :' . $name;
+            $params[$name] = $filters['uploaded_date'];
+        }
+
+        return $conditions === [] ? '' : ' WHERE ' . implode(' AND ', $conditions);
+    }
+
     public function get(int $id, array $user, bool $withText = false): array
     {
         $this->requirePermission($user, 'read');

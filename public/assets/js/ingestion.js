@@ -43,12 +43,19 @@
     const progress = document.getElementById('upload-progress');
     const steps = document.getElementById('steps');
     const message = document.getElementById('ingestion-message');
+    const detailMessage = document.getElementById('detail-message');
+    const uploadModal = document.getElementById('upload-modal');
+    const workspaceScreen = document.getElementById('workspace-screen');
+    const detailScreen = document.getElementById('invoice-detail-screen');
     const result = document.getElementById('result');
     const readButton = document.getElementById('result-read');
     const serverButton = document.getElementById('result-server-read');
     const batch = document.getElementById('batch');
     const batchRows = document.getElementById('batch-rows');
     const batchChoice = document.getElementById('batch-choice');
+    const selectedFilesList = document.getElementById('selected-files');
+    const selectedFilesPanel = document.getElementById('selected-files-panel');
+    const uploadStart = document.getElementById('upload-start');
     const serverReadAvailable = app.dataset.serverRead === '1';
     const SERVER_BUSY_RETRIES = 3;
     const SERVER_BUSY_WAIT_MS = 5000;
@@ -56,13 +63,20 @@
     let ocrWorkerPromise = null;
     let ocrProgress = () => {};
     let busy = false;
+    let queuedFiles = [];
+    let workspacePage = 1;
+    let workspacePageSize = 10;
+    let workspaceSearchTimer = null;
+    let currentDetailMode = 'view';
 
     // ---- Small helpers -------------------------------------------------------
 
     function showMessage(text, kind = 'info') {
-        message.textContent = text;
-        message.className = 'notice' + (kind === 'error' ? ' notice--error' : kind === 'success' ? ' notice--success' : '');
-        message.hidden = !text;
+        const target = detailScreen.hidden ? message : detailMessage;
+        if (!target) return;
+        target.textContent = text;
+        target.className = 'notice' + (kind === 'error' ? ' notice--error' : kind === 'success' ? ' notice--success' : '');
+        target.hidden = !text;
     }
 
     function setStep(name, state, label) {
@@ -108,12 +122,6 @@
         const extension = (file.name.split('.').pop() || '').toLowerCase();
         if (TYPES[extension]) return TYPES[extension];
         return Object.values(TYPES).includes(file.type) ? file.type : null; // the server checks the content either way
-    }
-
-    /** Text for display: page breaks become visible page markers. */
-    function displayText(text) {
-        const pages = String(text).split(PAGE_BREAK);
-        return pages.length < 2 ? String(text) : pages.map((page, index) => `── Page ${index + 1} ──\n${page}`).join('\n\n');
     }
 
     async function requestJson(path, options = {}) {
@@ -393,14 +401,63 @@
 
     // ---- Rendering --------------------------------------------------------------
 
+    const PREVIEW_ZOOM_MIN = 0.5;
+    const PREVIEW_ZOOM_MAX = 2;
+    const PREVIEW_ZOOM_LEVELS = [50, 75, 100, 125, 150, 175, 200];
     let previewKey = null;
+    let previewDocumentKey = null;
+    let previewZoom = 1;
+    let activePreview = null;
+
+    function updatePreviewZoom() {
+        document.getElementById('preview-zoom-level').value = String(Math.round(previewZoom * 100));
+        document.getElementById('preview-zoom-out').disabled = previewZoom <= PREVIEW_ZOOM_MIN;
+        document.getElementById('preview-zoom-in').disabled = previewZoom >= PREVIEW_ZOOM_MAX;
+    }
+
+    function applyPreviewZoom() {
+        const preview = document.getElementById('result-preview');
+        preview.querySelectorAll('img, canvas, .preview__text').forEach((element) => {
+            element.style.width = `${previewZoom * 100}%`;
+            element.style.maxWidth = 'none';
+        });
+        preview.querySelectorAll('.preview__text').forEach((element) => {
+            element.style.fontSize = `${0.8 * previewZoom}rem`;
+        });
+    }
+
+    function setPreviewZoom(nextZoom) {
+        previewZoom = Math.max(PREVIEW_ZOOM_MIN, Math.min(PREVIEW_ZOOM_MAX, nextZoom));
+        updatePreviewZoom();
+        if (!activePreview) return;
+        if (activePreview.upload.mime_type === 'application/pdf') {
+            previewKey = null;
+            showPreview(activePreview.upload, activePreview.documentUrl);
+        } else {
+            applyPreviewZoom();
+        }
+    }
+
+    function stepPreviewZoom(direction) {
+        const current = Math.round(previewZoom * 100);
+        const index = PREVIEW_ZOOM_LEVELS.indexOf(current);
+        const nextIndex = Math.max(0, Math.min(PREVIEW_ZOOM_LEVELS.length - 1, index + direction));
+        setPreviewZoom(PREVIEW_ZOOM_LEVELS[nextIndex] / 100);
+    }
 
     /**
      * Shows the stored original inside the page: PDF pages drawn by pdf.js (only a split bill's own pages), the image,
      * or, for Word and text files that a browser cannot show, the text read from them.
      */
     function showPreview(upload, documentUrl) {
-        const key = `${upload.id}:${upload.page_from}:${upload.page_to}`;
+        const documentKey = `${upload.id}:${upload.page_from}:${upload.page_to}`;
+        if (previewDocumentKey !== documentKey) {
+            previewDocumentKey = documentKey;
+            previewZoom = 1;
+            updatePreviewZoom();
+        }
+        activePreview = { upload, documentUrl };
+        const key = `${documentKey}:${previewZoom}`;
         if (previewKey === key) return; // Re-rendering the same upload must not redraw the preview.
         previewKey = key;
         const preview = document.getElementById('result-preview');
@@ -420,12 +477,14 @@
             text.className = 'raw-text preview__text';
             text.textContent = upload.raw_text || '';
             preview.append(note, text);
+            applyPreviewZoom();
             return;
         }
         const image = document.createElement('img');
         image.src = documentUrl;
         image.alt = `Original document: ${upload.original_filename}`;
         preview.appendChild(image);
+        applyPreviewZoom();
     }
 
     async function renderPdfPreview(container, documentUrl, key, firstPage, lastPage) {
@@ -444,11 +503,12 @@
                 for (let number = firstPage; number <= last; number += 1) {
                     if (previewKey !== key) return; // The user opened another upload meanwhile.
                     const page = await pdf.getPage(number);
-                    const scale = (cssWidth / page.getViewport({ scale: 1 }).width) * (window.devicePixelRatio || 1);
+                    const scale = (cssWidth / page.getViewport({ scale: 1 }).width) * previewZoom * (window.devicePixelRatio || 1);
                     const viewport = page.getViewport({ scale });
                     const canvas = document.createElement('canvas');
                     canvas.width = Math.round(viewport.width);
                     canvas.height = Math.round(viewport.height);
+                    canvas.style.width = `${previewZoom * 100}%`;
                     canvas.setAttribute('role', 'img');
                     canvas.setAttribute('aria-label', `Page ${number} of the original document`);
                     canvas.dataset.page = String(number);
@@ -475,7 +535,7 @@
         }
     }
 
-    const TABS = ['original', 'browser-text', 'server-text', 'json'];
+    const TABS = ['original', 'json'];
     function selectTab(name) {
         TABS.forEach((tab) => {
             const selected = tab === name;
@@ -484,17 +544,108 @@
         });
     }
     TABS.forEach((tab) => document.getElementById(`tab-${tab}`).addEventListener('click', () => selectTab(tab)));
+    document.getElementById('preview-zoom-out').addEventListener('click', () => stepPreviewZoom(-1));
+    document.getElementById('preview-zoom-in').addEventListener('click', () => stepPreviewZoom(1));
+    document.getElementById('preview-zoom-level').addEventListener('change', (event) => {
+        setPreviewZoom(Number(event.currentTarget.value) / 100);
+    });
+    updatePreviewZoom();
 
-    async function openUpload(id) {
+    function updateRoute(parameter, value, replace = false) {
+        const url = new URL(window.location.href);
+        url.search = '';
+        url.searchParams.set(parameter, String(value));
+        if (parameter === 'upload_id') url.searchParams.set('mode', currentDetailMode);
+        if (replace) history.replaceState({}, '', url);
+        else history.pushState({}, '', url);
+    }
+
+    function showDetailScreen() {
+        workspaceScreen.hidden = true;
+        detailScreen.hidden = false;
+        if (uploadModal && uploadModal.open) uploadModal.close();
+    }
+
+    async function openUpload(id, mode = 'view', updateHistory = true) {
+        currentDetailMode = mode === 'edit' ? 'edit' : 'view';
+        showDetailScreen();
+        document.getElementById('edit-invoice-detail').hidden = true;
+        document.getElementById('invoice-only-detail').hidden = true;
+        result.hidden = true;
+        document.getElementById('review').hidden = true;
+        document.getElementById('detail-page-title').textContent = `Invoice / Upload #${id}`;
+        if (updateHistory) updateRoute('upload_id', id);
         try {
-            renderUpload((await requestJson(`/uploads/${id}`)).upload);
-            result.scrollIntoView({ behavior: 'smooth' });
+            renderUpload((await requestJson(`/uploads/${id}`)).upload, currentDetailMode);
         } catch (error) {
             showMessage(error.message, 'error');
         }
     }
 
-    function renderUpload(upload) {
+    async function openInvoiceRecord(id, updateHistory = true) {
+        showDetailScreen();
+        currentDetailMode = 'view';
+        document.getElementById('edit-invoice-detail').hidden = true;
+        result.hidden = true;
+        document.getElementById('review').hidden = true;
+        const invoiceOnly = document.getElementById('invoice-only-detail');
+        invoiceOnly.hidden = false;
+        document.getElementById('detail-page-title').textContent = `Invoice #${id}`;
+        if (updateHistory) updateRoute('invoice_id', id);
+        try {
+            const data = await requestJson(`/workspace/invoices/${id}`);
+            renderInvoiceRecord(data.invoice);
+        } catch (error) {
+            showMessage(error.message, 'error');
+        }
+    }
+
+    function renderInvoiceRecord(invoice) {
+        const fields = document.getElementById('invoice-only-fields');
+        const lines = document.getElementById('invoice-only-lines');
+        document.getElementById('invoice-only-title').textContent = `Invoice #${invoice.INVOICE_ID} · ${invoice.INVOICE_NUMBER || 'No invoice number'}`;
+        const status = document.getElementById('invoice-only-status');
+        status.className = 'status status--' + invoice.STATUS;
+        status.textContent = invoice.STATUS;
+        fields.replaceChildren();
+        [
+            ['Vendor', invoice.VENDOR_NAME],
+            ['File name', invoice.SOURCE_FILENAME || 'No uploaded document'],
+            ['Invoice date', invoice.INVOICE_DATE],
+            ['Due date', invoice.DUE_DATE],
+            ['Currency', invoice.CURRENCY_CODE],
+            ['Subtotal', invoice.SUBTOTAL_AMOUNT],
+            ['Tax', invoice.TAX_AMOUNT],
+            ['Total', invoice.TOTAL_AMOUNT],
+        ].forEach(([label, value]) => {
+            const term = document.createElement('dt');
+            term.textContent = label;
+            const description = document.createElement('dd');
+            description.textContent = value == null ? '—' : String(value);
+            fields.append(term, description);
+        });
+        lines.replaceChildren();
+        (invoice.LINES || []).forEach((line) => {
+            const row = document.createElement('tr');
+            [
+                line.LINE_NUMBER, line.DESCRIPTION, line.QUANTITY, line.UNIT_PRICE,
+                line.LINE_AMOUNT, line.GL_ACCOUNT_ID, line.PROJECT_CODE,
+            ].forEach((value) => cell(row, value == null ? '—' : String(value)));
+            lines.appendChild(row);
+        });
+        if (!lines.children.length) {
+            const row = document.createElement('tr');
+            cell(row, 'No line items.').colSpan = 7;
+            lines.appendChild(row);
+        }
+    }
+
+    function renderUpload(upload, mode = currentDetailMode) {
+        currentDetailMode = mode;
+        document.getElementById('detail-page-title').textContent = `Invoice / Upload #${upload.invoice_id || upload.id}`;
+        const editButton = document.getElementById('edit-invoice-detail');
+        editButton.hidden = app.dataset.canUpload !== '1' || mode === 'edit' || !['UPLOADED', 'EXTRACTED'].includes(upload.status);
+        editButton.onclick = () => openUpload(upload.id, 'edit');
         result.hidden = false;
         document.getElementById('result-title').textContent = `#${upload.id} · ${upload.original_filename}`;
         const documentUrl = `${api}/uploads/${upload.id}/document`;
@@ -574,19 +725,7 @@
             issues.appendChild(item);
         }
 
-        const used = upload.server_reading && !upload.server_reading.error ? upload.reading_choice : null;
-        document.getElementById('tab-browser-text').textContent = serverText ? 'Text read' : 'Browser text' + (used === 'browser' ? ' (used)' : '');
-        document.getElementById('tab-server-text').textContent = 'Server text' + (used === 'server' ? ' (used)' : '');
-        document.getElementById('tab-server-text').hidden = serverText;
-        document.getElementById('result-browser-text').textContent = upload.browser_text == null
-            ? 'Browser reading has not been run for this upload yet.'
-            : (displayText(upload.browser_text) || 'The browser reader returned no text.');
         const serverReadError = upload.server_reading && upload.server_reading.error;
-        document.getElementById('result-server-text').textContent = upload.server_text
-            ? displayText(upload.server_text)
-            : (serverReadError
-                ? `Server reading failed: ${serverReadError}`
-                : (upload.server_reading ? 'The server reader returned no text.' : 'Server reading has not been run for this upload yet.'));
         // Both readings' full JSON, so they can be compared; the one in use is marked.
         const browserJson = upload.browser_extraction !== undefined ? upload.browser_extraction : (upload.reading_choice === 'browser' ? upload.extraction : null);
         const serverJson = upload.server_extraction !== undefined ? upload.server_extraction : (upload.reading_choice === 'server' ? upload.extraction : null);
@@ -600,13 +739,18 @@
         document.getElementById('result-read-info').textContent = readInfo(upload);
 
         if (window.IngestionReview) {
-            window.IngestionReview.show(upload, { api, csrf: app.dataset.csrf, canEdit: app.dataset.canUpload === '1', onChange: afterReviewChange });
+            window.IngestionReview.show(upload, {
+                api,
+                csrf: app.dataset.csrf,
+                canEdit: app.dataset.canUpload === '1' && mode === 'edit',
+                onChange: afterReviewChange,
+            });
         }
     }
 
     function afterReviewChange(upload) {
-        renderUpload(upload);
-        loadUploads();
+        renderUpload(upload, currentDetailMode);
+        loadSummary();
     }
 
     /** The proposed split of a PDF holding several bills, or the bills it was split into. */
@@ -667,9 +811,9 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(asProposed ? {} : { bills }),
             });
-            showMessage(`Split #${upload.id} into ${data.bills.length} bills: ${data.bills.map((bill) => '#' + bill.id).join(', ')}. Review each one; the first is open below.`, 'success');
-            renderUpload(data.bills[0]);
-            loadUploads();
+            await openUpload(data.bills[0].id, 'edit');
+            showMessage(`Split #${upload.id} into ${data.bills.length} bills. Review each bill separately.`, 'success');
+            loadSummary();
         } catch (error) {
             showMessage(error.message, 'error');
         } finally {
@@ -708,40 +852,116 @@
         return lines.join('\n');
     }
 
-    function typeLabel(mime) {
-        return { 'application/pdf': 'PDF', [DOCX]: 'Word', 'text/plain': 'Text' }[mime] || 'Image';
+    async function loadSummary() {
+        const total = document.getElementById('summary-total');
+        const needsReview = document.getElementById('summary-needs-review');
+        const submitted = document.getElementById('summary-submitted');
+        const errorMessage = document.getElementById('summary-error');
+        try {
+            const data = await requestJson('/summary');
+            total.textContent = Number(data.summary.total_invoices).toLocaleString();
+            needsReview.textContent = Number(data.summary.needs_review).toLocaleString();
+            submitted.textContent = Number(data.summary.submitted).toLocaleString();
+            errorMessage.hidden = true;
+            errorMessage.textContent = '';
+        } catch (error) {
+            total.textContent = '—';
+            needsReview.textContent = '—';
+            submitted.textContent = '—';
+            errorMessage.textContent = `Invoice counts could not be loaded: ${error.message}`;
+            errorMessage.hidden = false;
+        }
     }
 
-    async function loadUploads() {
-        const rows = document.getElementById('upload-rows');
-        try {
-            const data = await requestJson('/uploads');
-            rows.replaceChildren();
-            data.uploads.forEach((upload) => {
-                const row = document.createElement('tr');
-                cell(row, String(upload.id));
-                cell(row, upload.original_filename + (upload.parent_upload_id ? ` (from #${upload.parent_upload_id})` : ''));
-                cell(row, typeLabel(upload.mime_type));
-                cell(row, upload.parent_upload_id ? '—' : formatBytes(upload.size_bytes));
-                const status = cell(row, '');
-                const badge = document.createElement('span');
-                badge.className = 'status status--' + upload.status;
-                badge.textContent = upload.status;
-                status.appendChild(badge);
-                cell(row, upload.created_at || '');
-                cell(row, '').appendChild(button('View', () => openUpload(upload.id)));
-                rows.appendChild(row);
-            });
-            if (!data.uploads.length) {
-                const row = document.createElement('tr');
-                cell(row, 'No uploads yet.').colSpan = 7;
-                rows.appendChild(row);
+    function formatUploadedDate(value) {
+        const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value || '');
+        if (!match) return value || '—';
+        return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+            .toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+
+    function appendWorkspaceActions(row, item) {
+        const actions = cell(row, '', 'workspace-actions');
+        if (item.upload_id != null) {
+            actions.appendChild(button('View', () => openUpload(item.upload_id, 'view')));
+            if (app.dataset.canUpload === '1' && ['UPLOADED', 'EXTRACTED'].includes(item.upload_status)) {
+                actions.appendChild(button('Edit', () => openUpload(item.upload_id, 'edit'), false));
             }
+        } else if (item.invoice_id != null) {
+            actions.appendChild(button('View', () => openInvoiceRecord(item.invoice_id)));
+        }
+    }
+
+    function renderWorkspace(data) {
+        const rows = document.getElementById('invoice-rows');
+        const selectPage = document.getElementById('select-page');
+        rows.replaceChildren();
+        selectPage.checked = false;
+        if (!data.uploads.length) {
+            const row = document.createElement('tr');
+            cell(row, 'No invoices match these filters.', 'empty-workspace').colSpan = 9;
+            rows.appendChild(row);
+        }
+        data.uploads.forEach((item) => {
+            const row = document.createElement('tr');
+            const selection = cell(row, '', 'select-column');
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.className = 'workspace-row-select';
+            checkbox.setAttribute('aria-label', `Select upload ${item.upload_id}`);
+            selection.appendChild(checkbox);
+            cell(row, item.upload_id == null ? '—' : String(item.upload_id));
+            cell(row, item.file_name || '—');
+            cell(row, item.vendor || 'Pending Identification');
+            cell(row, item.uploaded_by || '—');
+            const statusCell = cell(row, '');
+            const badge = document.createElement('span');
+            const statusLabel = typeof item.status_label === 'string' && item.status_label
+                ? item.status_label : 'Status unavailable';
+            badge.className = 'status status--' + statusLabel.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+            badge.textContent = statusLabel;
+            statusCell.appendChild(badge);
+            const reviewedCell = cell(row, '', 'reviewed-indicator');
+            if (item.reviewed !== null) {
+                const indicator = document.createElement('span');
+                indicator.className = item.reviewed ? 'reviewed-dot is-reviewed' : 'reviewed-dot';
+                indicator.setAttribute('aria-hidden', 'true');
+                reviewedCell.append(indicator, item.reviewed ? 'Reviewed' : 'Not Reviewed');
+            } else {
+                reviewedCell.textContent = '—';
+            }
+            cell(row, formatUploadedDate(item.uploaded_at));
+            appendWorkspaceActions(row, item);
+            rows.appendChild(row);
+        });
+
+        const pagination = data.pagination;
+        const first = pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.page_size + 1;
+        const last = Math.min(pagination.total, pagination.page * pagination.page_size);
+        document.getElementById('workspace-range').textContent = `Showing ${first}–${last} of ${pagination.total} invoices`;
+        document.getElementById('workspace-page').textContent = `${pagination.page} / ${pagination.total_pages}`;
+        document.getElementById('workspace-previous').disabled = pagination.page <= 1;
+        document.getElementById('workspace-next').disabled = pagination.page >= pagination.total_pages;
+        selectPage.disabled = !data.uploads.length;
+    }
+
+    async function loadWorkspace() {
+        const params = new URLSearchParams({
+            page: String(workspacePage),
+            page_size: String(workspacePageSize),
+            search: document.getElementById('workspace-search').value.trim(),
+            status: document.getElementById('workspace-status').value,
+            uploaded_date: document.getElementById('workspace-upload-date').value,
+        });
+        const rows = document.getElementById('invoice-rows');
+        try {
+            renderWorkspace(await requestJson(`/workspace?${params.toString()}`));
         } catch (error) {
             rows.replaceChildren();
             const row = document.createElement('tr');
-            cell(row, error.message).colSpan = 7;
+            cell(row, error.message, 'empty-workspace').colSpan = 9;
             rows.appendChild(row);
+            document.getElementById('workspace-range').textContent = 'Invoices could not be loaded.';
         }
     }
 
@@ -884,7 +1104,8 @@
             showMessage(error.message, 'error');
         } finally {
             serverButton.disabled = false;
-            loadUploads();
+            loadWorkspace();
+            loadSummary();
         }
     }
 
@@ -906,7 +1127,8 @@
             showMessage(error.message, 'error');
         } finally {
             readButton.disabled = false;
-            loadUploads();
+            loadWorkspace();
+            loadSummary();
         }
     }
 
@@ -960,29 +1182,103 @@
                 state.className = 'batch__state' + (kind ? ' is-' + kind : '');
             },
             view(upload) {
-                actions.replaceChildren(button('View', () => openUpload(upload.id)));
+                const label = upload.status === 'EXTRACTED' ? 'Review' : 'View';
+                actions.replaceChildren(button(label, () => openUpload(upload.id, 'edit'), false));
             },
         };
     }
 
-    async function handleFiles(fileList) {
+    function renderQueuedFiles() {
+        selectedFilesList.replaceChildren(...queuedFiles.map((file, index) => {
+            const item = document.createElement('li');
+            const details = document.createElement('span');
+            details.textContent = `${file.name} · ${formatBytes(file.size)} · Ready`;
+            const remove = button('Remove', () => {
+                queuedFiles.splice(index, 1);
+                renderQueuedFiles();
+            });
+            remove.setAttribute('aria-label', `Remove ${file.name}`);
+            item.append(details, remove);
+            return item;
+        }));
+        selectedFilesPanel.hidden = queuedFiles.length === 0;
+        document.getElementById('selected-files-count').textContent =
+            `${queuedFiles.length} of ${batchMaxFiles} files selected`;
+        uploadStart.disabled = !queuedFiles.length || busy;
+        uploadStart.textContent = queuedFiles.length
+            ? `Upload ${queuedFiles.length} ${queuedFiles.length === 1 ? 'File' : 'Files'}`
+            : 'Upload Files';
+    }
+
+    function stageFiles(fileList) {
         const files = [...fileList];
         if (!files.length || busy) return;
-        showMessage('');
-        const problems = batchProblems(files);
+        const problems = batchProblems([...queuedFiles, ...files]);
         if (problems.length) {
             showMessage(problems.join(' '), 'error');
             input.value = '';
             return;
         }
+        queuedFiles.push(...files);
+        input.value = '';
+        showMessage('');
+        renderQueuedFiles();
+    }
+
+    function resetUploadModal() {
+        queuedFiles = [];
+        if (selectedFilesList) selectedFilesList.replaceChildren();
+        if (selectedFilesPanel) selectedFilesPanel.hidden = true;
+        if (batchRows) batchRows.replaceChildren();
+        if (batch) batch.hidden = true;
+        if (steps) steps.hidden = true;
+        if (progress) progress.hidden = true;
+        if (batchChoice) batchChoice.hidden = true;
+        if (input) input.value = '';
+        if (steps) {
+            steps.querySelectorAll('li').forEach((item) => item.classList.remove('is-active', 'is-done', 'is-skipped'));
+        }
+        if (uploadStart) {
+            uploadStart.disabled = true;
+            uploadStart.textContent = 'Upload Files';
+        }
+        if (message) {
+            message.textContent = '';
+            message.hidden = true;
+        }
+        const currentFile = document.getElementById('upload-current-file');
+        const currentReading = document.getElementById('upload-current-reading');
+        if (currentFile) currentFile.textContent = '';
+        if (currentReading) currentReading.textContent = '';
+    }
+
+    function showUploadProgress(upload) {
+        document.getElementById('upload-current-file').textContent =
+            `#${upload.id} · ${upload.original_filename} · ${upload.status}`;
+        document.getElementById('upload-current-reading').textContent = readInfo(upload);
+    }
+
+    async function handleFiles() {
+        const files = [...queuedFiles];
+        if (!files.length || busy) return;
+        showMessage('');
+        const problems = batchProblems(files);
+        if (problems.length) {
+            showMessage(problems.join(' '), 'error');
+            return;
+        }
         busy = true;
         dropZone.classList.add('is-busy');
+        uploadStart.disabled = true;
+        document.getElementById('cancel-upload').disabled = true;
+        document.getElementById('close-upload-modal').disabled = true;
         try {
             const mode = await chooseMode(files);
             if (!mode) return;
-            result.hidden = true;
+            queuedFiles = [];
+            renderQueuedFiles();
             batchRows.replaceChildren();
-            batch.hidden = files.length < 2;
+            batch.hidden = false;
             const rows = files.map(batchRow);
             let last = null;
             let failed = 0;
@@ -992,6 +1288,7 @@
                 try {
                     const outcome = await processFile(file, row, mode);
                     last = outcome.upload;
+                    showUploadProgress(last);
                     allNotes.push(...(files.length > 1 ? outcome.notes.map((note) => `${file.name}: ${note}`) : outcome.notes));
                 } catch (error) {
                     failed += 1;
@@ -1000,16 +1297,17 @@
                     steps.querySelectorAll('.is-active').forEach((item) => item.classList.remove('is-active'));
                 }
             }
-            if (last) renderUpload(last);
-            const summary = files.length > 1
-                ? `${files.length - failed} of ${files.length} files uploaded${last ? `; #${last.id} is shown below, use View for the others` : ''}.`
-                : (last ? `Uploaded #${last.id}.` : '');
+            const summary = `${files.length - failed} of ${files.length} files uploaded. Use Review or View on completed files.`;
             showMessage([summary, ...allNotes].filter(Boolean).join(' '), failed ? 'error' : (last && last.error ? 'error' : 'success'));
         } finally {
             busy = false;
             dropZone.classList.remove('is-busy');
+            document.getElementById('cancel-upload').disabled = false;
+            document.getElementById('close-upload-modal').disabled = false;
             input.value = '';
-            loadUploads();
+            renderQueuedFiles();
+            loadWorkspace();
+            loadSummary();
         }
     }
 
@@ -1017,12 +1315,14 @@
         resetSteps();
         setStep('upload', 'active');
         row.set('Uploading');
+        document.getElementById('upload-current-file').textContent = `Uploading ${file.name}`;
         const stored = await uploadFile(file, (percent) => row.set(`Uploading ${percent}%`));
         let upload = stored.upload;
         setStep('upload', 'done');
         const notes = [];
         if (stored.duplicate_of) notes.push(`This file was already uploaded as #${stored.duplicate_of}.`);
         row.set(mode === 'server' && !SERVER_TEXT_TYPES.includes(upload.mime_type) ? 'Reading on the server' : 'Reading');
+        document.getElementById('upload-current-file').textContent = `Reading ${file.name}`;
         upload = await readAndExtract(upload, file, notes, mode);
         row.set(upload.bill_split ? `#${upload.id} · ${upload.bill_split.bills.length} bills found` : `#${upload.id} · ${upload.status}`, upload.error ? 'error' : 'done');
         row.view(upload);
@@ -1031,7 +1331,7 @@
 
     if (form) {
         form.addEventListener('submit', (event) => event.preventDefault());
-        input.addEventListener('change', () => handleFiles(input.files));
+        input.addEventListener('change', () => stageFiles(input.files));
         ['dragenter', 'dragover'].forEach((type) => dropZone.addEventListener(type, (event) => {
             event.preventDefault();
             dropZone.classList.add('is-dragging');
@@ -1040,8 +1340,91 @@
             event.preventDefault();
             dropZone.classList.remove('is-dragging');
         }));
-        dropZone.addEventListener('drop', (event) => handleFiles(event.dataTransfer.files));
+        dropZone.addEventListener('drop', (event) => stageFiles(event.dataTransfer.files));
+        uploadStart.addEventListener('click', handleFiles);
+        document.getElementById('cancel-upload').addEventListener('click', () => {
+            if (!busy) uploadModal.close();
+        });
+        document.getElementById('close-upload-modal').addEventListener('click', () => {
+            if (!busy) uploadModal.close();
+        });
+        uploadModal.addEventListener('cancel', (event) => {
+            if (busy) event.preventDefault();
+        });
+        uploadModal.addEventListener('close', resetUploadModal);
+        uploadModal.addEventListener('click', (event) => {
+            if (event.target === uploadModal && !busy) uploadModal.close();
+        });
+        document.getElementById('open-upload-modal').addEventListener('click', () => uploadModal.showModal());
     }
-    document.getElementById('refresh-uploads').addEventListener('click', loadUploads);
-    loadUploads();
+
+    function showWorkspace() {
+        workspaceScreen.hidden = false;
+        detailScreen.hidden = true;
+        result.hidden = true;
+        document.getElementById('review').hidden = true;
+        document.getElementById('invoice-only-detail').hidden = true;
+        currentDetailMode = 'view';
+        loadWorkspace();
+        loadSummary();
+    }
+
+    function routeFromLocation(updateHistory = false) {
+        const query = new URLSearchParams(window.location.search);
+        const uploadId = query.get('upload_id');
+        const invoiceId = query.get('invoice_id');
+        if (uploadId && /^[1-9]\d{0,11}$/.test(uploadId)) {
+            openUpload(Number(uploadId), query.get('mode') === 'edit' ? 'edit' : 'view', updateHistory);
+        } else if (invoiceId && /^[1-9]\d{0,11}$/.test(invoiceId)) {
+            openInvoiceRecord(Number(invoiceId), updateHistory);
+        } else {
+            showWorkspace();
+        }
+    }
+
+    document.getElementById('back-to-invoices').addEventListener('click', (event) => {
+        event.preventDefault();
+        history.pushState({}, '', event.currentTarget.href);
+        showWorkspace();
+    });
+    document.getElementById('select-page').addEventListener('change', (event) => {
+        document.querySelectorAll('.workspace-row-select').forEach((checkbox) => {
+            checkbox.checked = event.currentTarget.checked;
+        });
+    });
+    document.getElementById('workspace-search').addEventListener('input', () => {
+        clearTimeout(workspaceSearchTimer);
+        workspacePage = 1;
+        workspaceSearchTimer = setTimeout(loadWorkspace, 250);
+    });
+    document.getElementById('workspace-status').addEventListener('change', () => {
+        workspacePage = 1;
+        loadWorkspace();
+    });
+    document.getElementById('workspace-upload-date').addEventListener('change', () => {
+        workspacePage = 1;
+        loadWorkspace();
+    });
+    document.getElementById('clear-workspace-filters').addEventListener('click', () => {
+        document.getElementById('workspace-search').value = '';
+        document.getElementById('workspace-status').value = '';
+        document.getElementById('workspace-upload-date').value = '';
+        workspacePage = 1;
+        loadWorkspace();
+    });
+    document.getElementById('workspace-page-size').addEventListener('change', (event) => {
+        workspacePageSize = Number(event.currentTarget.value);
+        workspacePage = 1;
+        loadWorkspace();
+    });
+    document.getElementById('workspace-previous').addEventListener('click', () => {
+        workspacePage = Math.max(1, workspacePage - 1);
+        loadWorkspace();
+    });
+    document.getElementById('workspace-next').addEventListener('click', () => {
+        workspacePage += 1;
+        loadWorkspace();
+    });
+    window.addEventListener('popstate', () => routeFromLocation(false));
+    routeFromLocation(false);
 })();

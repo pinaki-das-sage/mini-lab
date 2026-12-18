@@ -285,17 +285,16 @@ def browser_checks(base, temp):
         page.set_input_files('#file-input', str(files / 'invoice.pdf'))
         page.wait_for_selector('#result:not([hidden])', timeout=20000)
         page.wait_for_function("document.querySelector('[data-step=extract]').classList.contains('is-done')", timeout=20000)
-        raw = page.text_content('#result-browser-text')
-        assert 'Invoice Number: INV-2026-001' in raw and 'Subtotal: 100.00' in raw, raw
-        assert raw.index('ACME OFFICE') < raw.index('Subtotal'), 'Text lines are in reading order.'
         fields = page.text_content('#result-fields')
         assert 'ACME OFFICE SUPPLIES LTD' in fields and 'INV-2026-001' in fields and '108.00' in fields, fields
+        assert page.locator('#tab-browser-text, #tab-server-text').count() == 0
+        assert page.locator('#tab-json').count() == 1
         info = page.text_content('#result-read-info')
         # invoice.pdf was read on the server in the API checks, so this duplicate gets that reading copied (no new OCR).
         assert __import__('re').fullmatch(r'Browser: pdf\.js in \d+(\.\d\d)? m?s · used\nServer: OCR \(RapidOCR\) in \d+ m?s · [\d]+% confidence · not used \(browser reading was better\) · reused from an earlier upload of this file( \(#\d+\))?\n[\d,]+ characters shown', info), info
         assert page.is_hidden('[data-step=server]') and page.is_hidden('#result-server-read'), 'A clear reading is not re-read, and the copied server reading means there is nothing to ask for.'
         assert 'Extractor: rules' in page.text_content('#result-extractor')
-        # The original is shown in the page (PDF viewer), with the text one tab away.
+        # The original is shown in the page (PDF viewer); raw JSON remains available without text tabs.
         page.wait_for_function('''(() => {
             const canvas = document.querySelector('#result-preview canvas');
             if (!canvas) return false;
@@ -304,14 +303,10 @@ def browser_checks(base, temp):
             return false;
         })()''', timeout=20000)
         assert page.get_attribute('#result-document', 'href').endswith('/document') and not page.is_visible('.preview__status')
-        assert page.is_visible('#panel-original') and page.is_hidden('#panel-text')
-        page.click('#tab-browser-text')
-        assert page.is_visible('#result-browser-text') and page.is_hidden('#panel-original')
+        assert page.is_visible('#panel-original') and page.is_hidden('#panel-json')
         page.click('#tab-json')
         assert '"contract_version": "1"' in page.text_content('#result-json-browser') and '"contract_version": "1"' in page.text_content('#result-json-server'), 'Raw JSON shows both readings.'
-        page.click('#tab-server-text')
-        assert 'SRV-9' in page.text_content('#result-server-text'), 'The copied server reading is shown in its own tab.'
-        page.click('#tab-browser-text')
+        assert 'SRV-9' in page.text_content('#result-json-server'), 'The copied server reading remains in raw JSON.'
         page.click('#tab-original')
         page.wait_for_function("document.querySelectorAll('#upload-rows tr').length >= 3")
         page.screenshot(path=str(Path(os.environ.get('INGESTION_SCREENSHOT_DIR', temp)) / 'ingestion-pdf.png'), full_page=True)
@@ -333,7 +328,7 @@ def browser_checks(base, temp):
         page.click('#upload-rows tr:first-child button')
         page.wait_for_selector('#result-read:not([hidden])')
         page.click('#result-read')
-        page.wait_for_function("document.getElementById('result-browser-text').textContent.includes('OCR-77')", timeout=20000)
+        page.wait_for_function("document.getElementById('result-fields').textContent.includes('OCR-77')", timeout=20000)
         info = page.text_content('#result-read-info')
         # The earlier failed server attempt is still listed under the browser's reading.
         assert __import__('re').fullmatch(r'Browser: OCR \(Tesseract\.js\) in \d+(\.\d\d)? m?s · 91% confidence\nServer: re-read failed \(.*Could not open the image\.\)\n[\d,]+ characters shown', info), info
@@ -354,14 +349,14 @@ def browser_checks(base, temp):
         page.set_input_files('#file-input', str(files / 'landscape-photo.png'))
         page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('rotated 90')", timeout=20000)
         page.wait_for_function("document.querySelector('[data-step=extract]').classList.contains('is-done')", timeout=20000)
-        assert 'OCR-77' in page.text_content('#result-browser-text') and '91% confidence' in page.text_content('#result-read-info')
+        assert 'OCR-77' in page.text_content('#result-fields') and '91% confidence' in page.text_content('#result-read-info')
         assert page.evaluate('window.__ocr.sizes.slice(-2)') == [[30, 40], [30, 40]], page.evaluate('window.__ocr.sizes')
 
         # A blank scan gives no text in the browser, so the server reads the stored original instead.
         page.set_input_files('#file-input', str(files / 'blank-scan.pdf'))
         page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('Reading it on the server instead')", timeout=20000)
         page.wait_for_function("document.querySelector('[data-step=server]').classList.contains('is-done')", timeout=20000)
-        assert 'SRV-9' in page.text_content('#result-server-text') and 'result is used' in page.text_content('#ingestion-message')
+        assert 'SRV-9' in page.text_content('#result-fields') and 'result is used' in page.text_content('#ingestion-message')
         assert 'Server: OCR (RapidOCR)' in page.text_content('#result-read-info') and page.is_hidden('#result-server-read')
 
         # A low-confidence browser reading is unclear: the server re-reads it automatically and its better result is used.
@@ -378,10 +373,10 @@ def browser_checks(base, temp):
         (temp / 'reader-mode').write_text('error')
         page.set_input_files('#file-input', str(files / 'other-photo.png'))
         page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('Server re-read failed')", timeout=20000)
-        assert page.is_visible('#result-server-read') and '0CR-77' in page.text_content('#result-browser-text')
+        assert page.is_visible('#result-server-read') and '0CR-77' in page.text_content('#result-fields')
         (temp / 'reader-mode').write_text('good')
         page.click('#result-server-read')
-        page.wait_for_function("document.getElementById('result-server-text').textContent.includes('SRV-9')", timeout=20000)
+        page.wait_for_function("document.getElementById('result-json-server').textContent.includes('SRV-9')", timeout=20000)
         assert page.is_hidden('#result-server-read') and 'EXTRACTED' in page.text_content('#upload-rows tr:first-child')
         page.evaluate('window.__ocrForceLow = false')
         page.screenshot(path=str(Path(os.environ.get('INGESTION_SCREENSHOT_DIR', temp)) / 'ingestion-ocr.png'), full_page=True)
@@ -399,7 +394,7 @@ def browser_checks(base, temp):
         page.click('#upload-rows tr:first-child button')
         page.wait_for_selector('#result-read:not([hidden])')
         page.click('#result-read')
-        page.wait_for_function("document.getElementById('result-browser-text').textContent.includes('Retry check')", timeout=20000)
+        page.wait_for_function("document.getElementById('result-fields').textContent.includes('INV-2026-001')", timeout=20000)
         assert page.is_hidden('#result-read') and 'EXTRACTED' in page.text_content('#upload-rows tr:first-child')
         assert __import__('re').match(r'\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$', page.text_content('#upload-rows tr:first-child td:nth-child(6)')), 'Dates are YYYY-MM-DD HH:MM:SS.'
         page.screenshot(path=str(Path(os.environ.get('INGESTION_SCREENSHOT_DIR', temp)) / 'ingestion-retry.png'), full_page=True)

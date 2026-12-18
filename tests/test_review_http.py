@@ -6,6 +6,7 @@ tests/test_ingestion_http.py with a SQLite stand-in for Oracle. Runs without a b
 @copyright 2026 Sage Intacct Corporation, All Rights Reserved
 """
 import io
+import sqlite3
 import sys
 import zipfile
 from pathlib import Path
@@ -32,32 +33,70 @@ def review_checks(base, temp):
     assert status == 405, status
 
     # A text invoice is extracted at upload; its review draft starts from the extraction, vendor matched by name.
-    text = (b'Acme Office Supplies Ltd\nInvoice No: REV-1\nInvoice Date: 01/12/2026\nDue Date: 31/12/2026\n'
+    text = (b'Acme Office Supplies Ltd\n123 Main Street, Suite 5\nSpringfield, IL 62704\n'
+            b'Invoice No: REV-1\nInvoice Date: 01/12/2026\nDue Date: 31/12/2026\n'
             b'Subtotal 100.00\nTax 8.00\nTotal 108.00 USD\n')
     status, data, _ = request(admin, api + '/uploads', 'POST', csrf=admin_csrf, files={'file': ('rev-1.txt', text, 'text/plain')})
     assert status == 201 and data['upload']['status'] == 'EXTRACTED', (status, data)
     upload_id = data['upload']['id']
+    status, data, _ = request(admin, api + '/summary')
+    assert status == 200 and data['summary'] == {'total_invoices': 1, 'needs_review': 1, 'submitted': 0}, (status, data)
+    status, data, _ = request(admin, api + '/workspace?page=1&page_size=10')
+    assert status == 200 and data['pagination']['total'] == 1, (status, data)
+    assert data['uploads'][0]['invoice_id'] is None and data['uploads'][0]['upload_id'] == upload_id, data
+    assert data['uploads'][0]['status'] == 'EXTRACTED' and data['uploads'][0]['status_label'] == 'Extracted'
+    assert data['uploads'][0]['reviewed'] is False, data
+    status, data, _ = request(admin, api + '/workspace?search=REV-1&status=EXTRACTED')
+    assert status == 200 and len(data['uploads']) == 1, (status, data)
+    status, data, _ = request(admin, api + '/workspace?status=PENDING_APPROVAL')
+    assert status == 422, (status, data)
     status, data, _ = request(admin, f'{api}/uploads/{upload_id}/review')
     assert status == 200 and data['source'] == 'extraction', (status, data)
     draft = data['review']
     assert draft['vendor_id'] == 1001 and data['vendor_suggestion']['matched_by'] == 'name', data
+    assert draft['location'] == '123 Main Street, Suite 5, Springfield, IL 62704', draft
     assert draft['invoice_number'] == 'REV-1' and draft['total'] == '108.00' and len(draft['lines']) == 1, draft
     assert not data['can_confirm'] and any(p['field'] == 'lines[1].gl_account_id' for p in data['problems']), data
 
     # Saving needs PUT with the CSRF token; malformed values come back as 422 with a problem per field.
     draft['lines'][0]['gl_account_id'] = 2001
+    draft['location'] = 'Corrected location, Suite 6, Portland, OR 97201'
     status, data, _ = request(admin, f'{api}/uploads/{upload_id}/review', 'PUT', draft)
     assert status == 403 and 'CSRF' in data['error'], (status, data)
     status, data, _ = request(admin, f'{api}/uploads/{upload_id}/review', 'PUT', {**draft, 'invoice_date': '01/12/2026'}, csrf=admin_csrf)
     assert status == 422 and data['problems'][0]['field'] == 'invoice_date', (status, data)
     status, data, _ = request(admin, f'{api}/uploads/{upload_id}/review', 'PUT', draft, csrf=admin_csrf)
     assert status == 200 and data['source'] == 'saved' and data['can_confirm'] and data['problems'] == [], (status, data)
+    status, data, _ = request(admin, api + '/workspace?search=REV-1')
+    assert status == 200 and data['uploads'][0]['reviewed'] is True, (status, data)
 
     # Confirming: incomplete is 422 with problems; complete is 201 with the new invoice.
     status, data, _ = request(admin, f'{api}/uploads/{upload_id}/confirm', 'POST', {**draft, 'due_date': None}, csrf=admin_csrf)
     assert status == 422 and data['problems'][0]['field'] == 'due_date', (status, data)
     status, data, _ = request(admin, f'{api}/uploads/{upload_id}/confirm', 'POST', draft, csrf=admin_csrf)
     assert status == 201 and data['invoice_id'] == 3000 and data['upload']['status'] == 'CONFIRMED', (status, data)
+    status, data, _ = request(admin, api + '/summary')
+    assert status == 200 and data['summary'] == {'total_invoices': 1, 'needs_review': 0, 'submitted': 0}, (status, data)
+    status, data, _ = request(admin, api + f'/workspace?search={upload_id}')
+    assert status == 200 and len(data['uploads']) == 1 and data['uploads'][0]['invoice_id'] == 3000, (status, data)
+    assert data['uploads'][0]['status'] == 'CONFIRMED' and data['uploads'][0]['status_label'] == 'Confirmed', data
+    assert data['uploads'][0]['reviewed'] is True, data
+    for invoice_status, expected_label, filter_value in [
+        ('PENDING_APPROVAL', 'Submitted', 'SUBMITTED'),
+        ('APPROVED', 'Approved', 'APPROVED'),
+        ('REJECTED', 'Rejected', 'REJECTED'),
+        ('EXPORTED', 'Exported', 'EXPORTED'),
+    ]:
+        with sqlite3.connect(temp / 'test.sqlite') as database:
+            database.execute('UPDATE INVOICES SET STATUS = ? WHERE INVOICE_ID = 3000', (invoice_status,))
+        status, data, _ = request(admin, api + f'/workspace?search={upload_id}&status={filter_value}')
+        assert status == 200 and len(data['uploads']) == 1, (status, data)
+        assert data['uploads'][0]['status_label'] == expected_label, (invoice_status, data)
+        status, data, _ = request(admin, api + '/summary')
+        expected_submitted = 1 if invoice_status == 'PENDING_APPROVAL' else 0
+        assert status == 200 and data['summary']['submitted'] == expected_submitted, (invoice_status, data)
+    status, data, _ = request(admin, api + '/workspace/invoices/3000')
+    assert status == 200 and data['invoice']['INVOICE_NUMBER'] == 'REV-1', (status, data)
     status, data, _ = request(admin, f'{api}/uploads/{upload_id}/confirm', 'POST', draft, csrf=admin_csrf)
     assert status == 422 and 'already confirmed as invoice #3000' in data['error'], (status, data)
     status, data, _ = request(admin, f'{api}/uploads/{upload_id}/review')
@@ -66,6 +105,29 @@ def review_checks(base, temp):
     assert status == 404, (status, data)
     status, data, _ = request(admin, f'{api}/uploads/{upload_id}/review', 'DELETE', csrf=admin_csrf)
     assert status == 405, (status, data)
+
+    with sqlite3.connect(temp / 'test.sqlite') as database:
+        database.execute(
+            "INSERT INTO INVOICES (INVOICE_ID, VENDOR_ID, INVOICE_NUMBER, INVOICE_DATE, CURRENCY_CODE, "
+            "SUBTOTAL_AMOUNT, TAX_AMOUNT, TOTAL_AMOUNT, STATUS, SOURCE_FILENAME) "
+            "VALUES (3900, 1001, 'ORPHAN-1', '2026-12-01', 'USD', 20, 0, 20, 'PENDING_APPROVAL', 'legacy.pdf')"
+        )
+    status, data, _ = request(admin, api + '/workspace?search=ORPHAN-1')
+    assert status == 200 and data['uploads'] == [], (status, data)
+    status, data, _ = request(admin, api + '/summary')
+    assert status == 200 and data['summary'] == {'total_invoices': 1, 'needs_review': 0, 'submitted': 0}, (status, data)
+    status, data, _ = request(admin, api + '/workspace/invoices/3900')
+    assert status == 200 and data['invoice']['STATUS'] == 'PENDING_APPROVAL', (status, data)
+    with sqlite3.connect(temp / 'test.sqlite') as database:
+        database.execute('UPDATE INVOICE_UPLOADS SET INVOICE_ID = NULL WHERE UPLOAD_ID = ?', (upload_id,))
+    status, data, _ = request(admin, api + f'/workspace?search=REV-1&status=CONFIRMED')
+    assert status == 200 and data['uploads'][0]['status_label'] == 'Confirmed', (status, data)
+    with sqlite3.connect(temp / 'test.sqlite') as database:
+        database.execute('UPDATE INVOICE_UPLOADS SET STATUS = ? WHERE UPLOAD_ID = ?', ('DISCARDED', upload_id))
+    status, data, _ = request(admin, api + '/summary')
+    assert status == 200 and data['summary'] == {'total_invoices': 0, 'needs_review': 0, 'submitted': 0}, (status, data)
+    status, data, _ = request(admin, api + '/workspace?search=REV-1')
+    assert status == 200 and data['uploads'] == [], (status, data)
 
 
 def word_file(paragraphs):

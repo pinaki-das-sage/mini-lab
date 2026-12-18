@@ -36,7 +36,7 @@ final class InvoiceReviewService
     public const MAX_LINES = 200;
     public const LOOKUP_LIMIT = 1000;
     /** Header fields of a draft, in form order. Lines are listed under "lines". */
-    public const HEADER_FIELDS = ['vendor_id', 'vendor_name', 'invoice_number', 'invoice_date', 'due_date', 'currency', 'subtotal', 'tax', 'total'];
+    public const HEADER_FIELDS = ['vendor_id', 'vendor_name', 'location', 'invoice_number', 'invoice_date', 'due_date', 'currency', 'subtotal', 'tax', 'total'];
     public const LINE_FIELDS = ['description', 'quantity', 'unit_price', 'amount', 'gl_account_id', 'project_code'];
 
     private $db;
@@ -92,6 +92,7 @@ final class InvoiceReviewService
         $saved = $row['REVIEW_JSON'] === null || $row['REVIEW_JSON'] === '' ? null : json_decode((string) $row['REVIEW_JSON'], true, 64, JSON_THROW_ON_ERROR);
         $suggestion = $this->vendorSuggestion($upload['extraction']);
         $draft = $saved ?? $this->draftFromExtraction($upload['extraction'], $suggestion);
+        $draft['location'] = $draft['location'] ?? null;
 
         return $this->response($upload, $draft, $saved === null ? 'extraction' : 'saved', $row['REVIEW_SAVED_AT'], $suggestion);
     }
@@ -145,15 +146,16 @@ SQL, ['review' => self::encode($draft), 'user_id' => (int) $user['id'], 'id' => 
 
             $this->db->execute(<<<'SQL'
 BEGIN
-    INSERT INTO INVOICES (INVOICE_ID, VENDOR_ID, INVOICE_NUMBER, INVOICE_DATE, DUE_DATE, CURRENCY_CODE,
+    INSERT INTO INVOICES (INVOICE_ID, VENDOR_ID, VENDOR_LOCATION, INVOICE_NUMBER, INVOICE_DATE, DUE_DATE, CURRENCY_CODE,
                           SUBTOTAL_AMOUNT, TAX_AMOUNT, TOTAL_AMOUNT, STATUS, SOURCE_FILENAME, AI_EXTRACTION_JSON,
                           EXTRACTION_CONFIDENCE)
-    VALUES (INVOICES_SEQ.NEXTVAL, :vendor_id, :invoice_number, TO_DATE(:invoice_date, 'YYYY-MM-DD'),
+    VALUES (INVOICES_SEQ.NEXTVAL, :vendor_id, :location, :invoice_number, TO_DATE(:invoice_date, 'YYYY-MM-DD'),
             TO_DATE(:due_date, 'YYYY-MM-DD'), :currency, :subtotal_cents / 100.0, :tax_cents / 100.0, :total_cents / 100.0,
             'EXTRACTED', :source_filename, :extraction, :confidence_hundredths / 100.0);
 END;
 SQL, [
                 'vendor_id' => $draft['vendor_id'],
+                'location' => $draft['location'],
                 'invoice_number' => $draft['invoice_number'],
                 'invoice_date' => $draft['invoice_date'],
                 'due_date' => $draft['due_date'],
@@ -231,6 +233,7 @@ SQL, ['invoice_id' => $invoiceId, 'review' => self::encode($draft), 'user_id' =>
         return $this->normalize([
             'vendor_id' => $suggestion['id'] ?? null,
             'vendor_name' => $extraction['vendor']['name'] ?? null,
+            'location' => $extraction['vendor']['location'] ?? null,
             'invoice_number' => $value('invoice_number'),
             'invoice_date' => $value('invoice_date'),
             'due_date' => $value('due_date'),
@@ -342,6 +345,7 @@ SQL, ['invoice_id' => $invoiceId, 'review' => self::encode($draft), 'user_id' =>
         $draft = [
             'vendor_id' => $id($input['vendor_id'] ?? null, 'vendor_id'),
             'vendor_name' => $text($input['vendor_name'] ?? null, 'vendor_name', 200),
+            'location' => $text($input['location'] ?? null, 'location', 1000),
             'invoice_number' => $text($input['invoice_number'] ?? null, 'invoice_number', 100),
             'invoice_date' => $date($input['invoice_date'] ?? null, 'invoice_date'),
             'due_date' => $date($input['due_date'] ?? null, 'due_date'),
