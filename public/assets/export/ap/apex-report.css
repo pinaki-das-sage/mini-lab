@@ -2,11 +2,6 @@
 .ap .ap-prototype-only { display: none; }
 
 body:has(#ap-dashboard[data-chart-theme=apexcharts]) { background: #f4f6fb; }
-.ap[data-chart-theme=apexcharts] .ap-status-scope { display: block; }
-.ap[data-chart-theme=apexcharts] .ap-apex-status-legend button[aria-pressed=true] {
-  background: var(--ap-wash);
-  border-color: var(--ap-accent);
-}
 
 .ap[data-chart-theme=apexcharts] {
   --ap-ink: #17233c;
@@ -62,51 +57,9 @@ body:has(#ap-dashboard[data-chart-theme=apexcharts]) { background: #f4f6fb; }
 .ap[data-chart-theme=apexcharts] .ap-kpis :is([data-metric=ready], [data-metric=exceptions]) { display: none; }
 
 .ap[data-chart-theme=apexcharts] .ap-chart-card { border: 1px solid var(--ap-line); }
-.ap[data-chart-theme=apexcharts] [data-widget=vendor] { order: -2; }
-.ap[data-chart-theme=apexcharts] [data-widget=approval] { order: -1; }
-.ap[data-chart-theme=apexcharts] .ap-chart-card:is([data-widget=vendor], [data-widget=approval]) .ap-plot:not([data-empty=true]) {
-  height: 325px;
-}
-.ap-apex-status-layout {
-  display: grid;
-  grid-template-columns: minmax(130px, 42%) minmax(0, 1fr);
-  align-items: center;
-  gap: .75rem;
-}
-.ap-apex-status-pie { min-width: 0; height: 100%; max-height: 235px; }
-.ap-apex-status-legend {
-  display: grid;
-  align-content: start;
-  gap: .2rem;
-  max-height: 100%;
-  overflow: auto;
-  padding: .25rem;
-}
-.ap .ap-apex-status-legend button {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  text-align: left;
-  gap: .45rem;
-  border-color: transparent;
-  font-size: .78rem;
-}
-.ap-apex-status-legend button span { overflow-wrap: anywhere; }
-.ap-apex-status-legend strong { white-space: nowrap; }
-.ap-apex-status-dot { width: 10px; height: 10px; border-radius: 50%; }
-
-@media (min-width: 851px) {
-  .ap[data-chart-theme=apexcharts] .ap-chart-grid { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
-  .ap[data-chart-theme=apexcharts] .ap-chart-card[data-widget] { grid-column: auto; }
+currency]) { grid-column: span 8; }
 }
 
 @media (max-width: 850px) {
   .ap[data-chart-theme=apexcharts] .ap-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ap[data-chart-theme=apexcharts] .ap-bill-value { grid-column: auto; }
-}
-
-@media (max-width: 480px) {
-  .ap[data-chart-theme=apexcharts] .ap-chart-card[data-widget=approval] .ap-plot:not([data-empty=true]) { height: 375px; }
-  .ap-apex-status-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: 155px minmax(0, 1fr); }
-  .ap-apex-status-pie { width: min(190px, 100%); justify-self: center; }
-}
+  .ap[data-char

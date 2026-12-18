@@ -421,20 +421,20 @@ def check_browser(cdp, base, cookie):
     cdp.wait("document.querySelector('[data-quick-status=REJECTED]').getAttribute('aria-pressed') === 'true'")
     cdp.click('[data-quick-status=""]')
     count("22 bills")
-    cdp.wait("document.querySelector('.ap-apex-status-legend button') !== null && !document.querySelector('[data-widget=approval] .ap-chart-layer').inert")
-    cdp.evaluate("""[...document.querySelectorAll('.ap-apex-status-legend button')]
+    cdp.wait("document.querySelector('.ap-report-status-legend button') !== null && !document.querySelector('[data-widget=approval] .ap-chart-layer').inert")
+    cdp.evaluate("""[...document.querySelectorAll('.ap-report-status-legend button')]
       .find(button => button.textContent.startsWith('Draft')).click()""")
     count("17 bills")
     cdp.wait("""(() => {
-      const legend = document.querySelector('.ap-apex-status-legend');
+      const legend = document.querySelector('.ap-report-status-legend');
       return legend && !legend.closest('.ap-chart-layer').inert
         && [...legend.querySelectorAll('button')].some(button => button.textContent.startsWith('Pending approval'))
         && legend.querySelector('[aria-pressed=true]')?.textContent.includes('77.3%');
     })()""")
-    cdp.evaluate("""[...document.querySelectorAll('.ap-apex-status-legend button')]
+    cdp.evaluate("""[...document.querySelectorAll('.ap-report-status-legend button')]
       .find(button => button.textContent.startsWith('Pending approval')).click()""")
     count("1 bill")
-    cdp.wait("document.querySelector('.ap-apex-status-legend [aria-pressed=true]')?.textContent.startsWith('Pending approval')")
+    cdp.wait("document.querySelector('.ap-report-status-legend [aria-pressed=true]')?.textContent.startsWith('Pending approval')")
     assert cdp.evaluate("getComputedStyle(document.body).backgroundColor === 'rgb(244, 246, 251)'")
     cdp.click("[data-widget=approval] [data-chart-back]")
     count("17 bills")
@@ -506,7 +506,7 @@ def check_report_state(cdp, base):
     assert cdp.evaluate("document.querySelector('#ap-approval-mode').value === 'value' && document.querySelector('select[name=currency]').value === 'USD'")
     cdp.change("#ap-engine", "echarts")
     cdp.wait("document.querySelectorAll('[data-chart-engine=echarts]').length === 4")
-    assert cdp.evaluate("""echarts.getInstanceByDom(document.querySelector('[data-widget=approval] [data-chart-engine]'))
+    assert cdp.evaluate("""echarts.getInstanceByDom(document.querySelector('[data-widget=approval] .ap-report-status-pie'))
       .getOption().series[0].data.reduce((sum, row) => sum + Number(row.value), 0) === 206""")
     cdp.change("#ap-engine", "chartjs")
     cdp.wait("document.querySelectorAll('[data-chart-engine=chartjs]').length === 4")

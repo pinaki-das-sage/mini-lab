@@ -3,6 +3,7 @@
   <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/dashboard.css">
   <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/chart-themes.css">
   <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/apex-report.css">
+  <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/report-charts.css">
 {/block}
 {block name='content'}
 <div class="ap" id="ap-dashboard" data-api="{$base_path|escape}/api/index.php/export" data-user-id="{$user.id|escape}" data-feeder="{$feeder_config|escape}">
@@ -82,7 +83,7 @@
           <select id="ap-approval-mode"><option value="count">Bill count</option><option value="value">Bill value</option></select>
         </div>
         <p id="ap-workflow-help" role="status">Select a status to see its bills.</p>
-        <p class="ap-prototype-only ap-status-scope">The chart shows all matching statuses. Your selection filters the bill list.</p>
+        <p class="ap-status-scope">The chart shows all matching statuses. Your selection filters the bill list.</p>
         <label class="ap-workflow-currency" id="ap-workflow-currency-field" for="ap-workflow-currency" hidden>Currency for bill value
           <select id="ap-workflow-currency" aria-describedby="ap-workflow-help"><option value="all">Choose a currency</option></select>
         </label>

@@ -74,15 +74,15 @@ export function createChartManager(widgets, selector, status, filter, switched, 
     layer?.element?.remove();
   }
 
-  function modelFor(snapshot, kind, engine) {
-    if (kind === "approval" && engine?.key === "apexcharts" && snapshot.models.apexApproval) {
-      return snapshot.models.apexApproval;
+  function modelFor(snapshot, kind) {
+    if (kind === "approval" && snapshot.models.workflowOverview) {
+      return snapshot.models.workflowOverview;
     }
     return snapshot.models[kind];
   }
 
   function renderFilterOptions(snapshot) {
-    slots.forEach(slot => filterOptions(slot.options, modelFor(snapshot, slot.kind, active), changes => {
+    slots.forEach(slot => filterOptions(slot.options, modelFor(snapshot, slot.kind), changes => {
       if (report === snapshot) filter(changes, slot.kind);
     }));
   }
@@ -93,7 +93,7 @@ export function createChartManager(widgets, selector, status, filter, switched, 
     };
     const version = selection;
     const staged = await Promise.allSettled(slots.map(async slot => {
-      const model = modelFor(snapshot, slot.kind, engine);
+      const model = modelFor(snapshot, slot.kind);
       if (!model.rows.length) return { note: model.emptyMessage || "No data to chart for this selection." };
       const element = document.createElement("div");
       element.className = "ap-chart-layer ap-chart-staging";
@@ -131,10 +131,7 @@ export function createChartManager(widgets, selector, status, filter, switched, 
     const changedEngine = engine !== active;
     active = engine;
     rendered = snapshot;
-    if (changedEngine) {
-      configuration.onRenderEngine?.(engine.key);
-      renderFilterOptions(snapshot);
-    }
+    if (changedEngine) configuration.onRenderEngine?.(engine.key);
     if (changedEngine && engine.notify) switched(engine.label, engine.key);
   }
 
