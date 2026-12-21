@@ -103,11 +103,17 @@
     </div>
     <form class="ap-bill-filters ap-fields" id="ap-bill-filters" aria-label="Recent bill filters" aria-describedby="ap-bill-filter-help">
       <label>Vendor<select name="vendor"><option value="">Use dashboard vendor</option></select></label>
+      <label>Bill workflow<select name="workflow">
+        <option value="">All workflows</option>
+        <option value="ready">Ready to Export</option>
+        <option value="extracted">Extracted</option>
+        <option value="dashboard" disabled hidden>Current dashboard workflow filter</option>
+      </select></label>
       <div class="ap-actions">
         <button type="submit" class="ap-primary">Apply filters</button>
         <button type="button" id="ap-bill-filter-clear">Clear list filters</button>
       </div>
-      <p id="ap-bill-filter-help">This vendor filter applies to the list and its CSV. The default uses the dashboard vendor.</p>
+      <p id="ap-bill-filter-help">Workflow changes apply to the dashboard and bill list. The list’s vendor filter also applies to its CSV.</p>
     </form>
     <p id="ap-result-count" role="status"></p>
     <p class="ap-mobile-hint">Scroll the table horizontally to see every column.</p>

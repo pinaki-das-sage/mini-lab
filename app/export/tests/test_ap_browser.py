@@ -219,7 +219,15 @@ def check_browser(cdp, base, cookie):
     assert cdp.evaluate("!document.querySelector('.ap-view-tabs, #ap-engine, #ap-saved-views, input[type=search], select[name=status]')")
     assert len(cdp.requests()) == 1 and "chart.js@4.4.8" in cdp.requests()[0], cdp.requests()
     cdp.wait("document.querySelector('#ap-result-count').textContent === '22 bills'")
-    assert cdp.evaluate("document.querySelectorAll('.ap-kpi').length === 6")
+    assert cdp.evaluate("document.querySelectorAll('.ap-kpi').length === 7")
+    cdp.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
+    assert cdp.evaluate("""(() => {
+      const fields = [...document.querySelectorAll('#ap-filters .ap-fields :is(input, select)')];
+      const boxes = fields.map(field => field.getBoundingClientRect());
+      return fields.map(field => field.name).join(',') === 'from,to,currency,vendor,gl,type'
+        && boxes.every(box => box.top === boxes[0].top && box.height === boxes[0].height);
+    })()""")
+    cdp.call("Emulation.clearDeviceMetricsOverride")
     assert cdp.evaluate("""(() => {
       const values = [...document.querySelectorAll('#ap-bill-value strong')].map(node => node.textContent);
       return values.length === 2 && values.some(value => value.startsWith('USD ') && value.includes('206.00'))
@@ -572,6 +580,46 @@ def check_swagger(cdp, base):
     print("Shared Swagger renders all five selections, loads only their dependencies, reuses requests, and executes an authenticated report.")
 
 
+def check_bill_workflow(cdp, base):
+    cdp.call("Page.navigate", url=base + "/dashboard/index.php?currency=USD&vendor=1&status=APPROVED")
+    ready = '#ap-kpis [data-metric=ready]'
+    workflow = '#ap-bill-filters [name=workflow]'
+    cdp.wait(f"document.querySelector('{ready} strong')?.textContent === '1'")
+    assert cdp.evaluate(f"""[...document.querySelector('{workflow}').options]
+      .some(option => option.textContent === 'Ready to Export')""")
+    assert not cdp.evaluate(f"""[...document.querySelector('{workflow}').options]
+      .some(option => option.textContent === 'Approved')""")
+    cdp.click(ready)
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '1 bill'")
+    assert cdp.evaluate(f"document.querySelector('{workflow}').value") == "ready"
+    assert cdp.evaluate(f"document.querySelector('{ready}').getAttribute('aria-pressed')") == "true"
+    assert cdp.evaluate("document.querySelector('#ap-rows').textContent.includes('INV-001')")
+    assert not cdp.evaluate("document.querySelector('#ap-rows').textContent.includes('INV-005')")
+    assert cdp.evaluate("document.querySelector('#ap-chips').textContent.includes('Ready to export')")
+    assert cdp.evaluate("document.querySelector('#ap-toast-text').textContent") == "Showing bills ready to export"
+    cdp.wait("document.querySelector('.ap-report-status-legend [aria-pressed=true]')?.textContent.startsWith('Ready to export')")
+    cdp.click(ready)
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '2 bills'")
+    assert cdp.evaluate(f"document.querySelector('{workflow}').value") == ""
+    assert not cdp.evaluate("document.querySelector('#ap-chips').textContent.includes('Ready to export')")
+    assert cdp.evaluate("document.querySelector('#ap-toast-text').textContent") == "Ready to export filter cleared"
+    cdp.change(workflow, "ready")
+    cdp.click("#ap-bill-filters button[type=submit]")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '1 bill'")
+    cdp.click("#ap-bill-filter-clear")
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '2 bills'")
+    cdp.change("#ap-filters [name=vendor]", "2")
+    extracted = '#ap-kpis [data-metric=extracted]'
+    cdp.wait(f"document.querySelector('{extracted} strong')?.textContent === '1'")
+    cdp.click(extracted)
+    cdp.wait("document.querySelector('#ap-result-count').textContent === '1 bill'")
+    assert cdp.evaluate(f"document.querySelector('{workflow}').value") == "extracted"
+    assert cdp.evaluate("document.querySelector('#ap-rows').textContent.includes('INV-006')")
+    assert cdp.evaluate("document.querySelector('#ap-chips').textContent.includes('Extracted')")
+    cdp.wait("document.querySelector('.ap-report-status-legend [aria-pressed=true]')?.textContent.startsWith('Extracted')")
+    print("Chromium: Ready to Export and Extracted KPIs synchronize the bill filter, results, charts, and chips. Ready toggles off.")
+
+
 def check_export_workflow(cdp, base, cookie):
     cdp.call("Network.setCookie", url=base, name=cookie.name, value=cookie.value)
     cdp.call("Page.navigate", url=base + "/dashboard/index.php?currency=USD&vendor=1&gl=1&from=2025-05-04&to=2025-05-04")
@@ -671,10 +719,13 @@ def main():
         check_browser(cdp, base, cookie)
         check_report_state(cdp, base)
         check_swagger(cdp, base)
-        # Make the existing AP bill tax-free in the isolated fixture for the success path.
+        # Exercise ready, approved but ineligible, and extracted bills in the isolated fixture.
         with (temporary / "app/bootstrap.php").open("a", encoding="utf8") as bootstrap:
             bootstrap.write("\nintelliFlowDatabase()->execute('UPDATE INVOICES SET TAX_AMOUNT = 0, TOTAL_AMOUNT = 100 WHERE INVOICE_ID = 1');")
+            bootstrap.write("\nintelliFlowDatabase()->execute(\"UPDATE INVOICES SET STATUS = 'APPROVED' WHERE INVOICE_ID = 5\");")
+            bootstrap.write("\nintelliFlowDatabase()->execute(\"UPDATE INVOICES SET STATUS = 'EXTRACTED' WHERE INVOICE_ID = 6\");")
         check_ready_http(base, cookie)
+        check_bill_workflow(cdp, base)
         check_export_workflow(cdp, base, cookie)
 
 

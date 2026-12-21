@@ -23,6 +23,7 @@ export function readReportState(search) {
   if (state.currency === "all") {
     if (state.vendorSort === "value") state.vendorSort = "count";
   }
+  if (state.flag === "intacct_ready") state.flag = "ready";
   return state;
 }
 export function writeReportState(state, replace = false) {

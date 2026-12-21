@@ -94,6 +94,7 @@ export function describeFilterChange(form, state, changed) {
   if (!key) return "";
   if (key === "from" || key === "to") return state.from || state.to ? "Date range applied" : "Date range cleared";
   if (key === "flag" || key === "status") {
+    if (state.flag === "ready") return "Showing bills ready to export";
     if (state.flag) return "Showing " + flags[state.flag].toLowerCase();
     if (state.status === "PENDING_APPROVAL") return "Showing pending invoices";
     return state.status ? "Showing " + filterName(form, state, "status").toLowerCase() + " bills" : "Showing all statuses";

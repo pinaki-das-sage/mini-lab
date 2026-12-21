@@ -13,6 +13,7 @@ const dashboard = document.querySelector("#ap-dashboard");
 const get = id => dashboard.querySelector("#ap-" + id);
 const form = get("filters");
 const billForm = get("bill-filters");
+const billWorkflow = billForm.elements.workflow;
 let billVendor = "";
 const chips = get("chips");
 const rows = get("rows");
@@ -77,6 +78,15 @@ function filterBills(changes, notice) {
   changeFilters(changes, notice);
   get("invoice-title").focus();
 }
+function selectedBillWorkflow() {
+  if (state.flag === "ready") return "ready";
+  if (state.status === "EXTRACTED" && !state.flag) return "extracted";
+  return state.status || state.flag || state.stage ? "dashboard" : "";
+}
+function syncDashboardFilters() {
+  syncFilters(form, chips, state, changeFilters);
+  billWorkflow.value = selectedBillWorkflow();
+}
 function showTable(data, total = Number(data.summary?.INVOICE_COUNT ?? data.total)) {
   renderInvoices(rows, data, openInvoice);
   get("result-count").textContent = number(total) + (total === 1 ? " bill" : " bills");
@@ -99,7 +109,7 @@ function showResults(data) {
   if (state.currency !== "all" && !currencyOptions.some(option => option.value === state.currency)) currencyOptions.push(new Option(state.currency, state.currency));
   workflowCurrency.replaceChildren(...currencyOptions);
   syncMeasures();
-  syncFilters(form, chips, state, changeFilters);
+  syncDashboardFilters();
   renderKpis(get("kpis"), data, state, filterBills);
   renderInsights(get("attention"), get("cycle"), data, filterBills);
   get("currency-values").replaceChildren(...data.currencyMix.map(row =>
@@ -177,7 +187,7 @@ function changeFilters(changes, notice = "") {
   const changed = applyReportChanges(state, changes);
   if (changed.includes("from") || changed.includes("to")) syncPeriod();
   syncMeasures();
-  syncFilters(form, chips, state, changeFilters);
+  syncDashboardFilters();
   syncSort();
   remember();
   const feedback = notice || describeFilterChange(form, state, changed);
@@ -219,7 +229,7 @@ function syncSort() {
 function restore(query, keepChartHistory = false, notice = "") {
   if (!keepChartHistory) chartHistory.clear();
   Object.assign(state, readReportState(query));
-  syncMeasures(); syncPeriod(); syncSort(); syncFilters(form, chips, state, changeFilters);
+  syncMeasures(); syncPeriod(); syncSort(); syncDashboardFilters();
   syncExportLink();
   load(notice);
 }
@@ -250,10 +260,20 @@ billForm.addEventListener("submit", event => {
   event.preventDefault();
   billVendor = billForm.elements.vendor.value;
   state.page = 1;
+  if (billWorkflow.value !== selectedBillWorkflow() && billWorkflow.value !== "dashboard") {
+    const workflow = {
+      ready: { flag: "ready" },
+      extracted: { status: "EXTRACTED" },
+      "": { status: "", flag: "", stage: "" },
+    }[billWorkflow.value];
+    changeFilters(workflow);
+    return;
+  }
   load("", true);
 });
 get("bill-filter-clear").addEventListener("click", () => {
   billForm.reset();
+  if (selectedBillWorkflow() === "dashboard") billWorkflow.value = "dashboard";
   billForm.requestSubmit();
 });
 
@@ -284,6 +304,6 @@ csv.addEventListener("click", async () => {
   } catch (error) { if (!signal.aborted) setMessage(error.message, true); }
   finally { if (!signal.aborted) csv.disabled = false; }
 });
-syncSort(); syncMeasures(); syncPeriod(); syncFilters(form, chips, state, changeFilters);
+syncSort(); syncMeasures(); syncPeriod(); syncDashboardFilters();
 syncExportLink();
 load();

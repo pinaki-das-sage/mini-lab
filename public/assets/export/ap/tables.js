@@ -12,6 +12,7 @@ export function renderKpis(container, data, state, filter) {
   const summary = data?.summary;
   const pending = data?.statuses.find(row => row.STATUS === "PENDING_APPROVAL");
   const draft = data?.statuses.find(row => row.STATUS === "DRAFT");
+  const extracted = data?.statuses.find(row => row.STATUS === "EXTRACTED");
   const cards = [
     ["Bills in selection", summary?.INVOICE_COUNT, "teal", "▤", "Bills in the selected period", { status: "", flag: "", stage: "" }],
     ["Awaiting approval", pending?.INVOICE_COUNT, "blue", "◷",
@@ -19,14 +20,22 @@ export function renderKpis(container, data, state, filter) {
     ["Ready to export", summary?.READY_COUNT, "teal", "⇧", "Approved bills with a valid Intacct payload", { status: "", flag: "ready" }],
     ["Needs attention", summary?.EXCEPTION_COUNT, "amber", "!", "Vendor setup, review, aging or export retry", { status: "", flag: "exceptions" }],
     ["Draft", draft?.INVOICE_COUNT, "blue", "✎", "Bills saved as drafts", { status: "DRAFT", flag: "" }],
+    ["Extracted", extracted?.INVOICE_COUNT, "blue", "↓", "Bills with extracted data", { status: "EXTRACTED", flag: "" }],
   ];
   container.replaceChildren(...cards.map(([label, value, tone, symbol, caption, change]) => {
-    const card = button("", () => filter(change, label === "Bills in selection" ? "Showing all workflow statuses" : ""));
+    const active = state.status === change.status && state.flag === change.flag && !state.stage;
+    const card = button("", () => {
+      if (change.flag === "ready" && active) {
+        filter({ flag: "" }, "Ready to export filter cleared");
+      } else {
+        filter(change, label === "Bills in selection" ? "Showing all workflow statuses" : "");
+      }
+    });
     card.className = "ap-panel ap-kpi";
     card.dataset.tone = tone;
-    card.dataset.metric = change.flag || (change.status ? "pending" : "documents");
+    card.dataset.metric = change.flag || ({ PENDING_APPROVAL: "pending", DRAFT: "draft", EXTRACTED: "extracted" }[change.status] ?? "documents");
     card.disabled = !data;
-    card.setAttribute("aria-pressed", String(state.status === change.status && state.flag === change.flag && !state.stage));
+    card.setAttribute("aria-pressed", String(active));
     const name = document.createElement("span");
     name.textContent = label;
     const figure = document.createElement("strong");
@@ -72,19 +81,6 @@ export function renderKpis(container, data, state, filter) {
     : data.currency === "all" ? "Separate totals by currency" : "Total for matching bills";
   valueCard.append(label, totals, note);
   container.append(valueCard);
-  const rejected = button("", () => filter({ status: "REJECTED" }));
-  rejected.className = "ap-panel ap-prototype-only ap-report-metric";
-  rejected.dataset.metric = "rejected";
-  rejected.disabled = !data;
-  rejected.setAttribute("aria-pressed", String(state.status === "REJECTED" && !state.flag && !state.stage));
-  const rejectedLabel = document.createElement("span");
-  rejectedLabel.textContent = "Rejected";
-  const rejectedValue = document.createElement("strong");
-  rejectedValue.textContent = data ? number(data.statuses.find(row => row.STATUS === "REJECTED")?.INVOICE_COUNT) : "\u2014";
-  const noteRejected = document.createElement("small");
-  noteRejected.textContent = "View rejected bills";
-  rejected.append(rejectedLabel, rejectedValue, noteRejected);
-  container.append(rejected);
 }
 
 export function renderInsights(attention, cycle, data, filter) {
