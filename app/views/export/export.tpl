@@ -4,7 +4,8 @@
 {/block}
 {block name='content'}
 <div class="ap" id="ap-dashboard" data-api="{$base_path|escape}/api/index.php/export" data-view="{$dashboard_view|escape}" data-user-id="{$user.id|escape}" data-feeder="{$feeder_config|escape}">
-  <nav class="ap-view-tabs" aria-label="Finance views">
+  {include file='export/tabs.tpl'}
+  <nav class="ap-view-tabs ap-dashboard-views" aria-label="Dashboard reports">
     <a href="{$base_path|escape}/export/index.php" data-dashboard-view="overview" {if $dashboard_view === 'overview'}aria-current="page"{/if}>Chart.js overview</a>
     <a href="{$base_path|escape}/export/index.php?view=studio" data-dashboard-view="studio" {if $dashboard_view === 'studio'}aria-current="page"{/if}>ECharts studio</a>
   </nav>

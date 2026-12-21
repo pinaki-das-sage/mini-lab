@@ -1,8 +1,8 @@
 # Export dashboard
 
-Open `/export/index.php` as a user with export read permission. The **Finance overview** is the single Export dashboard. Previous view links redirect to this URL.
+Open `/export/index.php` as a user with Export read permission. **Dashboard** contains the finance overview and ECharts studio. **Export** opens the AP Bill request queue at `/export/index.php?view=export`.
 
-For development, sign in and open `/docs/index.php?spec=export` directly. The [Export OpenAPI entry point](../../openapi/export/openapi.yaml) references the same contracts as the Complete API.
+For development, sign in and open `/swagger.html?spec=export` directly. The [Export OpenAPI entry point](../../openapi/export/openapi.yaml) references the same contracts as the Complete API.
 
 The dashboard includes Finance overview, Processing volume, Workflow status, Processed by vendor, Currency mix, What needs a closer look, Cycle time snapshot, and Recent bills. The shared application shell provides navigation and sign-in.
 
@@ -14,14 +14,15 @@ The dashboard includes Finance overview, Processing volume, Workflow status, Pro
 - Queue filters cover vendor setup, review and correction, approvals submitted more than two days ago, and failed exports. Cycle time uses the latest recorded approval and its preceding submission for each matching bill. Bills without a recorded pair are excluded from the median.
 - Use the period selector, inclusive From and To dates, or the vendor, GL account, currency, type, and status filters. Search matches the bill number, vendor name, external reference, or source filename. Chart selections and KPI cards update the same filters as the document table.
 - Bill statuses and work queues share one control. Selecting a different status or queue replaces that workflow filter. Successful changes display a dismissible notification for three seconds.
+- The Draft KPI sets the existing Draft status filter and keeps the current period, vendor, GL account, currency, type, and search filters.
 - Recent bills supports server-side sorting and pagination, bill details, line items, and approval history. CSV downloads all matching bills, up to 50,000. When sorting amounts in all currencies, results are grouped by currency first. An Expense selection returns an empty result because the current schema stores invoices and invoice lines.
 - The dashboard defaults to all currencies. The API preserves its existing single-currency default when clients omit the currency parameter. Aggregate monetary values across currencies remain separate.
 
 ## Chart libraries
 
-Apache ECharts is selected by default. The browser requests only that engine on first load. A selection change requests only that engine and caches successful downloads for the page session. Charts remain visible until all replacements are ready. If an engine fails, the dashboard keeps the active charts and exposes the chart data and filters independently.
+The overview starts with Chart.js and the studio starts with Apache ECharts. The browser loads the active engine and caches successful downloads for the page session. Charts remain visible until all replacements are ready. If an engine fails, the dashboard keeps the active charts and exposes the chart data and filters independently.
 
-| Engine | CDN script |
+| Data feeder operation | Result |
 | --- | --- |
 | `loadReport(URLSearchParams, AbortSignal)` | Full dashboard response from the Export OpenAPI contract |
 | `loadInvoices(URLSearchParams, AbortSignal)` | `{ invoices, total, page, pages }` for the matching table page |
@@ -55,8 +56,11 @@ The existing REST source already reads Oracle. No alternative database driver or
   Refresh reloads the full report; changes in the matching count during paging also trigger a full refresh.
 - CSV includes all matching rows (up to 50,000), keeps the selected sorting and neutralizes spreadsheet formulas.
 
-The documented Intacct preview remains a planned contract. Dashboard viewing, CSV and local eligibility checks do
-not deliver invoices or set their status to exported.
+## AP Bill requests
+
+Select **Preview details** on a ready bill to review its vendor, dates, amounts, approval status, GL allocations, and formatted Sage Intacct JSON. **Export** copies the displayed JSON to the clipboard. If clipboard access is blocked, the JSON is selected for manual copying. The preview and copy workflow never sends an AP Bill request or changes its status.
+
+The queue uses the existing paginated dashboard API with `flag=intacct_ready`. This filter adds Intacct GL mapping, required header fields, and matching tax-free line totals to the dashboard's local readiness checks. Bills with tax require per-line Intacct tax allocations before preview can produce a payload. The read-only preview route reports validation issues if a bill becomes ineligible.
 
 ## Extension and verification
 

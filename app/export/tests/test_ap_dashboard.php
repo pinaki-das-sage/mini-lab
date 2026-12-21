@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/ap_fixture.php';
 require_once dirname(__DIR__) . '/services/ap_dashboard.php';
+require_once dirname(__DIR__) . '/services/intacct_preview.php';
 
 function checkAp(bool $condition, string $message): void
 {
@@ -105,3 +106,29 @@ for ($vendorId = 3; $vendorId <= 16; $vendorId++) {
 $byValue = apDashboard($ranked, apFilters(['vendor_order' => 'value']), false);
 checkAp((int) $byValue['vendors'][0]['VENDOR_ID'] === 16, 'Value ranking searches all vendors before limiting to twelve');
 echo "Readiness, segment filtering, global vendor ranking and lightweight pagination regression checks passed.\n";
+
+$draft = $dashboard(['status' => 'DRAFT', 'vendor' => '2', 'currency' => 'USD']);
+checkAp($draft['summary']['INVOICE_COUNT'] === 17 && array_column($draft['statuses'], 'STATUS') === ['DRAFT'],
+    'Draft status combines with vendor and currency in the summary and charts');
+checkAp(array_unique(array_column($draft['invoices'], 'STATUS')) === ['DRAFT'], 'Draft status filters the table');
+
+$previewDb = new ApFixture();
+$queue = apFilters(['currency' => 'all', 'flag' => 'intacct_ready']);
+checkAp(apInvoicePage($previewDb, $queue, false)['total'] === 0, 'Taxed bills stay out of the Intacct queue');
+$blocked = apIntacctPreview($previewDb, '1');
+checkAp(!$blocked['ready'] && $blocked['payload'] === null && str_contains($blocked['validationErrors'][0], 'tax allocation'),
+    'Tax validation suppresses the payload');
+$previewDb->execute('UPDATE INVOICES SET TAX_AMOUNT = 0, TOTAL_AMOUNT = 100 WHERE INVOICE_ID = 1');
+checkAp(apInvoicePage($previewDb, $queue, false)['total'] === 1, 'The Intacct queue includes eligible approved bills');
+$preview = apIntacctPreview($previewDb, '1');
+checkAp($preview['ready'] && $preview['payload']['vendor'] === ['id' => 'V-1']
+    && $preview['payload']['lines'][2] === ['glAccount' => ['id' => '6200'], 'txnAmount' => '60.00', 'memo' => 'Consulting'],
+    'Payload uses Intacct mappings and decimal amounts');
+checkAp(apIntacctPreview($previewDb, '6')['payload'] === null, 'Draft invoices cannot generate an AP Bill payload');
+checkAp(apIntacctPreview($previewDb, '999') === null, 'Unknown invoices return no preview');
+checkAp($previewDb->selectOne('SELECT STATUS, EXPORTED_AT, INTACCT_BILL_ID FROM INVOICES WHERE INVOICE_ID = 1')
+    === ['STATUS' => 'APPROVED', 'EXPORTED_AT' => null, 'INTACCT_BILL_ID' => null], 'Preview leaves delivery and approval state untouched');
+$previewDb->execute('UPDATE GL_ACCOUNTS SET INTACCT_GL_ACCOUNT_ID = NULL WHERE GL_ACCOUNT_ID = 1');
+checkAp(apInvoicePage($previewDb, $queue, false)['total'] === 0 && !apIntacctPreview($previewDb, '1')['ready'],
+    'Missing external GL mappings block the queue and preview');
+echo "Draft integration and Intacct preview, queue, validation and read-only checks passed.\n";

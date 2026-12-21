@@ -57,8 +57,8 @@ parameters:
   flag:
     name: flag
     in: query
-    description: Ready means approved with a nonblank Intacct vendor ID, at least one line, all lines GL-coded, and no delivery markers. These checks do not replace final payload validation. Exceptions combine the vendor setup, review, aging and retry queues.
-    schema: {type: string, enum: [ready, exceptions, vendor_setup, review, aging, retry]}
+    description: Ready means approved with a nonblank Intacct vendor ID, at least one line, all lines GL-coded, and no delivery markers. Intacct-ready also checks each Intacct GL mapping, required bill fields, and matching tax-free line totals. Exceptions combine the vendor setup, review, aging and retry queues.
+    schema: {type: string, enum: [ready, exceptions, vendor_setup, review, aging, retry, intacct_ready]}
   sort:
     name: sort
     in: query

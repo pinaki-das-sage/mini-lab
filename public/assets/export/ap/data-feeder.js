@@ -58,6 +58,7 @@ registerDataLoader("rest", settings => {
     loadReport: (params, signal) => request("/dashboard?" + params, signal),
     loadInvoices: (params, signal) => request("/dashboard?" + params + "&section=invoices", signal),
     loadInvoice: (id, signal) => request("/invoices/" + encodeURIComponent(id), signal),
+    loadPreview: (id, signal) => request("/invoices/" + encodeURIComponent(id) + "/intacct-preview", signal),
     downloadCsv: (params, signal) => request("/dashboard/csv?" + params, signal, true),
   };
 });
@@ -80,6 +81,16 @@ export async function createDataFeeder(config) {
       const data = await loader.loadInvoice(id, signal);
       if (!data?.invoice || !invoiceRows([data.invoice]) || !numeric(data.invoice.SUBTOTAL_AMOUNT) || !numeric(data.invoice.TAX_AMOUNT) ||
           !count(data.invoice.HAS_EXCEPTION) || !Array.isArray(data.items) || !data.items.every(row => numeric(row.LINE_AMOUNT) && numeric(row.UNIT_PRICE)) || !Array.isArray(data.history)) throw new Error("Invalid bill-detail response.");
+      return data;
+    },
+    async loadPreview(id, signal) {
+      if (typeof loader.loadPreview !== "function") throw new Error("The configured data source does not support Intacct previews.");
+      const data = await loader.loadPreview(id, signal);
+      if (!data?.invoice || String(data.invoiceId) !== String(id) || data.invoice.STATUS !== "APPROVED"
+          || typeof data.ready !== "boolean" || !Array.isArray(data.items) || !Array.isArray(data.validationErrors)
+          || (data.ready ? !Array.isArray(data.payload?.lines) || !data.payload.lines.length : data.payload !== null)) {
+        throw new Error("Invalid Intacct preview response.");
+      }
       return data;
     },
     async downloadCsv(params, signal) {

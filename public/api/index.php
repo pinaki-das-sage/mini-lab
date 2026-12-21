@@ -69,6 +69,10 @@ try {
         require_once dirname(__DIR__, 2) . '/app/export/api/ap_dashboard.php';
         intelliFlowApDashboardApi($user, $method, $path === 'export/dashboard' ? 'dashboard' : 'csv');
     }
+    if (preg_match('#^export/invoices/([^/]+)/intacct-preview$#D', $path, $invoicePath)) {
+        require_once dirname(__DIR__, 2) . '/app/export/api/intacct_preview.php';
+        intelliFlowIntacctPreviewApi($user, $method, $invoicePath[1]);
+    }
     if (preg_match('#^export/invoices/([^/]+)$#D', $path, $invoicePath)) {
         require_once dirname(__DIR__, 2) . '/app/export/api/ap_dashboard.php';
         intelliFlowApDashboardApi($user, $method, 'invoice', $invoicePath[1]);

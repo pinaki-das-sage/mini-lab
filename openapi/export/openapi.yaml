@@ -5,7 +5,7 @@ info:
   description: |
     Read-only billing reports for users with Export read permission.
     Sign in to IntelliFlow Hub before using Try it out. The browser sends the existing session cookie.
-    The planned Intacct preview is a draft contract.
+    Intacct preview builds a local AP Bill request body for review and clipboard copying.
 servers:
   - url: /api/index.php
 tags:

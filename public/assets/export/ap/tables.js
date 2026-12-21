@@ -11,12 +11,14 @@ export function button(label, action) {
 export function renderKpis(container, data, state, filter) {
   const summary = data?.summary;
   const pending = data?.statuses.find(row => row.STATUS === "PENDING_APPROVAL");
+  const draft = data?.statuses.find(row => row.STATUS === "DRAFT");
   const cards = [
     ["Bills in selection", summary?.INVOICE_COUNT, "teal", "▤", "Bills in the selected period", { status: "", flag: "", stage: "" }],
     ["Awaiting approval", pending?.INVOICE_COUNT, "blue", "◷",
       number(summary?.AGING_COUNT) + " submitted more than two days ago", { status: "PENDING_APPROVAL", flag: "" }],
     ["Ready to export", summary?.READY_COUNT, "teal", "⇧", "Approved with vendor mapping and GL coding", { status: "", flag: "ready" }],
     ["Needs attention", summary?.EXCEPTION_COUNT, "amber", "!", "Vendor setup, review, aging or export retry", { status: "", flag: "exceptions" }],
+    ["Draft", draft?.INVOICE_COUNT, "blue", "✎", "Bills saved as drafts", { status: "DRAFT", flag: "" }],
   ];
   container.replaceChildren(...cards.map(([label, value, tone, symbol, caption, change]) => {
     const card = button("", () => filter(change, label === "Bills in selection" ? "Showing all workflow statuses" : ""));

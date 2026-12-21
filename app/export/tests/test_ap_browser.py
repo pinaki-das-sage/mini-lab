@@ -154,6 +154,7 @@ def check_http(base):
     admin = build_opener(HTTPCookieProcessor(jar))
     restricted = build_opener(HTTPCookieProcessor(CookieJar()))
     assert request(admin, base, api + "/export/dashboard")[0] == 401
+    assert request(admin, base, api + "/export/invoices/1/intacct-preview")[0] == 401
     docs = "/swagger.html?spec=export"
     catalog = "/docs/index.php/catalog"
     spec = "/docs/index.php/spec/export/openapi.yaml"
@@ -161,8 +162,9 @@ def check_http(base):
     for username, opener in [("admin", admin), ("blocked", restricted)]:
         assert request(opener, base, api + "/session",
                        {"username": username, "password": "dashboard-test"})[0] == 200
-    for path in ["dashboard", "dashboard/csv", "invoices/1"]:
+    for path in ["dashboard", "dashboard/csv", "invoices/1", "invoices/1/intacct-preview"]:
         assert request(restricted, base, api + "/export/" + path)[0] == 403
+    assert request(restricted, base, "/export/index.php?view=export")[0] == 403
     assert request(restricted, base, catalog)[0] == 403
     assert request(restricted, base, spec)[0] == 403
     assert "swagger-ui-dist@5.34.1" in request(admin, base, docs)[1]
@@ -172,6 +174,13 @@ def check_http(base):
     assert request(admin, base, "/export/index.php/spec/common/starter-api.yaml")[0] == 404
     assert request(admin, base, api + "/export/dashboard?from=2025-05-05&to=2025-05-04")[0] == 422
     assert request(admin, base, api + "/export/invoices/999")[0] == 404
+    preview_path = api + "/export/invoices/"
+    assert request(admin, base, preview_path + "999/intacct-preview")[0] == 404
+    assert request(admin, base, preview_path + "bad/intacct-preview")[0] == 422
+    assert request(admin, base, preview_path + "6/intacct-preview")[0] == 409
+    assert request(admin, base, preview_path + "1/intacct-preview", {})[0] == 405
+    code, preview = request(admin, base, preview_path + "1/intacct-preview")
+    assert code == 200 and not preview["ready"] and preview["payload"] is None
     code, report = request(admin, base, api + "/export/dashboard?gl=1")
     assert code == 200 and report["summary"]["TOTAL_VALUE"] == 110 and report["summary"]["LINE_VALUE"] == 40
     code, invoice = request(admin, base, api + "/export/invoices/1")
@@ -201,7 +210,7 @@ def check_browser(cdp, base, cookie):
     assert cdp.evaluate("document.querySelectorAll('#ap-engine').length === 1 && !document.querySelector('#ap-load-charts')")
     assert len(cdp.requests()) == 1 and "echarts@5.6.0" in cdp.requests()[0], cdp.requests()
     cdp.wait("document.querySelector('#ap-result-count').textContent === '22 bills'")
-    assert cdp.evaluate("document.querySelectorAll('.ap-kpi').length === 5")
+    assert cdp.evaluate("document.querySelectorAll('.ap-kpi').length === 6")
     assert cdp.evaluate("""(() => {
       const values = [...document.querySelectorAll('#ap-bill-value strong')].map(node => node.textContent);
       return values.length === 2 && values.some(value => value.startsWith('USD ') && value.includes('206.00'))
@@ -318,6 +327,15 @@ def check_browser(cdp, base, cookie):
         count(bills)
         expected = {1: "", 2: "PENDING_APPROVAL", 3: "queue:ready", 4: "queue:exceptions"}[position]
         assert cdp.evaluate("document.querySelector('#ap-status').value") == expected
+    cdp.change('[name=vendor]', "2")
+    count("19 bills")
+    cdp.click("#ap-kpis .ap-kpi:nth-child(5)")
+    count("17 bills")
+    assert cdp.evaluate("document.querySelector('#ap-status').value") == "DRAFT"
+    assert cdp.evaluate("document.querySelector('[name=vendor]').value") == "2"
+    assert cdp.evaluate("document.querySelector('#ap-chips').textContent.includes('Draft')")
+    assert cdp.evaluate("document.querySelector('#ap-toast-text').textContent") == "Showing draft bills"
+    reset()
     cdp.change("#ap-status", "queue:exceptions")
     count("20 bills")
     cdp.evaluate("""[...document.querySelectorAll('[data-widget=approval] .ap-plot [role=button]')]
@@ -567,6 +585,37 @@ def check_swagger(cdp, base):
     print("Shared Swagger renders all five selections, loads only their dependencies, reuses requests, and executes an authenticated report.")
 
 
+def check_export_workflow(cdp, base, cookie):
+    cdp.call("Network.setCookie", url=base, name=cookie.name, value=cookie.value)
+    cdp.call("Page.navigate", url=base + "/export/index.php")
+    cdp.wait("document.querySelector('nav[aria-label=\"Finance views\"] a[href$=\"view=export\"]') !== null")
+    cdp.click('nav[aria-label="Finance views"] a[href$="view=export"]')
+    cdp.wait("document.querySelector('[data-queue-bills] button') !== null")
+    assert cdp.evaluate("document.querySelector('[data-queue-status]').textContent") == "1 ready bill"
+    cdp.click('[data-queue-bills] button')
+    cdp.wait("document.querySelector('[data-preview-json]')?.value.includes('INV-001')")
+    assert cdp.evaluate("document.querySelector('[data-preview-details]').textContent.includes('Apex Office')")
+    assert cdp.evaluate("document.querySelector('[data-preview-details]').textContent.includes('6200')")
+    cdp.call("Browser.grantPermissions", origin=base, permissions=["clipboardReadWrite", "clipboardSanitizedWrite"])
+    cdp.click("[data-preview-export]")
+    cdp.wait("document.querySelector('[data-export-toast-text]').textContent === 'Export JSON copied to clipboard.'")
+    result = cdp.call("Runtime.evaluate", expression="navigator.clipboard.readText()", awaitPromise=True, returnByValue=True)
+    assert json.loads(result["result"]["value"])["lines"][2]["txnAmount"] == "60.00"
+    cdp.evaluate("""Object.defineProperty(navigator, 'clipboard', {value: {
+      writeText: () => Promise.reject(new Error('Clipboard blocked'))
+    }}); true""")
+    cdp.click("[data-preview-export]")
+    cdp.wait("document.querySelector('[data-preview-status]').textContent.includes('selected for manual copying')")
+    assert cdp.evaluate("""(() => {
+      const json = document.querySelector('[data-preview-json]');
+      return json.selectionStart === 0 && json.selectionEnd === json.value.length;
+    })()""")
+    assert len(cdp.requests(base + "/api/index.php/export/invoices/1/intacct-preview")) == 1
+    cdp.click('nav[aria-label="Finance views"] a[href$="/index.php"]')
+    cdp.wait("document.querySelector('#ap-dashboard') !== null")
+    print("Chromium: Dashboard and Export navigation, AP Bill preview, clipboard copy and manual fallback passed.")
+
+
 def main():
     with ExitStack() as stack:
         temporary = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="intelliflow-ap-")))
@@ -599,6 +648,10 @@ def main():
         check_browser(cdp, base, cookie)
         check_report_state(cdp, base)
         check_swagger(cdp, base)
+        # Make the existing AP bill tax-free in the isolated fixture for the success path.
+        with (temporary / "app/bootstrap.php").open("a", encoding="utf8") as bootstrap:
+            bootstrap.write("\nintelliFlowDatabase()->execute('UPDATE INVOICES SET TAX_AMOUNT = 0, TOTAL_AMOUNT = 100 WHERE INVOICE_ID = 1');")
+        check_export_workflow(cdp, base, cookie)
 
 
 if __name__ == "__main__":
