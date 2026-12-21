@@ -1,0 +1,13 @@
+Acme Office Supplies Ltd
+Tax ID: US-98-7654321
+Invoice Number: AOS-7781
+Invoice Date: 12/11/2026
+Due Date: 12/26/2026
+
+Description Qty Unit Price Amount
+Copy paper A4 (box) 5 32.00 160.00
+Toner cartridge 2 85.50 171.00
+
+Subtotal 331.00
+Tax 8% 26.48
+Total USD 357.48

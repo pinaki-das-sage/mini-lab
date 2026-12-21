@@ -1,0 +1,12 @@
+{
+  "vendor.name": "Green Leaf Caterers",
+  "vendor.tax_id": null,
+  "invoice_number": "GL/889",
+  "invoice_date": "2026-12-05",
+  "due_date": null,
+  "currency": "INR",
+  "subtotal": "12600.00",
+  "tax": "630.00",
+  "total": "13230.00",
+  "line_count": 1
+}

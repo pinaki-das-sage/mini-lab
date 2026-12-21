@@ -1,0 +1,12 @@
+{
+  "vendor.name": "BLUE RIVER HARDWARE PVT LTD",
+  "vendor.tax_id": "27ABCDE1234F1Z5",
+  "invoice_number": "BRH/2026/0912",
+  "invoice_date": "2026-11-14",
+  "due_date": "2026-12-14",
+  "currency": "INR",
+  "subtotal": "4600.00",
+  "tax": "828.00",
+  "total": "5428.00",
+  "line_count": 3
+}
