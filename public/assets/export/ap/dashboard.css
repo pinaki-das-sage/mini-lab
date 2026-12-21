@@ -42,6 +42,11 @@
 .ap-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; }
 .ap-fields label { display: grid; align-content: start; min-width: 0; gap: .25rem; font-size: .8rem; font-weight: 650; }
 .ap-fields select, .ap-fields input { min-width: 0; width: 100%; }
+.ap-bill-filters {
+  margin: .9rem 0 .65rem; padding: .75rem; align-items: end;
+  background: var(--ap-wash); border: 1px solid var(--ap-line); border-radius: .6rem;
+}
+.ap-bill-filters p { grid-column: 1 / -1; font-size: .8rem; }
 .ap-chips:not(:empty) { margin-top: .75rem; }
 .ap-chips button { min-height: 1.8rem; color: #075f58; background: var(--ap-wash); word-break: break-word; }
 #ap-message { margin: .45rem 0 0; min-height: 1.4rem; font-size: .87rem; }

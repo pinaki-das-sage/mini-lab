@@ -5,6 +5,14 @@ Open `/export/index.php` as a user with Export read permission. **Dashboard** co
 For development, sign in and open `/swagger.html?spec=export` directly. The [Export OpenAPI entry point](../../openapi/export/openapi.yaml) references the same contracts as the Complete API.
 
 The dashboard includes Finance overview, Processing volume, Workflow status, Processed by vendor, Currency mix, What needs a closer look, Cycle time snapshot, and Recent bills. The shared application shell provides navigation and sign-in.
+The Export module provides one permission-checked Finance overview at `/export/index.php`, with five metrics,
+four interactive charts, work queues, bill details and approval-cycle metrics.
+
+Use the **Chart library** dropdown to switch between Chart.js, Apache ECharts, D3.js and ApexCharts on this page.
+All chart panels and reports stay available when switching. The default renderer and enabled engines are configured
+in `app/export/services/dashboard_config.php` (`charts.default` and `charts.engines`). Previous `?view=overview`,
+`?view=studio`, `?view=chartjs`, `?view=echarts` and `?view=ap` links open this same dashboard.
+Bookmarks can use the `engine` query parameter to select an initial chart library.
 
 ## Reports and filters
 
@@ -81,5 +89,5 @@ python3 tests/test_http.py
 Use a current Node runtime with ES-module syntax detection for the module tests. PHP report and HTTP tests require
 PDO SQLite; browser checks require Chromium, Composer dependencies and network access to the chart CDNs.
 `PHP_BIN` and `CHROMIUM_BIN` can select test executables. Fixtures and Smarty compilation run in temporary copies.
-An optional `EXPORT_REVIEW_SCREENSHOTS` directory captures the overview/studio at desktop and mobile sizes.
+An optional `EXPORT_REVIEW_SCREENSHOTS` directory captures the dashboard with different engines at desktop and mobile sizes.
 Oracle-specific SQL and production connectivity still require validation against the configured Oracle environment.

@@ -1,0 +1,122 @@
+/* Each renderer has its own visual treatment. All panels and controls are shared. */
+.ap[data-chart-theme] {
+  --ap-ink: #29234c;
+  --ap-muted: #50476c;
+  --ap-line: #dcd6ef;
+  --ap-accent: #5145cd;
+  --ap-wash: #efebff;
+  --ap-surface: #fbfaff;
+  --ap-card-radius: 1.15rem;
+  --ap-shadow: 0 5px 18px #2d206611;
+}
+
+.ap[data-chart-theme=echarts] {
+  --ap-ink: #10244a;
+  --ap-muted: #375176;
+  --ap-line: #cddbf1;
+  --ap-accent: #134bad;
+  --ap-wash: #e6efff;
+  --ap-surface: #f5f8ff;
+  --ap-card-radius: .4rem;
+  --ap-shadow: 0 3px 10px #122f6110;
+}
+
+.ap[data-chart-theme=d3] {
+  --ap-ink: #183a2c;
+  --ap-muted: #385d4b;
+  --ap-line: #cbded2;
+  --ap-accent: #126542;
+  --ap-wash: #e7f3eb;
+  --ap-surface: #f8fbf8;
+  --ap-card-radius: .25rem;
+  --ap-shadow: none;
+}
+
+.ap[data-chart-theme=apexcharts] {
+  --ap-ink: #4e251c;
+  --ap-muted: #704e43;
+  --ap-line: #ecd1bf;
+  --ap-accent: #a33f16;
+  --ap-wash: #fae9dd;
+  --ap-surface: #fff8f2;
+  --ap-card-radius: 1.4rem;
+  --ap-shadow: 0 7px 20px #80301215;
+}
+
+.ap[data-chart-theme] .ap-heading {
+  align-items: center;
+  margin: 1.2rem 0 1rem;
+  padding: clamp(1rem, 3vw, 1.8rem);
+  border: 1px solid var(--ap-line);
+  border-radius: var(--ap-card-radius);
+  background: linear-gradient(115deg, var(--ap-wash), var(--ap-surface));
+  gap: .85rem;
+}
+.ap[data-chart-theme] .ap-eyebrow { color: var(--ap-accent); }
+.ap[data-chart-theme] .ap-filters {
+  background: var(--ap-surface);
+  border-color: var(--ap-line);
+}
+.ap[data-chart-theme] .ap-panel {
+  border-radius: var(--ap-card-radius);
+  box-shadow: var(--ap-shadow);
+}
+.ap[data-chart-theme] .ap-chart-card { border-top: 3px solid var(--ap-accent); }
+.ap[data-chart-theme] .ap-plot { height: clamp(250px, 25vw, 370px); }
+.ap[data-chart-theme] .ap-chart-card:is([data-widget=vendor], [data-widget=currency]) .ap-plot {
+  height: clamp(250px, 24vw, 325px);
+}
+.ap[data-chart-theme] .ap-chart-card .ap-row { gap: .4rem .6rem; }
+.ap[data-chart-theme] .ap-chart-card select { min-width: 0; }
+.ap[data-chart-theme] .ap-number { color: var(--ap-ink); }
+.ap[data-chart-theme] th { background: var(--ap-surface); }
+.ap[data-chart-theme] :focus-visible { outline-color: var(--ap-accent); }
+.ap[data-chart-theme] .ap-primary:hover:not(:disabled) { background: var(--ap-ink); }
+
+.ap[data-chart-theme=echarts] .ap-heading {
+  color: #fff;
+  background: linear-gradient(115deg, #10244a, #134bad);
+}
+.ap[data-chart-theme=echarts] .ap-heading :is(p, label) { color: #eff5ff; }
+
+.ap[data-chart-theme=d3] .ap-heading { background: var(--ap-surface); border-left: 5px solid var(--ap-accent); }
+.ap[data-chart-theme=d3] :is(h1, h3) { font-family: Georgia, serif; letter-spacing: -.025em; }
+.ap[data-chart-theme=d3] .ap-chart-card { border-top-width: 1px; border-left: 4px solid var(--ap-accent); }
+.ap[data-chart-theme=d3] .ap-d3-point:is(:hover, :focus-visible) circle { stroke: var(--ap-ink); stroke-width: 2; }
+
+.ap[data-chart-theme=apexcharts] .ap-chart-card { border-top-width: 1px; border-bottom: 4px solid var(--ap-accent); }
+
+@media (min-width: 1000px) {
+  .ap[data-chart-theme=echarts] .ap-chart-card[data-widget=trend] { grid-column: span 7; }
+  .ap[data-chart-theme=echarts] .ap-chart-card[data-widget=approval] { grid-column: span 3; }
+  .ap[data-chart-theme=d3] .ap-chart-card[data-widget=trend] { grid-column: 1 / -1; }
+  .ap[data-chart-theme=d3] .ap-chart-card[data-widget=approval],
+  .ap[data-chart-theme=d3] .ap-chart-card[data-widget=currency] { grid-column: span 3; }
+  .ap[data-chart-theme=d3] .ap-chart-card[data-widget=vendor] { grid-column: span 4; }
+  .ap[data-chart-theme=apexcharts] .ap-chart-card { grid-column: span 5; }
+}
+
+@media (max-width: 850px) {
+  .ap[data-chart-theme] .ap-heading > .ap-actions { justify-content: flex-start; }
+  .ap[data-chart-theme] .ap-section-heading > .ap-actions { margin-left: auto; }
+}
+
+@media (max-width: 485px) {
+  .ap[data-chart-theme] .ap-chart-card .ap-row > h3 { flex-basis: 100%; }
+  .ap[data-chart-theme] .ap-chart-card .ap-chart-back { margin-left: 0; }
+  .ap[data-chart-theme] .ap-kpis { gap: .6rem; }
+  .ap[data-chart-theme] .ap-kpi { padding: .75rem; }
+  .ap[data-chart-theme] .ap-metric-icon { top: .65rem; right: .65rem; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ap[data-chart-theme] .ap-chart-layer[data-chart-engine] {
+    animation: ap-chart-reveal var(--ap-reveal-time, 310ms) var(--ap-reveal-easing, ease-out) both;
+  }
+  .ap-chart-layer[data-chart-engine=echarts] { --ap-reveal-time: 430ms; --ap-reveal-easing: cubic-bezier(.2, .7, .2, 1); }
+  .ap-chart-layer[data-chart-engine=d3] { --ap-reveal-time: 220ms; }
+  .ap-chart-layer[data-chart-engine=apexcharts] { --ap-reveal-time: 380ms; }
+  .ap[data-chart-theme] .ap-heading,
+  .ap[data-chart-theme] .ap-panel { transition: background-color 220ms ease, border-color 220ms ease, box-shadow 220ms ease; }
+  @keyframes ap-chart-reveal { from { opacity: .28; } to { opacity: 1; } }
+}

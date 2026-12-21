@@ -164,7 +164,7 @@ def main():
                 assert status == 200 and detail_page == page
             for view in ['studio', 'echarts']:
                 status, detail_page = request(admin, base, '/export/index.php?view=' + view)
-                assert status == 200 and 'data-view="studio"' in detail_page and 'ECharts studio' in detail_page
+                assert status == 200 and detail_page == page
             for query in ['view=unknown', 'view[]=echarts']:
                 status, _ = request(admin, base, '/export/index.php?' + query)
                 assert status == 404

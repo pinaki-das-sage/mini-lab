@@ -33,7 +33,7 @@ parameters:
     in: query
     schema:
       type: string
-      enum: [DRAFT, EXTRACTED, PENDING_REVIEW, PENDING_APPROVAL, APPROVED, REJECTED, EXPORTED, EXPORT_FAILED]
+      enum: [DRAFT, EXTRACTED, PENDING_REVIEW, PENDING_APPROVAL, PARTIALLY_APPROVED, APPROVED, REJECTED, EXPORTED, EXPORT_FAILED]
   approval:
     name: approval
     in: query
@@ -298,6 +298,10 @@ dashboard:
                     summary: {$ref: '#/schemas/summary'}
                     statuses: {type: array, items: {$ref: '#/schemas/status'}}
                     workflow: {type: array, items: {$ref: '#/schemas/workflow'}}
+                    workflowOptions:
+                      description: Workflow breakdown with bill status, work queue and progress filters removed. Other report filters are retained.
+                      type: array
+                      items: {$ref: '#/schemas/workflow'}
                     currencyMix: {type: array, items: {$ref: '#/schemas/currencyMix'}}
                     cycle: {$ref: '#/schemas/cycle'}
                     trend: {type: array, items: {$ref: '#/schemas/trend'}}

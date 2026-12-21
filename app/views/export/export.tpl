@@ -1,16 +1,19 @@
 {extends file='layout.tpl'}
 {block name='head'}
   <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/dashboard.css">
+  <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/chart-themes.css">
+  <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/apex-report.css">
+  <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/report-charts.css">
 {/block}
 {block name='content'}
 <div class="ap" id="ap-dashboard" data-api="{$base_path|escape}/api/index.php/export" data-view="{$dashboard_view|escape}" data-user-id="{$user.id|escape}" data-feeder="{$feeder_config|escape}">
-  {include file='export/tabs.tpl'}
-  <nav class="ap-view-tabs ap-dashboard-views" aria-label="Dashboard reports">
+  <nav class="ap-view-tabs" aria-label="Finance views">
     <a href="{$base_path|escape}/export/index.php" data-dashboard-view="overview" {if $dashboard_view === 'overview'}aria-current="page"{/if}>Chart.js overview</a>
     <a href="{$base_path|escape}/export/index.php?view=studio" data-dashboard-view="studio" {if $dashboard_view === 'studio'}aria-current="page"{/if}>ECharts studio</a>
   </nav>
   <header class="ap-heading ap-row">
-    <div><p class="ap-eyebrow">{if $dashboard_view === 'studio'}Detailed reports{else}Finance overview{/if}</p><h1>{if $dashboard_view === 'studio'}ECharts studio{else}Welcome, {$user.display_name|escape}{/if}</h1>
+    <div><p class="ap-eyebrow">Finance overview</p><h1 class="ap-standard-title">Welcome, {$user.display_name|escape}</h1>
+      <h1 class="ap-prototype-only">Invoice &amp; Expense Report</h1>
       <p class="ap-message" id="ap-message" role="status">Loading bills…</p>
     </div>
     <div class="ap-actions">
@@ -26,6 +29,12 @@
   </header>
 
   <form class="ap-panel ap-filters" id="ap-filters" aria-label="Report filters">
+    <div class="ap-quick-views ap-prototype-only" aria-label="Quick status views">
+      <span>Quick views</span>
+      <button type="button" data-quick-status="">All documents</button>
+      <button type="button" data-quick-status="PENDING_APPROVAL">Pending approval</button>
+      <button type="button" data-quick-status="REJECTED">Rejected</button>
+    </div>
     <div class="ap-fields">
       <label>From date<input type="date" name="from" min="0001-01-01" max="9999-12-30"></label>
       <label>To date<input type="date" name="to" min="0001-01-01" max="9999-12-30"></label>
@@ -78,12 +87,13 @@
           <select id="ap-approval-mode"><option value="count">Bill count</option><option value="value">Bill value</option></select>
         </div>
         <p id="ap-workflow-help" role="status">Select a status to see its bills.</p>
+        <p class="ap-status-scope">The chart shows all matching statuses. Your selection filters the bill list.</p>
         <label class="ap-workflow-currency" id="ap-workflow-currency-field" for="ap-workflow-currency" hidden>Currency for bill value
           <select id="ap-workflow-currency" aria-describedby="ap-workflow-help"><option value="all">Choose a currency</option></select>
         </label>
         <div class="ap-plot"></div><p class="ap-chart-note" role="status"></p><div class="ap-chart-options"></div>
       </article>
-      <article class="ap-panel ap-chart-card" data-widget="vendor" {if $dashboard_view === 'overview'}hidden{/if}>
+      <article class="ap-panel ap-chart-card" data-widget="vendor">
         <div class="ap-row"><h3>Vendor comparison</h3>
           <button type="button" class="ap-chart-back" data-chart-back disabled aria-label="Back in Vendor comparison chart">Back</button>
           <label class="ap-sr" for="ap-vendor-sort">Sort top vendors</label>
@@ -92,7 +102,7 @@
         <p id="ap-vendor-description">Top 12 vendors by bill count. Select a vendor to filter.</p>
         <div class="ap-plot"></div><p class="ap-chart-note" role="status"></p><div class="ap-chart-options"></div>
       </article>
-      <article class="ap-panel ap-chart-card" data-widget="currency" {if $dashboard_view === 'overview'}hidden{/if}>
+      <article class="ap-panel ap-chart-card" data-widget="currency">
         <div class="ap-row"><h3>Currency mix</h3><button type="button" class="ap-chart-back" data-chart-back disabled aria-label="Back in Currency mix chart">Back</button></div><p>Bill count and amount in transaction currency</p>
         <div class="ap-plot"></div><div class="ap-currency-values" id="ap-currency-values"></div>
         <p class="ap-chart-note" role="status"></p><div class="ap-chart-options"></div>
@@ -100,7 +110,7 @@
     </div>
   </section>
 
-  <section class="ap-insights" aria-label="Workflow insights" {if $dashboard_view === 'overview'}hidden{/if}>
+  <section class="ap-insights" aria-label="Workflow insights">
     <article class="ap-panel">
       <h2>What needs a closer look</h2><p>Suggested next actions from the current queues</p>
       <div id="ap-attention"></div>
@@ -118,7 +128,19 @@
         <button type="button" class="ap-primary" id="ap-csv" disabled>Export filtered CSV</button>
       </div>
     </div>
-    <p id="ap-result-count"></p>
+    <form class="ap-bill-filters ap-fields" id="ap-bill-filters" aria-label="Recent bill filters" aria-describedby="ap-bill-filter-help">
+      <label>Search bills or vendors<input type="search" name="q" maxlength="100" placeholder="Bill number or vendor"></label>
+      <label>Vendor<select name="vendor"><option value="">Use dashboard vendor</option></select></label>
+      <label>Bill status<select name="status"><option value="">Use dashboard status</option>
+        {foreach $invoice_statuses as $value => $label}<option value="{$value|escape}">{$label|escape}</option>{/foreach}
+      </select></label>
+      <div class="ap-actions">
+        <button type="submit" class="ap-primary">Apply filters</button>
+        <button type="button" id="ap-bill-filter-clear">Clear list filters</button>
+      </div>
+      <p id="ap-bill-filter-help">These filters apply to this list and its CSV. Blank fields use the dashboard filters.</p>
+    </form>
+    <p id="ap-result-count" role="status"></p>
     <p class="ap-mobile-hint">Scroll the table horizontally to see every column.</p>
     <div class="ap-table-scroll" tabindex="0" role="region" aria-label="Bill results">
       <table><thead><tr>

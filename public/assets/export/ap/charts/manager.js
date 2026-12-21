@@ -74,13 +74,26 @@ export function createChartManager(widgets, selector, status, filter, switched, 
     layer?.element?.remove();
   }
 
+  function modelFor(snapshot, kind) {
+    if (kind === "approval" && snapshot.models.workflowOverview) {
+      return snapshot.models.workflowOverview;
+    }
+    return snapshot.models[kind];
+  }
+
+  function renderFilterOptions(snapshot) {
+    slots.forEach(slot => filterOptions(slot.options, modelFor(snapshot, slot.kind), changes => {
+      if (report === snapshot) filter(changes, slot.kind);
+    }));
+  }
+
   async function replace(engine, snapshot) {
     const select = (changes, kind) => {
       if (report === snapshot && rendered === snapshot && active === engine) filter(changes, kind);
     };
     const version = selection;
     const staged = await Promise.allSettled(slots.map(async slot => {
-      const model = snapshot.models[slot.kind];
+      const model = modelFor(snapshot, slot.kind);
       if (!model.rows.length) return { note: model.emptyMessage || "No data to chart for this selection." };
       const element = document.createElement("div");
       element.className = "ap-chart-layer ap-chart-staging";
@@ -118,6 +131,7 @@ export function createChartManager(widgets, selector, status, filter, switched, 
     const changedEngine = engine !== active;
     active = engine;
     rendered = snapshot;
+    if (changedEngine) configuration.onRenderEngine?.(engine.key);
     if (changedEngine && engine.notify) switched(engine.label, engine.key);
   }
 
@@ -186,10 +200,7 @@ export function createChartManager(widgets, selector, status, filter, switched, 
     },
     update(models, trendLimited) {
       report = { models, trendLimited };
-      const snapshot = report;
-      slots.forEach(slot => filterOptions(slot.options, models[slot.kind], changes => {
-        if (report === snapshot) filter(changes, slot.kind);
-      }));
+      renderFilterOptions(report);
       syncBackButtons();
       draw();
     },

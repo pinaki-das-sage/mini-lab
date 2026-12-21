@@ -23,11 +23,21 @@ function apDashboard($db, array $filters, bool $useDefaultCurrency): array
         COUNT(CASE WHEN ' . AP_RETRY . ' THEN 1 END) AS RETRY_COUNT' . $scope, $binds);
     $statuses = $db->select('SELECT i.STATUS, COUNT(*) AS INVOICE_COUNT, ' . $value . ' AS TOTAL_VALUE'
         . $scope . ' GROUP BY i.STATUS ORDER BY i.STATUS', $binds);
-    $workflow = $db->select("SELECT WORKFLOW, COUNT(*) AS INVOICE_COUNT, "
+    $loadWorkflow = static function (string $workflowScope, array $workflowBinds) use ($db, $value): array {
+        return $db->select("SELECT WORKFLOW, COUNT(*) AS INVOICE_COUNT, "
         . ($value === 'NULL' ? 'NULL' : 'SUM(TOTAL_AMOUNT)') . " AS TOTAL_VALUE FROM (
             SELECT CASE WHEN " . AP_READY . " THEN 'READY' WHEN " . AP_VENDOR_SETUP . " THEN 'VENDOR_SETUP'
-                ELSE i.STATUS END AS WORKFLOW, i.TOTAL_AMOUNT" . $scope . '
-        ) GROUP BY WORKFLOW ORDER BY INVOICE_COUNT DESC, WORKFLOW', $binds);
+                ELSE i.STATUS END AS WORKFLOW, i.TOTAL_AMOUNT" . $workflowScope . '
+        ) GROUP BY WORKFLOW ORDER BY INVOICE_COUNT DESC, WORKFLOW', $workflowBinds);
+    };
+    $workflow = $loadWorkflow($scope, $binds);
+    $workflowOptions = $workflow;
+    if ($filters['status'] !== '' || $filters['flag'] !== '' || $filters['stage'] !== '') {
+        // Status selection replaces these workflow filters. Keep the other report filters.
+        $optionFilters = array_replace($filters, ['status' => '', 'flag' => '', 'stage' => '']);
+        [$optionScope, $optionBinds] = apInvoiceScope($optionFilters, $approvalTime);
+        $workflowOptions = $loadWorkflow($optionScope, $optionBinds);
+    }
     $currencyMix = $db->select('SELECT TRIM(i.CURRENCY_CODE) AS CODE, COUNT(*) AS INVOICE_COUNT,
         SUM(i.TOTAL_AMOUNT) AS TOTAL_VALUE' . $scope . ' GROUP BY i.CURRENCY_CODE ORDER BY INVOICE_COUNT DESC, CODE', $binds);
     $bucket = ['day' => 'DD', 'week' => 'IW', 'month' => 'MM'][$filters['group']];
@@ -84,7 +94,7 @@ function apDashboard($db, array $filters, bool $useDefaultCurrency): array
     [$sql, $listBinds] = apInvoiceListSql($filters, $page, $approvalTime);
     return [
         'currency' => $filters['currency'], 'summary' => $summary, 'statuses' => $statuses,
-        'workflow' => $workflow, 'currencyMix' => $currencyMix, 'cycle' => $cycle,
+        'workflow' => $workflow, 'workflowOptions' => $workflowOptions, 'currencyMix' => $currencyMix, 'cycle' => $cycle,
         'trend' => $trend, 'trendLimited' => $trendLimited, 'vendors' => $vendors, 'accounts' => array_slice($groups, 0, 12),
         'invoices' => $db->select($sql, $listBinds), 'page' => $page, 'pages' => $pages,
         'options' => [
