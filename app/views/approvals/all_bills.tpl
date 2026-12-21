@@ -10,11 +10,11 @@ Purpose: Bill approvals, All bills section: every bill, shared by all employees,
 {include file='approvals/flash.tpl'}
 <div class="card">
   {include file='approvals/bills_filters.tpl' search_hint='Invoice, vendor, status or date'}
-  <div class="view-toggle" role="group" aria-label="Bill layout" data-bill-view-toggle>
-    <button type="button" class="view-toggle__button view-toggle__button--active" data-bill-view="cards" aria-pressed="true">Cards</button>
-    <button type="button" class="view-toggle__button" data-bill-view="list" aria-pressed="false">List</button>
+  <div class="view-toggle" role="group" aria-label="Bill layout" data-bill-view-toggle data-bill-view-default="list">
+    <button type="button" class="view-toggle__button" data-bill-view="cards" aria-pressed="false">Cards</button>
+    <button type="button" class="view-toggle__button view-toggle__button--active" data-bill-view="list" aria-pressed="true">List</button>
   </div>
-  <div class="bill-cards" data-bill-view-panel="cards">
+  <div class="bill-cards" data-bill-view-panel="cards" hidden>
     {foreach $invoices as $invoice}
       <article class="bill-card bill-card--{$invoice.status|lower|escape}">
         <header class="bill-card__header">
@@ -52,7 +52,7 @@ Purpose: Bill approvals, All bills section: every bill, shared by all employees,
       <p class="hint">No bills found.</p>
     {/foreach}
   </div>
-  <div class="table-wrap" data-bill-view-panel="list" hidden>
+  <div class="table-wrap" data-bill-view-panel="list">
     <table class="bill-table">
       <thead>
         <tr><th>Invoice</th><th>Vendor</th><th>Invoice date</th><th>Total</th><th>Status</th><th>Submitted by</th><th>GL account</th><th>Actions</th></tr>

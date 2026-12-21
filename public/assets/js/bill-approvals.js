@@ -10,12 +10,16 @@ document.querySelectorAll('select[data-autosubmit]').forEach((select) => {
     select.addEventListener('change', () => select.form.submit());
 });
 
-if (document.querySelector('[data-bill-view-toggle]')) {
+const viewToggle = document.querySelector('[data-bill-view-toggle]');
+if (viewToggle) {
+    const defaultView = viewToggle.dataset.billViewDefault === 'list' ? 'list' : 'cards';
+
     const readView = () => {
         try {
-            return localStorage.getItem('billApprovals.view') === 'list' ? 'list' : 'cards';
+            const stored = localStorage.getItem('billApprovals.view');
+            return stored === 'list' || stored === 'cards' ? stored : defaultView;
         } catch {
-            return 'cards';
+            return defaultView;
         }
     };
 
