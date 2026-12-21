@@ -34,6 +34,7 @@ final class ApprovalInvoiceReader
 
     /**
      * Every bill, newest update first; bills are shared, so there is no owner filter.
+     * A submitted bill (Submitted or Partially approved) with no required approval levels is not listed.
      *
      * @return list<array<string, mixed>>
      */
@@ -47,6 +48,7 @@ final class ApprovalInvoiceReader
             . 'FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID '
             . 'LEFT JOIN (SELECT INVOICE_ID, MAX(APPROVAL_LOG_ID) AS LOG_ID FROM APPROVAL_LOGS WHERE ACTION_TYPE = \'SUBMITTED\' GROUP BY INVOICE_ID) ls ON ls.INVOICE_ID = i.INVOICE_ID '
             . 'LEFT JOIN APPROVAL_LOGS sl ON sl.APPROVAL_LOG_ID = ls.LOG_ID '
+            . 'WHERE NOT (i.STATUS IN (\'PENDING_APPROVAL\', \'PARTIALLY_APPROVED\') AND i.REQUIRED_APPROVAL_LEVELS IS NULL) '
             . 'ORDER BY i.UPDATED_AT DESC, i.INVOICE_ID DESC'
         );
 
@@ -67,7 +69,7 @@ final class ApprovalInvoiceReader
 
     /**
      * Bills past the Extracted stage, with who submitted them and who decided each level of the latest submission.
-     * Seed bills that were never submitted through the app appear with empty submission and approver columns.
+     * A submitted bill with no required approval levels is not listed.
      *
      * @return list<array<string, mixed>>
      */
@@ -89,7 +91,7 @@ final class ApprovalInvoiceReader
             . 'LEFT JOIN APPROVAL_LOGS a2 ON a2.APPROVAL_LOG_ID = la2.LOG_ID '
             . 'LEFT JOIN (SELECT INVOICE_ID, MAX(APPROVAL_LOG_ID) AS LOG_ID FROM APPROVAL_LOGS WHERE ACTION_TYPE = \'REJECTED\' GROUP BY INVOICE_ID) lrj ON lrj.INVOICE_ID = i.INVOICE_ID '
             . 'LEFT JOIN APPROVAL_LOGS rj ON rj.APPROVAL_LOG_ID = lrj.LOG_ID '
-            . 'WHERE i.STATUS IN (\'PENDING_APPROVAL\', \'PARTIALLY_APPROVED\') '
+            . 'WHERE i.STATUS IN (\'PENDING_APPROVAL\', \'PARTIALLY_APPROVED\') AND i.REQUIRED_APPROVAL_LEVELS IS NOT NULL '
             . 'ORDER BY i.UPDATED_AT DESC, i.INVOICE_ID DESC'
         );
 

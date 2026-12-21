@@ -11,7 +11,7 @@ final class ApprovalQueueReader
 {
     /** Fixed SQL per level; the level number never reaches the SQL text. */
     private const WAITING = [
-        1 => "i.STATUS = 'PENDING_APPROVAL' AND i.CURRENT_APPROVAL_LEVEL = 0",
+        1 => "i.STATUS = 'PENDING_APPROVAL' AND i.CURRENT_APPROVAL_LEVEL = 0 AND i.REQUIRED_APPROVAL_LEVELS IS NOT NULL",
         2 => "i.STATUS = 'PARTIALLY_APPROVED' AND i.CURRENT_APPROVAL_LEVEL = 1 AND i.REQUIRED_APPROVAL_LEVELS = 2",
     ];
 
@@ -21,7 +21,8 @@ final class ApprovalQueueReader
     }
 
     /**
-     * Invoices waiting at the level, longest waiting first. Every bill is listed, whoever uploaded or submitted it.
+     * Invoices waiting at the level, longest waiting first. Every submitted bill is listed, whoever uploaded or submitted it.
+     * A bill with no required approval levels (never submitted through the app) is not listed.
      * The line summary counts the invoice's INVOICE_ITEMS rows; an invoice with no lines shows a line count of 0.
      * For level 2 each row also shows who approved it at level 1 and when.
      *

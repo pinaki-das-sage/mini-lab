@@ -124,6 +124,11 @@ checkApproval(isset($rows[7], $rows[8], $rows[9], $rows[10]) && $rows[7]['submit
     && $rows[7]['total_amount'] === '300.00' && $rows[7]['required_levels'] === 1 && $rows[7]['line_count'] === 2,
     'The queue must show the submitter from the log, the totals and the line summary, and include bills nobody submitted.');
 
+// 8b. A bill with no required approval levels is not shown in the queue, even when its status is PENDING_APPROVAL.
+$db->addInvoice(70, 300.00, $bob);
+$db->execute('UPDATE INVOICES SET REQUIRED_APPROVAL_LEVELS = NULL WHERE INVOICE_ID = 70');
+checkApproval(!in_array(70, array_column($queue->listForLevel(1), 'id'), true), 'A bill with no required approval levels must not be in the level 1 queue.');
+
 // 9. Bulk approve runs one transaction per invoice and reports each result.
 submitted($db, $submitter, 11, 120.00, $bob);
 submitted($db, $submitter, 12, 120.00, $bob, [null]);

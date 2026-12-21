@@ -63,7 +63,8 @@ final class ApprovalService
     }
 
     /**
-     * Invoices waiting for a decision at the given level (1 or 2), oldest first. Every bill is listed, whoever submitted it.
+     * Invoices waiting for a decision at the given level (1 or 2), oldest first. Every submitted bill is listed, whoever submitted it.
+     * A bill with no required approval levels (never submitted through the app) is not listed.
      */
     public function queue(array $user, int $level): array
     {
@@ -72,7 +73,7 @@ final class ApprovalService
             throw new ApprovalForbiddenException('You do not have access to the level ' . $level . ' approval queue.');
         }
         $waiting = $level === 1
-            ? "i.STATUS = 'PENDING_APPROVAL' AND i.CURRENT_APPROVAL_LEVEL = 0"
+            ? "i.STATUS = 'PENDING_APPROVAL' AND i.CURRENT_APPROVAL_LEVEL = 0 AND i.REQUIRED_APPROVAL_LEVELS IS NOT NULL"
             : "i.STATUS = 'PARTIALLY_APPROVED' AND i.CURRENT_APPROVAL_LEVEL = 1 AND i.REQUIRED_APPROVAL_LEVELS = 2";
 
         $invoices = $this->db->select(
