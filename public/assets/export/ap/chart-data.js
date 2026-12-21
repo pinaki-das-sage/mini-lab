@@ -63,6 +63,8 @@ export function buildChartData(data, state) {
   }
   const trend = {
     kind: "trend", limited,
+    billCount: data.summary.INVOICE_COUNT,
+    period: state.from && state.to ? state.from + " to " + state.to : state.from || state.to ? (state.from ? "From " + state.from : "Through " + state.to) : "All dates",
     rows: periods.map(start => ({ label: periodLabel(start, state.group), filter: {
       from: state.from && state.from > start ? state.from : start,
       to: state.to && state.to < periodEnd(start, state.group) ? state.to : periodEnd(start, state.group),
@@ -91,7 +93,7 @@ export function buildChartData(data, state) {
       Number(state.approvalMode === "count" ? row.INVOICE_COUNT : row.TOTAL_VALUE)]);
     const total = groups.reduce((sum, [, value]) => sum + value, 0);
     return {
-      kind: "approval", emptyMessage: needsCurrency ? "Choose a currency to show bill value." : "", format: state.approvalMode === "count" ? number : format,
+      kind: "approval", measureLabel: state.approvalMode === "count" ? "Total bills" : "Total bill value", emptyMessage: needsCurrency ? "Choose a currency to show bill value." : "", format: state.approvalMode === "count" ? number : format,
       rows: groups.filter(([, value]) => value > 0).map(([key, value]) => ({
         label: statusLabels[key] ?? key, value, color: statusColors[key],
         filter: key === "READY" ? { flag: "ready", status: "" }
@@ -112,7 +114,7 @@ export function buildChartData(data, state) {
   return {
     trend, vendor, currency,
     approval: workflowModel(data.workflow),
-    apexApproval: workflowModel(data.workflowOptions ?? data.workflow),
+    workflowOverview: workflowModel(data.workflowOptions ?? data.workflow),
   };
 }
 

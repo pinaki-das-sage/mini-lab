@@ -56,11 +56,11 @@ assert.equal(requested[0], "https://example.test/mini/api/index.php/export/dashb
 assert.equal(requested[1].signal, controller.signal);
 assert.equal(requested[1].credentials, "same-origin");
 let chartConfig;
-globalThis.document = { createElement: () => ({ remove() {} }) };
+globalThis.document = { createElement: () => ({ remove() {}, append() {}, setAttribute() {}, style: {} }) };
 globalThis.Chart = class { constructor(canvas, options) { chartConfig = options; } destroy() {} resize() {} };
 const { renderChart } = await import("../../../public/assets/export/ap/charts/chartjs.js");
 let clicked;
-renderChart({ append() {} }, model, filter => { clicked = filter; });
+renderChart({ append() {}, classList: { add() {} } }, model, filter => { clicked = filter; });
 chartConfig.options.onClick({}, [{ index: 2, datasetIndex: 1 }]);
 assert.deepEqual(clicked, { from: "2026-12-01", to: "2026-12-31", stage: "approved" });
 // Exercise the real chart-manager state machine with only its external renderer/loading mocked.

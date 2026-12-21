@@ -12,6 +12,8 @@ import { createToast } from "./toast.js";
 const dashboard = document.querySelector("#ap-dashboard");
 const get = id => dashboard.querySelector("#ap-" + id);
 const form = get("filters");
+const billForm = get("bill-filters");
+let billFilters = { q: "", vendor: "", status: "" };
 const chips = get("chips");
 const engine = get("engine");
 const rows = get("rows");
@@ -24,6 +26,7 @@ const defaultEngine = config.charts.default;
 const state = readReportState(location.search, defaultEngine, config.charts.engines);
 const notify = createToast(get("toast"), get("toast-text"), get("toast-announcement"), get("toast-close"));
 addWorkflowQueues(form.elements.status);
+addWorkflowQueues(billForm.elements.status);
 const feeder = createDataFeeder(config);
 let result;
 let loadedKey;
@@ -82,9 +85,18 @@ function showTable(data, total = Number(data.summary?.INVOICE_COUNT ?? data.tota
   previous.disabled = data.page <= 1;
   next.disabled = data.page >= data.pages;
   csv.disabled = total === 0;
+  csv.dataset.hasRows = String(total > 0);
 }
 function showResults(data) {
   updateOptions(form, data.options, state);
+  const vendor = billForm.elements.vendor;
+  const selectedVendor = vendor.value;
+  const vendorOptions = [...form.elements.vendor.options].slice(1).map(option => option.cloneNode(true));
+  if (selectedVendor && !vendorOptions.some(option => option.value === selectedVendor)) {
+    vendorOptions.push(new Option(vendor.selectedOptions[0].textContent, selectedVendor));
+  }
+  vendor.replaceChildren(new Option("Use dashboard vendor", ""), ...vendorOptions);
+  vendor.value = selectedVendor;
   const currencyOptions = [new Option("Choose a currency", "all"), ...data.options.currencies.map(code => new Option(code, code))];
   if (state.currency !== "all" && !currencyOptions.some(option => option.value === state.currency)) currencyOptions.push(new Option(state.currency, state.currency));
   workflowCurrency.replaceChildren(...currencyOptions);
@@ -92,7 +104,6 @@ function showResults(data) {
   syncFilters(form, chips, state, changeFilters);
   renderKpis(get("kpis"), data, state, filterBills);
   renderInsights(get("attention"), get("cycle"), data, filterBills);
-  showTable(data);
   get("currency-values").replaceChildren(...data.currencyMix.map(row =>
     button(row.CODE + " \u00b7 " + money(row.TOTAL_VALUE, row.CODE), () => changeFilters({ currency: row.CODE }))));
   const total = Number(data.summary.INVOICE_COUNT);
@@ -104,8 +115,20 @@ function showResults(data) {
   get("vendor-description").textContent = state.vendorSort === "value" ? "Top 12 vendors by invoice value. Select a vendor to filter."
     : state.vendorSort === "name" ? "First 12 matching vendors alphabetically. Select a vendor to filter."
     : "Top 12 vendors by bill count. Select a vendor to filter.";
-  showCharts();
 }
+function billQuery(params) {
+  const query = new URLSearchParams(params);
+  if (billFilters.q) query.set("q", billFilters.q);
+  if (billFilters.vendor) query.set("vendor", billFilters.vendor);
+  if (billFilters.status) {
+    const { status, flag } = readFilter({ name: "status", value: billFilters.status });
+    ["status", "flag", "stage"].forEach(key => query.delete(key));
+    if (flag) query.set("flag", flag);
+    else query.set("status", status);
+  }
+  return query;
+}
+
 async function load(notice = "", tableOnly = false) {
   clearTimeout(pendingSearch);
   pendingSearch = undefined;
@@ -117,12 +140,14 @@ async function load(notice = "", tableOnly = false) {
   if (!partial) { result = null; loadedKey = null; }
   downloadParams = null;
   const params = queryParams(state);
+  const tableParams = billQuery(params);
+  const hasBillFilters = Object.values(billFilters).some(Boolean);
   csv.disabled = previous.disabled = next.disabled = true;
   get("result-count").textContent = "";
   get("page").textContent = "";
   get("invoices").setAttribute("aria-busy", "true");
-  setMessage(partial ? "Loading bill page\u2026" : "Loading bills\u2026");
   if (!partial) {
+    setMessage("Loading bills\u2026");
     chartManager.pending();
     renderKpis(get("kpis"), null, state, filterBills);
     renderInsights(get("attention"), get("cycle"), null, filterBills);
@@ -131,34 +156,36 @@ async function load(notice = "", tableOnly = false) {
   tableMessage(rows, "Loading bills\u2026");
   try {
     const loader = await feeder;
-    const data = await (partial ? loader.loadInvoices(params, signal) : loader.loadReport(params, signal));
+    if (!partial) {
+      const data = await loader.loadReport(params, signal);
+      if (signal.aborted) return;
+      showResults(data);
+      result = data;
+      loadedKey = reportKey(state);
+      showCharts();
+    }
+    const data = partial || hasBillFilters ? await loader.loadInvoices(tableParams, signal) : result;
     if (signal.aborted) return;
-    if (partial && Number(result.summary.INVOICE_COUNT) !== Number(data.total)) {
+    if (partial && !hasBillFilters && Number(result.summary.INVOICE_COUNT) !== Number(data.total)) {
       // The underlying population changed. Refresh the aggregates as well.
       load(notice);
       return;
     }
-    downloadParams = new URLSearchParams(params);
+    downloadParams = tableParams;
     ["page", "group", "vendor_order"].forEach(key => downloadParams.delete(key));
     state.page = data.page;
-    if (partial) {
-      result = { ...result, invoices: data.invoices, page: data.page, pages: data.pages };
-      showTable(data);
-      setMessage("Page " + number(data.page) + " of " + number(data.pages) + " \u00b7 " + number(data.total) + " matching bills");
-    } else {
-      result = data;
-      loadedKey = reportKey(state);
-      showResults(data);
-    }
+    showTable(data);
     remember(true);
     notify(notice);
   } catch (error) {
     if (signal.aborted) return;
     downloadParams = null;
     csv.disabled = previous.disabled = next.disabled = true;
-    setMessage(error.message, true);
+    if (!result) {
+      setMessage(error.message, true);
+      chartManager.unavailable();
+    }
     tableMessage(rows, "Bill data could not be loaded. Check your filters or use Refresh.");
-    if (!partial) { result = null; loadedKey = null; chartManager.unavailable(); }
   } finally {
     if (!signal.aborted) get("invoices").setAttribute("aria-busy", "false");
   }
@@ -174,8 +201,12 @@ function changeFilters(changes, notice = "") {
   syncSort();
   remember();
   const feedback = notice || describeFilterChange(form, state, changed);
-  if (changed.length || (hadPendingSearch && !result)) load(feedback, changed.length > 0 && changed.every(key => ["sort", "direction"].includes(key)));
-  else { if (hadPendingSearch) csv.disabled = !Number(result?.summary.INVOICE_COUNT); notify(notice); }
+  if (changed.length || (hadPendingSearch && !downloadParams)) {
+    load(feedback, changed.every(key => key === "sort" || key === "direction"));
+  } else {
+    if (hadPendingSearch) csv.disabled = csv.dataset.hasRows !== "true";
+    notify(notice);
+  }
 }
 function syncPeriod() {
   period.value = !state.from && !state.to ? "" : ["30", "90", "quarter"].find(key => {
@@ -256,6 +287,22 @@ measure.addEventListener("change", event => {
   notify("Workflow status shown by " + event.target.selectedOptions[0].textContent.toLowerCase());
 });
 workflowCurrency.addEventListener("change", event => changeFilters({ currency: event.target.value }));
+billForm.addEventListener("submit", event => {
+  event.preventDefault();
+  billFilters = {
+    q: billForm.elements.q.value.trim(),
+    vendor: billForm.elements.vendor.value,
+    status: billForm.elements.status.value,
+  };
+  state.page = 1;
+  if (form.elements.q.value.trim() !== state.q) changeFilters({});
+  else load("", true);
+});
+get("bill-filter-clear").addEventListener("click", () => {
+  billForm.reset();
+  billForm.requestSubmit();
+});
+
 function movePage(delta) {
   if (pendingSearch !== undefined || form.elements.q.value.trim() !== state.q) { changeFilters({ q: form.elements.q.value.trim() }); return; }
   state.page += delta; remember(); load("", true);
