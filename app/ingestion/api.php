@@ -168,6 +168,11 @@ function intelliFlowIngestionApi(string $path): void
                 ]))
                 : ingestionReply(405, ['error' => 'Method not allowed.']);
         }
+        if (preg_match('#^invoices/([1-9][0-9]{0,11})/submit$#D', $path, $match)) {
+            $method === 'POST'
+                ? ingestionReply(200, $review->submit((int) $match[1], $user))
+                : ingestionReply(405, ['error' => 'Method not allowed.']);
+        }
         if (preg_match('#^workspace/invoices/([1-9][0-9]{0,11})$#D', $path, $match)) {
             $method === 'GET'
                 ? ingestionReply(200, ['invoice' => $service->invoiceRecord((int) $match[1], $user)])
@@ -222,6 +227,8 @@ function intelliFlowIngestionApi(string $path): void
         ingestionReply(422, ['error' => $exception->getMessage(), 'problems' => $exception->problems]);
     } catch (IngestionValidationException $exception) {
         ingestionReply(422, ['error' => $exception->getMessage()]);
+    } catch (InvoiceSubmissionConflictException $exception) {
+        ingestionReply(409, ['error' => $exception->getMessage()]);
     } catch (IngestionForbiddenException $exception) {
         ingestionReply(403, ['error' => $exception->getMessage()]);
     } catch (IngestionNotFoundException $exception) {

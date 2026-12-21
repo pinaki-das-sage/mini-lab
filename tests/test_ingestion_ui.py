@@ -7,6 +7,7 @@ SQLite stand-in for Oracle and Playwright for the browser.
 @author    Team 2 (Ingestion)
 @copyright 2026 Sage Intacct Corporation, All Rights Reserved
 """
+import json
 import os
 import sys
 from pathlib import Path
@@ -78,8 +79,126 @@ def ui_checks(base, temp):
         assert page.locator('#workspace-page-size option').evaluate_all('(options) => options.map((option) => option.value)') == ['10', '25', '50']
         assert page.locator('#workspace-page-size').evaluate("(element) => element.closest('.workspace-filters') !== null")
         assert page.locator('#workspace-status option').evaluate_all('(options) => options.map((option) => option.value)') == ['', 'UPLOADED', 'EXTRACTED', 'CONFIRMED', 'SUBMITTED', 'APPROVED', 'REJECTED', 'EXPORTED']
-        assert page.get_by_text('Submit Selected').count() == 0
+        assert page.locator('#workspace-submit-selected').inner_text() == 'Submit Selected (0)'
+        assert page.is_disabled('#workspace-submit-selected')
+        assert page.locator('#workspace-bulk-results').count() == 0
         assert page.query_selector('#file-input').get_attribute('multiple') is not None
+
+        # Bulk selection is limited to five; success updates rows while failures use the workspace notice.
+        bulk_page = page.context.new_page()
+        bulk_page.set_viewport_size({'width': 1280, 'height': 1000})
+        submitted = set()
+        changed = set()
+        submission_requests = []
+        workspace_requests = []
+        summary_requests = []
+
+        def fulfill_json(route, payload, status=200):
+            route.fulfill(status=status, content_type='application/json', body=json.dumps(payload))
+
+        def mock_workspace(route):
+            workspace_requests.append(route.request.url)
+            page_number = 2 if 'page=2' in route.request.url else 1
+            uploads = []
+            for index in range(6):
+                invoice_id = 31001 + index
+                status = 'APPROVED' if invoice_id in changed else ('PENDING_APPROVAL' if invoice_id in submitted else 'EXTRACTED')
+                label = 'Approved' if status == 'APPROVED' else ('Submitted' if status == 'PENDING_APPROVAL' else 'Confirmed')
+                uploads.append({
+                    'upload_id': 41001 + index,
+                    'invoice_id': invoice_id,
+                    'file_name': f'bulk-{index}.pdf',
+                    'vendor': 'Bulk Vendor',
+                    'uploaded_by': 'Admin',
+                    'status': 'CONFIRMED',
+                    'status_label': label,
+                    'can_submit': status == 'EXTRACTED',
+                    'reviewed': True,
+                    'uploaded_at': '2026-01-01 10:00:00',
+                    'invoice_number': f'BULK-{index}',
+                    'upload_status': 'CONFIRMED',
+                })
+            uploads.extend([
+                {**uploads[0], 'upload_id': 41007},
+                {**uploads[0], 'upload_id': 41008, 'invoice_id': 31999, 'file_name': 'ineligible.pdf', 'can_submit': False},
+            ])
+            fulfill_json(route, {
+                'uploads': uploads,
+                'pagination': {'page': page_number, 'page_size': 10, 'total': 12, 'total_pages': 2},
+            })
+
+        def mock_submission(route):
+            invoice_id = int(route.request.url.rstrip('/').split('/')[-2])
+            submission_requests.append(invoice_id)
+            if invoice_id == 31003:
+                changed.add(invoice_id)
+                fulfill_json(route, {'error': 'Invoice status changed.'}, status=409)
+            else:
+                submitted.add(invoice_id)
+                fulfill_json(route, {
+                    'invoice_id': invoice_id,
+                    'upload_id': 41000 + invoice_id - 31000,
+                    'status': 'PENDING_APPROVAL',
+                    'status_label': 'Submitted',
+                })
+
+        def mock_summary(route):
+            summary_requests.append(route.request.url)
+            fulfill_json(route, {'summary': {
+                'total_invoices': 8,
+                'needs_review': 0,
+                'submitted': len(submitted),
+            }})
+
+        bulk_page.route('**/ingestion/index.php/api/workspace*', mock_workspace)
+        bulk_page.route('**/ingestion/index.php/api/invoices/*/submit', mock_submission)
+        bulk_page.route('**/ingestion/index.php/api/summary', mock_summary)
+        bulk_page.goto(base + '/ingestion/index.php')
+        bulk_page.wait_for_function("document.querySelectorAll('#invoice-rows .workspace-row-select:not(:disabled)').length === 6")
+        bulk_page.locator('#select-page').check()
+        assert bulk_page.locator('#invoice-rows .workspace-row-select:checked').count() == 5
+        assert bulk_page.text_content('#workspace-selection-limit').find('maximum of 5') >= 0
+        bulk_page.locator('#invoice-rows .workspace-row-select').nth(5).check()
+        assert bulk_page.locator('#invoice-rows .workspace-row-select:checked').count() == 5
+        assert bulk_page.locator('#workspace-submit-selected').inner_text() == 'Submit Selected (5)'
+        assert bulk_page.locator('#invoice-rows .workspace-row-select').nth(6).is_disabled()
+        assert bulk_page.locator('#invoice-rows .workspace-row-select').nth(7).is_disabled()
+        bulk_page.once('dialog', lambda dialog: dialog.accept())
+        bulk_page.click('#workspace-submit-selected')
+        bulk_page.wait_for_function("document.getElementById('ingestion-message').textContent.includes('1 of 5 selected invoices could not be submitted.')")
+        assert len(submission_requests) == 5 and len(set(submission_requests)) == 5, submission_requests
+        assert 31006 not in submission_requests
+        assert bulk_page.locator('#workspace-bulk-results').count() == 0
+        assert 'Upload #41003' in bulk_page.text_content('#ingestion-message')
+        assert bulk_page.locator('#workspace-submit-selected').inner_text() == 'Submit Selected (0)'
+        assert bulk_page.is_disabled('#workspace-submit-selected')
+        assert bulk_page.locator('#invoice-rows .workspace-row-select:checked').count() == 0
+        assert len(workspace_requests) >= 2 and len(summary_requests) >= 2
+        bulk_page.locator('#invoice-rows .workspace-row-select').nth(5).check()
+        assert bulk_page.locator('#workspace-selection-count').inner_text() == '1 invoice selected'
+        with bulk_page.expect_response(lambda response: '/api/workspace' in response.url):
+            bulk_page.fill('#workspace-search', 'clear selection')
+        assert bulk_page.locator('#workspace-selection-count').inner_text() == '0 invoices selected'
+        bulk_page.locator('#invoice-rows .workspace-row-select').nth(5).check()
+        with bulk_page.expect_response(lambda response: '/api/workspace' in response.url):
+            bulk_page.select_option('#workspace-status', 'CONFIRMED')
+        assert bulk_page.locator('#workspace-selection-count').inner_text() == '0 invoices selected'
+        bulk_page.locator('#invoice-rows .workspace-row-select').nth(5).check()
+        with bulk_page.expect_response(lambda response: '/api/workspace' in response.url):
+            bulk_page.select_option('#workspace-page-size', '25')
+        assert bulk_page.locator('#workspace-selection-count').inner_text() == '0 invoices selected'
+        bulk_page.locator('#invoice-rows .workspace-row-select').nth(5).check()
+        with bulk_page.expect_response(lambda response: '/api/workspace' in response.url):
+            bulk_page.click('#workspace-next')
+        assert bulk_page.locator('#workspace-selection-count').inner_text() == '0 invoices selected'
+        bulk_page.locator('#invoice-rows .workspace-row-select').nth(5).check()
+        bulk_page.once('dialog', lambda dialog: dialog.accept())
+        bulk_page.click('#workspace-submit-selected')
+        bulk_page.wait_for_function("document.getElementById('summary-submitted').textContent === '5'")
+        assert bulk_page.is_hidden('#ingestion-message')
+        assert 'Submitted' in bulk_page.locator('#invoice-rows tr').nth(5).text_content()
+        assert bulk_page.locator('#workspace-bulk-results').count() == 0
+        bulk_page.close()
 
         # A file type that is not accepted stops the whole batch before anything is uploaded.
         page.click('#open-upload-modal')
@@ -128,12 +247,18 @@ def ui_checks(base, temp):
         page.click('#review-confirm')
         page.wait_for_function("document.getElementById('review-title').textContent.startsWith('Confirmed as invoice #')", timeout=15000)
         assert page.is_disabled('#review-form [name=invoice_number]') and page.is_hidden('#review-confirm'), 'A confirmed review is read-only.'
+        assert page.is_visible('#review-submit'), 'A confirmed invoice in EXTRACTED can be submitted.'
+        page.once('dialog', lambda dialog: dialog.accept())
+        page.click('#review-submit')
+        page.wait_for_function("document.getElementById('review-state').textContent === 'Submitted'")
+        page.wait_for_function("document.getElementById('summary-submitted').textContent === '1'")
+        assert page.is_hidden('#review-submit') and 'submitted for approval' in page.text_content('#review-submit-message').lower()
         page.click('#back-to-invoices')
         page.fill('#workspace-search', 'word.docx')
         page.wait_for_function("document.getElementById('invoice-rows').textContent.includes('word.docx')")
         assert page.locator('#invoice-rows tr').first.text_content().find('Reviewed') >= 0
         assert page.locator('#invoice-rows tr').first.locator('td').nth(1).text_content() != '—'
-        page.wait_for_function("document.getElementById('summary-total').textContent === '3' && document.getElementById('summary-needs-review').textContent === '2'")
+        page.wait_for_function("document.getElementById('summary-total').textContent === '3' && document.getElementById('summary-needs-review').textContent === '2' && document.getElementById('summary-submitted').textContent === '1'")
         if SCREENSHOTS:
             page.locator('#workspace-screen').screenshot(path=os.path.join(SCREENSHOTS, 'ui-workspace.png'))
 

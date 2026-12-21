@@ -45,7 +45,7 @@ def review_checks(base, temp):
     assert status == 200 and data['pagination']['total'] == 1, (status, data)
     assert data['uploads'][0]['invoice_id'] is None and data['uploads'][0]['upload_id'] == upload_id, data
     assert data['uploads'][0]['status'] == 'EXTRACTED' and data['uploads'][0]['status_label'] == 'Extracted'
-    assert data['uploads'][0]['reviewed'] is False, data
+    assert data['uploads'][0]['reviewed'] is False and data['uploads'][0]['can_submit'] is False, data
     status, data, _ = request(admin, api + '/workspace?search=REV-1&status=EXTRACTED')
     assert status == 200 and len(data['uploads']) == 1, (status, data)
     status, data, _ = request(admin, api + '/workspace?status=PENDING_APPROVAL')
@@ -80,7 +80,29 @@ def review_checks(base, temp):
     status, data, _ = request(admin, api + f'/workspace?search={upload_id}')
     assert status == 200 and len(data['uploads']) == 1 and data['uploads'][0]['invoice_id'] == 3000, (status, data)
     assert data['uploads'][0]['status'] == 'CONFIRMED' and data['uploads'][0]['status_label'] == 'Confirmed', data
-    assert data['uploads'][0]['reviewed'] is True, data
+    assert data['uploads'][0]['reviewed'] is True and data['uploads'][0]['can_submit'] is True, data
+    status, _, _ = request(anonymous, api + '/invoices/3000/submit', 'POST', {}, csrf=admin_csrf)
+    assert status == 401, status
+    status, data, _ = request(admin, api + '/invoices/3000/submit', 'POST', {})
+    assert status == 403 and 'CSRF' in data['error'], (status, data)
+    status, data, _ = request(admin, api + '/invoices/3000/submit', 'POST', {}, csrf=admin_csrf)
+    assert status == 200 and data == {
+        'invoice_id': 3000,
+        'upload_id': upload_id,
+        'status': 'PENDING_APPROVAL',
+        'status_label': 'Submitted',
+    }, (status, data)
+    status, data, _ = request(admin, f'{api}/uploads/{upload_id}')
+    assert status == 200 and data['upload']['status'] == 'CONFIRMED', (status, data)
+    status, data, _ = request(admin, api + '/summary')
+    assert status == 200 and data['summary']['submitted'] == 1, (status, data)
+    status, data, _ = request(admin, api + f'/workspace?search={upload_id}')
+    assert status == 200 and data['uploads'][0]['status_label'] == 'Submitted', (status, data)
+    assert data['uploads'][0]['can_submit'] is False, data
+    status, data, _ = request(admin, api + '/invoices/3000/submit', 'POST', {}, csrf=admin_csrf)
+    assert status == 409, (status, data)
+    status, data, _ = request(admin, api + '/invoices/999999/submit', 'POST', {}, csrf=admin_csrf)
+    assert status == 404, (status, data)
     for invoice_status, expected_label, filter_value in [
         ('PENDING_APPROVAL', 'Submitted', 'SUBMITTED'),
         ('APPROVED', 'Approved', 'APPROVED'),

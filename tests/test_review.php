@@ -220,9 +220,22 @@ $confirmed = $review->confirm($upload['id'], $uploader, $complete);
 $confirmedSummary = $uploads->summary($uploader);
 check($confirmedSummary === ['total_invoices' => 4, 'needs_review' => 3, 'submitted' => 0], 'Total counts upload records; confirmation keeps the upload in Total and removes it from Needs Review.');
 $invoice = $db->selectOne('SELECT * FROM INVOICES WHERE INVOICE_ID = :id', ['id' => $confirmed['invoice_id']]);
-check($confirmed['invoice_id'] === 3001 && $invoice['STATUS'] === 'EXTRACTED', 'Confirming creates an invoice in EXTRACTED, ready for Team 3\'s Submit for approval.');
-$db->execute("UPDATE INVOICES SET STATUS = 'PENDING_APPROVAL' WHERE INVOICE_ID = :id", ['id' => $confirmed['invoice_id']]);
+check($confirmed['invoice_id'] === 3001 && $invoice['STATUS'] === 'EXTRACTED', 'Confirming creates an invoice in EXTRACTED, ready for guarded submission.');
+check($review->get($upload['id'], $uploader)['can_submit'] === true, 'A confirmed invoice in EXTRACTED is eligible for submission.');
+$submission = $review->submit($confirmed['invoice_id'], $uploader);
+check($submission === [
+    'invoice_id' => 3001,
+    'upload_id' => $upload['id'],
+    'status' => 'PENDING_APPROVAL',
+    'status_label' => 'Submitted',
+], 'Submission returns the linked upload and the new invoice status.');
+check($db->selectOne('SELECT STATUS FROM INVOICES WHERE INVOICE_ID = :id', ['id' => $confirmed['invoice_id']])['STATUS'] === 'PENDING_APPROVAL', 'Submission transitions the linked invoice to PENDING_APPROVAL.');
+check($uploads->get($upload['id'], $uploader)['status'] === 'CONFIRMED', 'Submission leaves the upload status CONFIRMED.');
 check($uploads->summary($uploader) === ['total_invoices' => 4, 'needs_review' => 3, 'submitted' => 1], 'Only a linked invoice in PENDING_APPROVAL counts as submitted.');
+check($review->get($upload['id'], $uploader)['can_submit'] === false, 'A submitted invoice is no longer eligible for submission.');
+check(failure(fn () => $review->submit($confirmed['invoice_id'], $uploader))[0] === InvoiceSubmissionConflictException::class, 'Duplicate submission does not overwrite the current invoice status.');
+check(failure(fn () => $review->submit($confirmed['invoice_id'], $readOnly))[0] === IngestionForbiddenException::class, 'Submission requires the same invoices create permission as editing.');
+check(failure(fn () => $review->submit($confirmed['invoice_id'], $other))[0] === IngestionNotFoundException::class, 'A user cannot submit another user’s upload.');
 check((int) $invoice['VENDOR_ID'] === 1001 && $invoice['INVOICE_NUMBER'] === 'BRH-1' && $invoice['INVOICE_DATE'] === '2026-11-14' && $invoice['DUE_DATE'] === '2026-12-14', 'The invoice header holds the reviewed values.');
 check($invoice['VENDOR_LOCATION'] === 'Corrected location, Suite 2, Portland, OR 97201', 'The confirmed invoice stores the reviewer-corrected location.');
 check((float) $invoice['TOTAL_AMOUNT'] === 118.0 && (float) $invoice['TAX_AMOUNT'] === 18.0 && $invoice['CURRENCY_CODE'] === 'INR', 'Amounts and currency are stored.');

@@ -270,7 +270,7 @@ SQL;
         $rowParams = [];
         $rowsSql = $this->workspaceCte($user, $rowParams, 'rows');
         $rowsSql .= ' SELECT w.INVOICE_ID, w.UPLOAD_ID, w.FILE_NAME, w.VENDOR_NAME, w.UPLOADED_BY_NAME, '
-            . 'w.STATUS, w.STATUS_LABEL, w.REVIEWED, w.UPLOADED_AT, w.INVOICE_NUMBER, w.UPLOAD_STATUS '
+            . 'w.STATUS, w.STATUS_LABEL, w.CAN_SUBMIT, w.REVIEWED, w.UPLOADED_AT, w.INVOICE_NUMBER, w.UPLOAD_STATUS '
             . 'FROM workspace_rows w' . $this->workspaceWhere($filters, $rowParams, 'rows')
             . ' ORDER BY w.UPLOADED_AT DESC, w.SORT_ID DESC'
             . ' OFFSET ' . (($page - 1) * $pageSize) . ' ROWS FETCH NEXT ' . $pageSize . ' ROWS ONLY';
@@ -285,6 +285,7 @@ SQL;
                 'uploaded_by' => $row['UPLOADED_BY_NAME'],
                 'status' => $row['STATUS'],
                 'status_label' => $row['STATUS_LABEL'],
+                'can_submit' => intelliFlowCan($user, 'invoices', 'create') && (int) $row['CAN_SUBMIT'] === 1,
                 'reviewed' => $row['REVIEWED'] === null ? null : (int) $row['REVIEWED'] === 1,
                 'uploaded_at' => $row['UPLOADED_AT'],
                 'invoice_number' => $row['INVOICE_NUMBER'],
@@ -363,6 +364,12 @@ WITH workspace_rows AS (
                WHEN u.STATUS = 'CONFIRMED' AND linked_invoice.STATUS = 'EXTRACTED' THEN 'Confirmed'
                ELSE 'Status unavailable'
            END AS STATUS_LABEL,
+           CASE
+               WHEN u.STATUS = 'CONFIRMED'
+                AND u.INVOICE_ID IS NOT NULL
+                AND linked_invoice.STATUS = 'EXTRACTED' THEN 1
+               ELSE 0
+           END AS CAN_SUBMIT,
            CASE WHEN u.REVIEW_SAVED_AT IS NULL THEN 0 ELSE 1 END AS REVIEWED,
            TO_CHAR(u.CREATED_AT, 'YYYY-MM-DD HH24:MI:SS') AS UPLOADED_AT,
            COALESCE(JSON_VALUE(u.REVIEW_JSON, '$.invoice_number' RETURNING VARCHAR2(100) NULL ON ERROR),

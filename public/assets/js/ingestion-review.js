@@ -18,6 +18,8 @@ window.IngestionReview = (() => {
     const savedNote = document.getElementById('review-saved');
     const saveButton = document.getElementById('review-save');
     const confirmButton = document.getElementById('review-confirm');
+    const submitButton = document.getElementById('review-submit');
+    const submitMessage = document.getElementById('review-submit-message');
     const addLineButton = document.getElementById('review-add-line');
     const HEADER = ['vendor_id', 'location', 'invoice_number', 'invoice_date', 'due_date', 'currency', 'subtotal', 'tax', 'total'];
     const REVIEWABLE = ['UPLOADED', 'EXTRACTED', 'CONFIRMED'];
@@ -182,14 +184,25 @@ window.IngestionReview = (() => {
         showProblems(response.problems);
         const confirmed = response.invoice_id != null;
         const editable = context.canEdit && !confirmed && ['UPLOADED', 'EXTRACTED'].includes(response.upload.status);
+        const canSubmit = context.canSubmit && response.can_submit === true;
         formElement.querySelectorAll('input, select, textarea').forEach((control) => { control.disabled = !editable; });
         [saveButton, confirmButton, addLineButton].forEach((element) => { element.hidden = !editable; });
+        submitButton.hidden = !canSubmit;
+        submitButton.disabled = false;
+        submitMessage.hidden = true;
+        submitMessage.textContent = '';
         linesBody.querySelectorAll('button').forEach((element) => { element.hidden = !editable; });
-        stateBadge.className = 'status status--' + (confirmed ? 'CONFIRMED' : (response.can_confirm ? 'EXTRACTED' : 'UPLOADED'));
-        stateBadge.textContent = confirmed ? `Invoice #${response.invoice_id}` : (response.can_confirm ? 'Ready to confirm' : 'Needs attention');
+        stateBadge.className = 'status status--' + (confirmed ? (response.invoice_status || 'CONFIRMED') : (response.can_confirm ? 'EXTRACTED' : 'UPLOADED'));
+        stateBadge.textContent = confirmed
+            ? (response.invoice_status_label || `Invoice #${response.invoice_id}`)
+            : (response.can_confirm ? 'Ready to confirm' : 'Needs attention');
         document.getElementById('review-title').textContent = confirmed ? `Confirmed as invoice #${response.invoice_id}` : 'Check the extracted bill';
         document.getElementById('review-intro').textContent = confirmed
-            ? 'These values are now invoice #' + response.invoice_id + ' (status Extracted). Submit it for approval from Approvals.'
+            ? (response.invoice_status === 'PENDING_APPROVAL'
+                ? `Invoice #${response.invoice_id} has been submitted for approval and is read-only.`
+                : (canSubmit
+                    ? `Invoice #${response.invoice_id} is confirmed and ready to submit for approval.`
+                    : `Invoice #${response.invoice_id} is read-only.`))
             : (editable ? 'Compare with the document, correct any value, choose the vendor and a GL account for every line, then confirm. Saving keeps a draft.'
                 : 'You can view this review; changing it needs the invoices create permission.');
         savedNote.textContent = response.source === 'saved' && response.saved_at ? `Draft saved ${response.saved_at}` : (confirmed ? '' : 'Not saved yet: values from the extraction');
@@ -250,6 +263,28 @@ window.IngestionReview = (() => {
         }
     }
 
+    async function submitInvoice() {
+        if (!context.canSubmit || !review.can_submit || review.invoice_id == null) return;
+        if (!window.confirm('Submit this confirmed invoice for approval?')) return;
+
+        submitButton.disabled = true;
+        submitMessage.hidden = true;
+        try {
+            await request(`/invoices/${review.invoice_id}/submit`, { method: 'POST' });
+            await load(current);
+            if (context.onSubmit) context.onSubmit();
+            submitMessage.textContent = 'Invoice submitted for approval.';
+            submitMessage.className = 'notice notice--success';
+            submitMessage.hidden = false;
+        } catch (error) {
+            submitMessage.textContent = error.message;
+            submitMessage.className = 'notice notice--error';
+            submitMessage.hidden = false;
+        } finally {
+            submitButton.disabled = false;
+        }
+    }
+
     async function confirmInvoice() {
         confirmButton.disabled = true;
         try {
@@ -292,6 +327,7 @@ window.IngestionReview = (() => {
     });
     saveButton.addEventListener('click', save);
     confirmButton.addEventListener('click', confirmInvoice);
+    submitButton.addEventListener('click', submitInvoice);
     window.addEventListener('beforeunload', (event) => {
         if (dirty) event.preventDefault();
     });

@@ -2,7 +2,7 @@
 /**
  * Purpose: Review step of ingestion: lookups for the review form, a draft built from the chosen extraction (with an
  * automatic vendor match), saving the reviewer's draft, and confirming it into INVOICES and INVOICE_ITEMS
- * (status EXTRACTED, ready for Team 3's Submit for approval).
+ * (status EXTRACTED, ready for Team 2's guarded submission to approval).
  *
  * @author    Team 2 (Ingestion)
  * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
@@ -31,10 +31,22 @@ final class ReviewIncompleteException extends RuntimeException
     }
 }
 
+/** Submission was rejected because the upload or invoice is no longer eligible. */
+final class InvoiceSubmissionConflictException extends RuntimeException
+{
+}
+
 final class InvoiceReviewService
 {
     public const MAX_LINES = 200;
     public const LOOKUP_LIMIT = 1000;
+    private const INVOICE_STATUS_LABELS = [
+        'EXTRACTED' => 'Confirmed',
+        'PENDING_APPROVAL' => 'Submitted',
+        'APPROVED' => 'Approved',
+        'REJECTED' => 'Rejected',
+        'EXPORTED' => 'Exported',
+    ];
     /** Header fields of a draft, in form order. Lines are listed under "lines". */
     public const HEADER_FIELDS = ['vendor_id', 'vendor_name', 'location', 'invoice_number', 'invoice_date', 'due_date', 'currency', 'subtotal', 'tax', 'total'];
     public const LINE_FIELDS = ['description', 'quantity', 'unit_price', 'amount', 'gl_account_id', 'project_code'];
@@ -93,8 +105,24 @@ final class InvoiceReviewService
         $suggestion = $this->vendorSuggestion($upload['extraction']);
         $draft = $saved ?? $this->draftFromExtraction($upload['extraction'], $suggestion);
         $draft['location'] = $draft['location'] ?? null;
+        $invoiceStatus = null;
+        if ($upload['invoice_id'] !== null) {
+            $invoice = $this->db->selectOne(
+                'SELECT STATUS FROM INVOICES WHERE INVOICE_ID = :id',
+                ['id' => $upload['invoice_id']]
+            );
+            $invoiceStatus = $invoice['STATUS'] ?? null;
+        }
 
-        return $this->response($upload, $draft, $saved === null ? 'extraction' : 'saved', $row['REVIEW_SAVED_AT'], $suggestion);
+        return $this->response(
+            $upload,
+            $draft,
+            $saved === null ? 'extraction' : 'saved',
+            $row['REVIEW_SAVED_AT'],
+            $suggestion,
+            $invoiceStatus,
+            intelliFlowCan($user, 'invoices', 'create')
+        );
     }
 
     /** Saves the reviewer's draft (any completeness; the format must be valid). Only before confirmation. */
@@ -123,7 +151,7 @@ SQL, ['review' => self::encode($draft), 'user_id' => (int) $user['id'], 'id' => 
 
     /**
      * Saves the draft and turns it into an invoice: INVOICES (status EXTRACTED) and INVOICE_ITEMS, all in one
-     * transaction; the upload becomes CONFIRMED with its INVOICE_ID. Team 3's Submit for approval takes it from there.
+     * transaction; the upload becomes CONFIRMED with its INVOICE_ID. Team 2 submits the linked invoice separately.
      *
      * @return array{invoice_id: int, upload: array<string, mixed>}
      * @throws ReviewIncompleteException When anything required is missing or inconsistent (nothing is saved).
@@ -205,6 +233,98 @@ SQL, ['invoice_id' => $invoiceId, 'review' => self::encode($draft), 'user_id' =>
         }
 
         return ['invoice_id' => $invoiceId, 'upload' => $this->uploads->get($id, $user, true)];
+    }
+
+    /**
+     * Submits one confirmed upload's linked invoice to Team 3 by transitioning EXTRACTED to PENDING_APPROVAL.
+     *
+     * @return array{invoice_id: int, upload_id: int, status: string, status_label: string}
+     */
+    public function submit(int $invoiceId, array $user): array
+    {
+        $this->requirePermission($user, 'create');
+        if ($invoiceId < 1) {
+            throw new IngestionValidationException('Invoice ID must be a positive integer.');
+        }
+
+        $uploadScope = '';
+        $params = ['invoice_id' => $invoiceId];
+        if (($user['role'] ?? '') !== 'admin') {
+            $uploadScope = ' AND UPLOADED_BY = :uploaded_by';
+            $params['uploaded_by'] = (int) $user['id'];
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $linkedUploads = $this->db->select(
+                'SELECT UPLOAD_ID, STATUS FROM INVOICE_UPLOADS '
+                . 'WHERE INVOICE_ID = :invoice_id' . $uploadScope . ' FOR UPDATE',
+                $params
+            );
+            if ($linkedUploads === []) {
+                throw new IngestionNotFoundException('Invoice not found.');
+            }
+            $upload = null;
+            foreach ($linkedUploads as $linkedUpload) {
+                if ($linkedUpload['STATUS'] === 'CONFIRMED') {
+                    $upload = $linkedUpload;
+                    break;
+                }
+            }
+            if ($upload === null) {
+                throw new InvoiceSubmissionConflictException('The linked upload is not confirmed.');
+            }
+
+            $invoice = $this->db->selectOne(
+                'SELECT INVOICE_ID, STATUS FROM INVOICES WHERE INVOICE_ID = :invoice_id FOR UPDATE',
+                ['invoice_id' => $invoiceId]
+            );
+            if ($invoice === null) {
+                throw new IngestionNotFoundException('Invoice not found.');
+            }
+            if ($invoice['STATUS'] !== 'EXTRACTED') {
+                throw new InvoiceSubmissionConflictException('This invoice is no longer eligible for submission.');
+            }
+
+            $updateParams = [
+                'invoice_id' => $invoiceId,
+                'upload_id' => (int) $upload['UPLOAD_ID'],
+                'linked_invoice_id' => $invoiceId,
+            ];
+            $updateScope = '';
+            if (($user['role'] ?? '') !== 'admin') {
+                $updateScope = ' AND u.UPLOADED_BY = :uploaded_by';
+                $updateParams['uploaded_by'] = (int) $user['id'];
+            }
+            $updated = $this->db->execute(<<<'SQL'
+UPDATE INVOICES
+   SET STATUS = 'PENDING_APPROVAL'
+ WHERE INVOICE_ID = :invoice_id
+   AND STATUS = 'EXTRACTED'
+   AND EXISTS (
+       SELECT 1
+         FROM INVOICE_UPLOADS u
+        WHERE u.UPLOAD_ID = :upload_id
+          AND u.INVOICE_ID = :linked_invoice_id
+          AND u.STATUS = 'CONFIRMED'
+SQL . $updateScope . <<<'SQL'
+   )
+SQL, $updateParams);
+            if ($updated !== 1) {
+                throw new InvoiceSubmissionConflictException('This invoice is no longer eligible for submission.');
+            }
+            $this->db->commit();
+        } catch (Throwable $error) {
+            $this->db->rollback();
+            throw $error;
+        }
+
+        return [
+            'invoice_id' => $invoiceId,
+            'upload_id' => (int) $upload['UPLOAD_ID'],
+            'status' => 'PENDING_APPROVAL',
+            'status_label' => self::INVOICE_STATUS_LABELS['PENDING_APPROVAL'],
+        ];
     }
 
     // ---- Draft building -----------------------------------------------------------
@@ -474,7 +594,15 @@ SQL, ['invoice_id' => $invoiceId, 'review' => self::encode($draft), 'user_id' =>
 
     // ---- Helpers -------------------------------------------------------------------------
 
-    private function response(array $upload, array $draft, string $source, ?string $savedAt, ?array $suggestion): array
+    private function response(
+        array $upload,
+        array $draft,
+        string $source,
+        ?string $savedAt,
+        ?array $suggestion,
+        ?string $invoiceStatus,
+        bool $canSubmitPermission
+    ): array
     {
         $confirmed = $upload['status'] === 'CONFIRMED';
         $problems = $confirmed ? [] : $this->problems($draft, true);
@@ -487,6 +615,9 @@ SQL, ['invoice_id' => $invoiceId, 'review' => self::encode($draft), 'user_id' =>
             'problems' => $problems,
             'can_confirm' => !$confirmed && $problems === [] && in_array($upload['status'], ['UPLOADED', 'EXTRACTED'], true),
             'invoice_id' => $upload['invoice_id'],
+            'invoice_status' => $invoiceStatus,
+            'invoice_status_label' => $invoiceStatus === null ? null : (self::INVOICE_STATUS_LABELS[$invoiceStatus] ?? 'Status unavailable'),
+            'can_submit' => $confirmed && $invoiceStatus === 'EXTRACTED' && $canSubmitPermission,
         ];
     }
 

@@ -57,6 +57,12 @@
     const selectedFilesPanel = document.getElementById('selected-files-panel');
     const uploadStart = document.getElementById('upload-start');
     const serverReadAvailable = app.dataset.serverRead === '1';
+    const workspaceRows = document.getElementById('invoice-rows');
+    const workspaceSelectPage = document.getElementById('select-page');
+    const workspaceSubmitSelected = document.getElementById('workspace-submit-selected');
+    const workspaceSelectionCount = document.getElementById('workspace-selection-count');
+    const workspaceSelectionLimit = document.getElementById('workspace-selection-limit');
+    const MAX_SELECTED_INVOICES = 5;
     const SERVER_BUSY_RETRIES = 3;
     const SERVER_BUSY_WAIT_MS = 5000;
     let pdfjsPromise = null;
@@ -68,6 +74,7 @@
     let workspacePageSize = 10;
     let workspaceSearchTimer = null;
     let currentDetailMode = 'view';
+    let bulkSubmitting = false;
 
     // ---- Small helpers -------------------------------------------------------
 
@@ -743,13 +750,21 @@
                 api,
                 csrf: app.dataset.csrf,
                 canEdit: app.dataset.canUpload === '1' && mode === 'edit',
+                canSubmit: app.dataset.canUpload === '1',
                 onChange: afterReviewChange,
+                onSubmit: afterSubmission,
             });
         }
     }
 
     function afterReviewChange(upload) {
         renderUpload(upload, currentDetailMode);
+        loadWorkspace();
+        loadSummary();
+    }
+
+    function afterSubmission() {
+        loadWorkspace();
         loadSummary();
     }
 
@@ -880,6 +895,79 @@
             .toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
     }
 
+    function selectedWorkspaceInvoices() {
+        const selected = new Map();
+        workspaceRows.querySelectorAll('.workspace-row-select:checked').forEach((checkbox) => {
+            const invoiceId = Number(checkbox.dataset.invoiceId);
+            if (Number.isSafeInteger(invoiceId) && invoiceId > 0 && !selected.has(invoiceId)) {
+                selected.set(invoiceId, {
+                    invoice_id: invoiceId,
+                    upload_id: Number(checkbox.dataset.uploadId),
+                });
+            }
+        });
+        return [...selected.values()];
+    }
+
+    function updateWorkspaceSelectionControls() {
+        workspaceRows.querySelectorAll('.workspace-row-select').forEach((checkbox) => {
+            checkbox.disabled = bulkSubmitting || !checkbox.dataset.invoiceId;
+        });
+        const selected = selectedWorkspaceInvoices();
+        workspaceSelectionCount.textContent = `${selected.length} invoice${selected.length === 1 ? '' : 's'} selected`;
+        workspaceSubmitSelected.textContent = `Submit Selected (${selected.length})`;
+        workspaceSubmitSelected.disabled = bulkSubmitting || selected.length === 0;
+        const eligible = [...workspaceRows.querySelectorAll('.workspace-row-select')].filter((checkbox) => !checkbox.disabled);
+        const selectedEligible = eligible.filter((checkbox) => checkbox.checked).length;
+        workspaceSelectPage.checked = eligible.length > 0 && selectedEligible === eligible.length;
+        workspaceSelectPage.indeterminate = selectedEligible > 0 && selectedEligible < eligible.length;
+        workspaceSelectPage.disabled = bulkSubmitting || eligible.length === 0;
+    }
+
+    function clearWorkspaceSelection() {
+        workspaceRows.querySelectorAll('.workspace-row-select').forEach((checkbox) => { checkbox.checked = false; });
+        workspaceSelectPage.checked = false;
+        workspaceSelectPage.indeterminate = false;
+        workspaceSelectionLimit.hidden = true;
+        workspaceSelectionLimit.textContent = '';
+        updateWorkspaceSelectionControls();
+    }
+
+    async function submitSelectedInvoices() {
+        const selected = selectedWorkspaceInvoices();
+        if (bulkSubmitting || selected.length === 0 || selected.length > MAX_SELECTED_INVOICES) return;
+        if (!window.confirm(`Submit ${selected.length} selected invoice${selected.length === 1 ? '' : 's'} for approval?`)) return;
+
+        showMessage('');
+        bulkSubmitting = true;
+        updateWorkspaceSelectionControls();
+        workspaceRows.querySelectorAll('.workspace-row-select').forEach((checkbox) => { checkbox.disabled = true; });
+        const failures = [];
+        try {
+            for (const invoice of selected) {
+                try {
+                    const response = await requestJson(`/invoices/${invoice.invoice_id}/submit`, { method: 'POST' });
+                    if (Number(response.invoice_id) !== invoice.invoice_id || response.status !== 'PENDING_APPROVAL') {
+                        throw new Error('The server did not confirm the submission status.');
+                    }
+                } catch (error) {
+                    failures.push({ ...invoice, error: error.message });
+                }
+            }
+
+            await loadWorkspace();
+            await loadSummary();
+        } finally {
+            clearWorkspaceSelection();
+            bulkSubmitting = false;
+            updateWorkspaceSelectionControls();
+        }
+        if (failures.length) {
+            const details = failures.map((item) => `Upload #${item.upload_id} (invoice #${item.invoice_id}): ${item.error}`).join(' ');
+            showMessage(`${failures.length} of ${selected.length} selected invoices could not be submitted. ${details}`, 'error');
+        }
+    }
+
     function appendWorkspaceActions(row, item) {
         const actions = cell(row, '', 'workspace-actions');
         if (item.upload_id != null) {
@@ -893,10 +981,9 @@
     }
 
     function renderWorkspace(data) {
-        const rows = document.getElementById('invoice-rows');
-        const selectPage = document.getElementById('select-page');
+        const rows = workspaceRows;
         rows.replaceChildren();
-        selectPage.checked = false;
+        const seenInvoiceIds = new Set();
         if (!data.uploads.length) {
             const row = document.createElement('tr');
             cell(row, 'No invoices match these filters.', 'empty-workspace').colSpan = 9;
@@ -909,6 +996,35 @@
             checkbox.type = 'checkbox';
             checkbox.className = 'workspace-row-select';
             checkbox.setAttribute('aria-label', `Select upload ${item.upload_id}`);
+            const invoiceId = item.invoice_id == null ? null : Number(item.invoice_id);
+            const eligible = app.dataset.canUpload === '1'
+                && item.upload_status === 'CONFIRMED'
+                && item.can_submit === true
+                && Number.isSafeInteger(invoiceId)
+                && invoiceId > 0;
+            const duplicateInvoice = eligible && seenInvoiceIds.has(invoiceId);
+            checkbox.disabled = !eligible || duplicateInvoice || bulkSubmitting;
+            if (eligible && !duplicateInvoice) {
+                checkbox.dataset.invoiceId = String(invoiceId);
+                checkbox.dataset.uploadId = String(item.upload_id);
+                seenInvoiceIds.add(invoiceId);
+            } else if (duplicateInvoice) {
+                checkbox.title = 'This invoice is already listed for submission.';
+            }
+            checkbox.addEventListener('change', () => {
+                if (selectedWorkspaceInvoices().length > MAX_SELECTED_INVOICES) {
+                    checkbox.checked = false;
+                    workspaceSelectionLimit.textContent = `You can select a maximum of ${MAX_SELECTED_INVOICES} invoices per submission.`;
+                    workspaceSelectionLimit.hidden = false;
+                } else if (selectedWorkspaceInvoices().length === MAX_SELECTED_INVOICES) {
+                    workspaceSelectionLimit.textContent = `Maximum of ${MAX_SELECTED_INVOICES} invoices selected.`;
+                    workspaceSelectionLimit.hidden = false;
+                } else {
+                    workspaceSelectionLimit.textContent = '';
+                    workspaceSelectionLimit.hidden = true;
+                }
+                updateWorkspaceSelectionControls();
+            });
             selection.appendChild(checkbox);
             cell(row, item.upload_id == null ? '—' : String(item.upload_id));
             cell(row, item.file_name || '—');
@@ -934,6 +1050,7 @@
             appendWorkspaceActions(row, item);
             rows.appendChild(row);
         });
+        updateWorkspaceSelectionControls();
 
         const pagination = data.pagination;
         const first = pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.page_size + 1;
@@ -942,10 +1059,10 @@
         document.getElementById('workspace-page').textContent = `${pagination.page} / ${pagination.total_pages}`;
         document.getElementById('workspace-previous').disabled = pagination.page <= 1;
         document.getElementById('workspace-next').disabled = pagination.page >= pagination.total_pages;
-        selectPage.disabled = !data.uploads.length;
     }
 
     async function loadWorkspace() {
+        clearWorkspaceSelection();
         const params = new URLSearchParams({
             page: String(workspacePage),
             page_size: String(workspacePageSize),
@@ -962,6 +1079,7 @@
             cell(row, error.message, 'empty-workspace').colSpan = 9;
             rows.appendChild(row);
             document.getElementById('workspace-range').textContent = 'Invoices could not be loaded.';
+            updateWorkspaceSelectionControls();
         }
     }
 
@@ -1387,14 +1505,36 @@
         history.pushState({}, '', event.currentTarget.href);
         showWorkspace();
     });
-    document.getElementById('select-page').addEventListener('change', (event) => {
-        document.querySelectorAll('.workspace-row-select').forEach((checkbox) => {
-            checkbox.checked = event.currentTarget.checked;
-        });
+    workspaceSelectPage.addEventListener('change', (event) => {
+        const eligible = [...workspaceRows.querySelectorAll('.workspace-row-select')].filter((checkbox) => !checkbox.disabled);
+        let reachedLimit = false;
+        if (event.currentTarget.checked) {
+            for (const checkbox of eligible) {
+                if (checkbox.checked) continue;
+                if (selectedWorkspaceInvoices().length >= MAX_SELECTED_INVOICES) {
+                    reachedLimit = true;
+                    break;
+                }
+                checkbox.checked = true;
+            }
+            reachedLimit = reachedLimit || (selectedWorkspaceInvoices().length === MAX_SELECTED_INVOICES
+                && eligible.some((checkbox) => !checkbox.checked));
+        } else {
+            eligible.forEach((checkbox) => { checkbox.checked = false; });
+        }
+        workspaceSelectionLimit.textContent = reachedLimit
+            ? `You can select a maximum of ${MAX_SELECTED_INVOICES} invoices per submission.`
+            : (selectedWorkspaceInvoices().length === MAX_SELECTED_INVOICES
+                ? `Maximum of ${MAX_SELECTED_INVOICES} invoices selected.`
+                : '');
+        workspaceSelectionLimit.hidden = workspaceSelectionLimit.textContent === '';
+        updateWorkspaceSelectionControls();
     });
+    workspaceSubmitSelected.addEventListener('click', submitSelectedInvoices);
     document.getElementById('workspace-search').addEventListener('input', () => {
         clearTimeout(workspaceSearchTimer);
         workspacePage = 1;
+        clearWorkspaceSelection();
         workspaceSearchTimer = setTimeout(loadWorkspace, 250);
     });
     document.getElementById('workspace-status').addEventListener('change', () => {

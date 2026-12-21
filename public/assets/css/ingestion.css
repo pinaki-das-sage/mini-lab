@@ -79,6 +79,8 @@
 .workspace-page-size { white-space: nowrap; }
 .workspace-table { overflow: hidden; }
 .workspace-table table { min-width: 850px; }
+.workspace-bulk-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .85rem .25rem; }
+.workspace-bulk-toolbar p { margin: .25rem 0 0; }
 .workspace-table th, .workspace-table td { padding: .65rem .75rem; border-bottom: 1px solid #e6eaf1; text-align: left; vertical-align: middle; }
 .workspace-table thead th { background: #f8faff; color: #172033; font-size: .85rem; }
 .workspace-table tbody tr:hover { background: #f6f8fc; }

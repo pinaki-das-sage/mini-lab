@@ -57,6 +57,13 @@ PDFs holding several bills, and lets a reviewer correct the values and confirm t
     </div>
 
     <section class="card workspace-table" aria-label="Invoices">
+      <div class="workspace-bulk-toolbar">
+        <div>
+          <strong id="workspace-selection-count">0 invoices selected</strong>
+          <p id="workspace-selection-limit" class="hint" role="status" hidden></p>
+        </div>
+        <button id="workspace-submit-selected" class="button" type="button" disabled>Submit Selected (0)</button>
+      </div>
       <div class="table-wrap"><table>
         <thead><tr>
           <th class="select-column"><input id="select-page" type="checkbox" aria-label="Select invoices on this page"></th>
@@ -219,7 +226,9 @@ PDFs holding several bills, and lets a reviewer correct the values and confirm t
         <span id="review-saved" class="hint"></span>
         <button id="review-save" class="button button--secondary" type="button">Save draft</button>
         <button id="review-confirm" class="button" type="button">Confirm invoice</button>
+        <button id="review-submit" class="button" type="button" hidden>Submit for approval</button>
       </div>
+      <p id="review-submit-message" class="notice" role="status" hidden></p>
     </form>
   </section>
   </section>
