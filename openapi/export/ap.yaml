@@ -57,8 +57,13 @@ parameters:
   flag:
     name: flag
     in: query
-    description: Ready means approved with a nonblank Intacct vendor ID, at least one line, all lines GL-coded, and no delivery markers. Intacct-ready also checks each Intacct GL mapping, required bill fields, and matching tax-free line totals. Exceptions combine the vendor setup, review, aging and retry queues.
+    description: ready and intacct_ready select approved, undelivered bills with valid Intacct vendor and GL mappings, required bill fields, and matching tax-free line totals. Exceptions combine the vendor setup, review, aging and retry queues.
     schema: {type: string, enum: [ready, exceptions, vendor_setup, review, aging, retry, intacct_ready]}
+  readyOnly:
+    name: ready_only
+    in: query
+    description: Restrict the result to Intacct-ready bills while keeping the other filters, including the selected workflow queue.
+    schema: {type: string, enum: ['0', '1'], default: '0'}
   sort:
     name: sort
     in: query
@@ -271,6 +276,7 @@ dashboard:
       - $ref: '#/parameters/stage'
       - $ref: '#/parameters/q'
       - $ref: '#/parameters/flag'
+      - $ref: '#/parameters/readyOnly'
       - $ref: '#/parameters/sort'
       - $ref: '#/parameters/direction'
       - $ref: '#/parameters/vendor_order'
@@ -339,6 +345,7 @@ csv:
       - $ref: '#/parameters/stage'
       - $ref: '#/parameters/q'
       - $ref: '#/parameters/flag'
+      - $ref: '#/parameters/readyOnly'
       - $ref: '#/parameters/sort'
       - $ref: '#/parameters/direction'
     responses:

@@ -2,18 +2,12 @@
 {block name='head'}
   <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/dashboard.css">
   <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/chart-themes.css">
-  <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/apex-report.css">
   <link rel="stylesheet" href="{$base_path|escape}/assets/export/ap/report-charts.css">
 {/block}
 {block name='content'}
-<div class="ap" id="ap-dashboard" data-api="{$base_path|escape}/api/index.php/export" data-view="{$dashboard_view|escape}" data-user-id="{$user.id|escape}" data-feeder="{$feeder_config|escape}">
-  <nav class="ap-view-tabs" aria-label="Finance views">
-    <a href="{$base_path|escape}/export/index.php" data-dashboard-view="overview" {if $dashboard_view === 'overview'}aria-current="page"{/if}>Chart.js overview</a>
-    <a href="{$base_path|escape}/export/index.php?view=studio" data-dashboard-view="studio" {if $dashboard_view === 'studio'}aria-current="page"{/if}>ECharts studio</a>
-  </nav>
+<div class="ap" id="ap-dashboard" data-api="{$base_path|escape}/api/index.php/export" data-chart-theme="chartjs" data-feeder="{$feeder_config|escape}">
   <header class="ap-heading ap-row">
-    <div><p class="ap-eyebrow">Finance overview</p><h1 class="ap-standard-title">Welcome, {$user.display_name|escape}</h1>
-      <h1 class="ap-prototype-only">Invoice &amp; Expense Report</h1>
+    <div><p class="ap-eyebrow">Finance overview</p><h1>Welcome, {$user.display_name|escape}</h1>
       <p class="ap-message" id="ap-message" role="status">Loading bills…</p>
     </div>
     <div class="ap-actions">
@@ -29,12 +23,6 @@
   </header>
 
   <form class="ap-panel ap-filters" id="ap-filters" aria-label="Report filters">
-    <div class="ap-quick-views ap-prototype-only" aria-label="Quick status views">
-      <span>Quick views</span>
-      <button type="button" data-quick-status="">All documents</button>
-      <button type="button" data-quick-status="PENDING_APPROVAL">Pending approval</button>
-      <button type="button" data-quick-status="REJECTED">Rejected</button>
-    </div>
     <div class="ap-fields">
       <label>From date<input type="date" name="from" min="0001-01-01" max="9999-12-30"></label>
       <label>To date<input type="date" name="to" min="0001-01-01" max="9999-12-30"></label>
@@ -44,21 +32,9 @@
       <label><span id="ap-label-type">Type</span><select name="type" aria-labelledby="ap-label-type">
         <option value="">All documents</option><option value="invoice">Invoice</option><option value="expense" disabled>Expense (not available)</option>
       </select></label>
-        <label for="ap-search">Search bills or vendors<input type="search" id="ap-search" name="q" form="ap-filters" maxlength="100" placeholder="Search bills or vendors"></label>
-        <label for="ap-status">Bill status<select id="ap-status" name="status" form="ap-filters"><option value="">All statuses</option>
-          {foreach $invoice_statuses as $value => $label}<option value="{$value|escape}">{$label|escape}</option>{/foreach}
-        </select></label>
     </div>
     <div class="ap-chips" id="ap-chips" aria-label="Active filters"></div>
   </form>
-  <details class="ap-saved ap-panel" id="ap-saved-views">
-    <summary>Saved report views</summary>
-    <div class="ap-actions"><label>Saved views<select aria-label="Saved views"></select></label>
-      <button type="button" data-delete-view>Delete selected view</button>
-      <label>View name<input type="text" maxlength="60" placeholder="For example, Approval queue"></label>
-      <button type="button" data-save-view>Save current view</button>
-    </div><p>Saved in this browser for your signed-in account. The address bar also contains the current report filters.</p>
-  </details>
   <noscript><p class="ap-message">Enable JavaScript to use the dashboard.</p></noscript>
 
   <section class="ap-kpis" id="ap-kpis" aria-label="Finance overview metrics"></section>
@@ -66,9 +42,6 @@
   <section class="ap-analysis" aria-label="Dashboard charts">
     <div class="ap-row ap-section-heading">
       <p class="ap-chart-state" id="ap-chart-state" role="status"></p>
-      <div class="ap-actions">
-        <label for="ap-engine">Chart library</label><select id="ap-engine"></select>
-      </div>
     </div>
     <div class="ap-chart-grid">
       <article class="ap-panel ap-chart-card" data-widget="trend">
@@ -129,16 +102,12 @@
       </div>
     </div>
     <form class="ap-bill-filters ap-fields" id="ap-bill-filters" aria-label="Recent bill filters" aria-describedby="ap-bill-filter-help">
-      <label>Search bills or vendors<input type="search" name="q" maxlength="100" placeholder="Bill number or vendor"></label>
       <label>Vendor<select name="vendor"><option value="">Use dashboard vendor</option></select></label>
-      <label>Bill status<select name="status"><option value="">Use dashboard status</option>
-        {foreach $invoice_statuses as $value => $label}<option value="{$value|escape}">{$label|escape}</option>{/foreach}
-      </select></label>
       <div class="ap-actions">
         <button type="submit" class="ap-primary">Apply filters</button>
         <button type="button" id="ap-bill-filter-clear">Clear list filters</button>
       </div>
-      <p id="ap-bill-filter-help">These filters apply to this list and its CSV. Blank fields use the dashboard filters.</p>
+      <p id="ap-bill-filter-help">This vendor filter applies to the list and its CSV. The default uses the dashboard vendor.</p>
     </form>
     <p id="ap-result-count" role="status"></p>
     <p class="ap-mobile-hint">Scroll the table horizontally to see every column.</p>

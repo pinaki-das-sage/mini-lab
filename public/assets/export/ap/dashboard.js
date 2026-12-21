@@ -3,9 +3,9 @@ import { createChartHistory } from "./chart-history.js";
 import { createChartManager } from "./charts/manager.js";
 import { createInvoiceDetails } from "./details.js";
 import { createDataFeeder } from "./data-feeder.js";
-import { readReportState, writeReportState, reportKey, createSavedViews } from "./report-state.js";
-import { addWorkflowQueues, applyReportChanges, describeFilterChange, filterKeys, initialState,
-  queryParams, quickRange, readFilter, syncFilters, updateOptions } from "./filters.js";
+import { readReportState, writeReportState, reportKey } from "./report-state.js";
+import { applyReportChanges, describeFilterChange, filterKeys, initialState,
+  queryParams, quickRange, sharedReportFilters, syncFilters, updateOptions } from "./filters.js";
 import { button, renderInsights, renderInvoices, renderKpis, tableMessage } from "./tables.js";
 import { createToast } from "./toast.js";
 
@@ -13,36 +13,36 @@ const dashboard = document.querySelector("#ap-dashboard");
 const get = id => dashboard.querySelector("#ap-" + id);
 const form = get("filters");
 const billForm = get("bill-filters");
-let billFilters = { q: "", vendor: "", status: "" };
+let billVendor = "";
 const chips = get("chips");
-const engine = get("engine");
 const rows = get("rows");
 const message = get("message");
 const csv = get("csv");
 const previous = get("back");
 const next = get("next");
 const config = JSON.parse(dashboard.dataset.feeder);
-const defaultEngine = config.charts.default;
-const state = readReportState(location.search, defaultEngine, config.charts.engines);
+const state = readReportState(location.search);
+const exportLink = document.querySelector("[data-export-link]");
+const exportUrl = new URL(exportLink.href);
 const notify = createToast(get("toast"), get("toast-text"), get("toast-announcement"), get("toast-close"));
-addWorkflowQueues(form.elements.status);
-addWorkflowQueues(billForm.elements.status);
 const feeder = createDataFeeder(config);
 let result;
 let loadedKey;
 let downloadParams;
 let request;
-let pendingSearch;
 let csvRequest;
 const chartHistory = createChartHistory(filterKeys);
-const remember = (replace = false) => writeReportState(state, defaultEngine, replace);
-dashboard.dataset.chartTheme = state.engine;
+function syncExportLink() {
+  exportUrl.search = sharedReportFilters(state).toString();
+  exportLink.href = exportUrl.href;
+}
+function remember(replace = false) {
+  writeReportState(state, replace);
+  syncExportLink();
+}
 const chartManager = createChartManager(
-  [...dashboard.querySelectorAll("[data-widget]")].filter(widget => !widget.hidden), engine, get("chart-state"), selectChart,
-  (label, key) => { state.engine = key; remember(); notify("Chart library switched to " + label); },
-  { defaultEngine: state.engine, engines: config.charts.engines,
-    onRenderEngine: key => { dashboard.dataset.chartTheme = key; },
-    canGoBack: kind => chartHistory.canGoBack(kind, state), onBack: backChart },
+  dashboard.querySelectorAll("[data-widget]"), get("chart-state"), selectChart,
+  { canGoBack: kind => chartHistory.canGoBack(kind, state), onBack: backChart },
 );
 const period = get("period");
 const measure = get("approval-mode");
@@ -61,8 +61,7 @@ function showCharts() {
   }
 }
 function selectChart(changes, kind) {
-  // A pending typed search belongs to the user, not to the chart's undo action.
-  const before = { ...state, q: form.elements.q.value.trim() };
+  const before = { ...state };
   changeFilters(changes);
   chartHistory.record(kind, before, state);
   chartManager.syncBackButtons();
@@ -70,7 +69,7 @@ function selectChart(changes, kind) {
 function backChart(kind) {
   const changes = chartHistory.back(kind, state);
   if (!changes) return;
-  const previous = { ...state, q: form.elements.q.value.trim(), ...changes, page: 1 };
+  const previous = { ...state, ...changes, page: 1 };
   restore(new URLSearchParams(previous), true, "Previous chart filters restored");
   remember();
 }
@@ -85,7 +84,6 @@ function showTable(data, total = Number(data.summary?.INVOICE_COUNT ?? data.tota
   previous.disabled = data.page <= 1;
   next.disabled = data.page >= data.pages;
   csv.disabled = total === 0;
-  csv.dataset.hasRows = String(total > 0);
 }
 function showResults(data) {
   updateOptions(form, data.options, state);
@@ -116,22 +114,7 @@ function showResults(data) {
     : state.vendorSort === "name" ? "First 12 matching vendors alphabetically. Select a vendor to filter."
     : "Top 12 vendors by bill count. Select a vendor to filter.";
 }
-function billQuery(params) {
-  const query = new URLSearchParams(params);
-  if (billFilters.q) query.set("q", billFilters.q);
-  if (billFilters.vendor) query.set("vendor", billFilters.vendor);
-  if (billFilters.status) {
-    const { status, flag } = readFilter({ name: "status", value: billFilters.status });
-    ["status", "flag", "stage"].forEach(key => query.delete(key));
-    if (flag) query.set("flag", flag);
-    else query.set("status", status);
-  }
-  return query;
-}
-
 async function load(notice = "", tableOnly = false) {
-  clearTimeout(pendingSearch);
-  pendingSearch = undefined;
   request?.abort();
   csvRequest?.abort();
   request = new AbortController();
@@ -140,8 +123,8 @@ async function load(notice = "", tableOnly = false) {
   if (!partial) { result = null; loadedKey = null; }
   downloadParams = null;
   const params = queryParams(state);
-  const tableParams = billQuery(params);
-  const hasBillFilters = Object.values(billFilters).some(Boolean);
+  const tableParams = new URLSearchParams(params);
+  if (billVendor) tableParams.set("vendor", billVendor);
   csv.disabled = previous.disabled = next.disabled = true;
   get("result-count").textContent = "";
   get("page").textContent = "";
@@ -164,9 +147,9 @@ async function load(notice = "", tableOnly = false) {
       loadedKey = reportKey(state);
       showCharts();
     }
-    const data = partial || hasBillFilters ? await loader.loadInvoices(tableParams, signal) : result;
+    const data = partial || billVendor ? await loader.loadInvoices(tableParams, signal) : result;
     if (signal.aborted) return;
-    if (partial && !hasBillFilters && Number(result.summary.INVOICE_COUNT) !== Number(data.total)) {
+    if (partial && !billVendor && Number(result.summary.INVOICE_COUNT) !== Number(data.total)) {
       // The underlying population changed. Refresh the aggregates as well.
       load(notice);
       return;
@@ -191,20 +174,16 @@ async function load(notice = "", tableOnly = false) {
   }
 }
 function changeFilters(changes, notice = "") {
-  const hadPendingSearch = pendingSearch !== undefined;
-  clearTimeout(pendingSearch);
-  pendingSearch = undefined;
-  const changed = applyReportChanges(state, { q: form.elements.q.value.trim(), ...changes });
+  const changed = applyReportChanges(state, changes);
   if (changed.includes("from") || changed.includes("to")) syncPeriod();
   syncMeasures();
   syncFilters(form, chips, state, changeFilters);
   syncSort();
   remember();
   const feedback = notice || describeFilterChange(form, state, changed);
-  if (changed.length || (hadPendingSearch && !downloadParams)) {
+  if (changed.length) {
     load(feedback, changed.every(key => key === "sort" || key === "direction"));
   } else {
-    if (hadPendingSearch) csv.disabled = csv.dataset.hasRows !== "true";
     notify(notice);
   }
 }
@@ -214,15 +193,7 @@ function syncPeriod() {
     return state.from === range.from && state.to === range.to;
   }) ?? "custom";
 }
-const quickViews = dashboard.querySelectorAll("[data-quick-status]");
-quickViews.forEach(button => button.addEventListener("click", () => {
-  changeFilters({ status: button.dataset.quickStatus });
-}));
-
 function syncMeasures() {
-  quickViews.forEach(button => {
-    button.setAttribute("aria-pressed", String(!state.flag && !state.stage && state.status === button.dataset.quickStatus));
-  });
   const allCurrencies = state.currency === "all";
   measure.querySelector('[value="value"]').disabled = false;
   vendorSort.querySelector('[value="value"]').disabled = allCurrencies;
@@ -247,23 +218,15 @@ function syncSort() {
 }
 function restore(query, keepChartHistory = false, notice = "") {
   if (!keepChartHistory) chartHistory.clear();
-  Object.assign(state, readReportState(query, defaultEngine, config.charts.engines));
+  Object.assign(state, readReportState(query));
   syncMeasures(); syncPeriod(); syncSort(); syncFilters(form, chips, state, changeFilters);
-  chartManager.selectEngine(state.engine);
+  syncExportLink();
   load(notice);
 }
 window.addEventListener("popstate", () => restore(location.search));
-createSavedViews(get("saved-views"), "intelliflow:export:views:" + dashboard.dataset.userId + ":" + location.pathname,
-  () => state, query => { restore(query); remember(); }, notify);
-form.addEventListener("submit", event => { event.preventDefault(); changeFilters({ q: form.elements.q.value.trim() }); });
-dashboard.addEventListener("change", event => {
-  if (event.target.form === form && filterKeys.includes(event.target.name) && event.target.name !== "q") changeFilters(readFilter(event.target));
-});
-form.elements.q.addEventListener("input", event => {
-  clearTimeout(pendingSearch);
-  const query = event.target.value.trim();
-  request?.abort(); csvRequest?.abort(); csv.disabled = true;
-  pendingSearch = setTimeout(() => changeFilters({ q: query }), 280);
+form.addEventListener("submit", event => event.preventDefault());
+form.addEventListener("change", event => {
+  if (filterKeys.includes(event.target.name)) changeFilters({ [event.target.name]: event.target.value });
 });
 period.addEventListener("change", () => {
   if (period.value === "custom") form.elements.from.focus();
@@ -274,11 +237,7 @@ get("clear").addEventListener("click", () => {
   chartManager.syncBackButtons();
   changeFilters({ ...Object.fromEntries(filterKeys.map(key => [key, initialState[key]])), approvalMode: "count", vendorSort: "count" }, "All filters cleared");
 });
-get("refresh").addEventListener("click", () => {
-  chartManager.retry();
-  applyReportChanges(state, { q: form.elements.q.value.trim() });
-  syncMeasures(); syncFilters(form, chips, state, changeFilters); remember(); load();
-});
+get("refresh").addEventListener("click", () => load());
 get("group").addEventListener("change", event => changeFilters({ group: event.target.value }, "Processing volume grouping updated"));
 vendorSort.addEventListener("change", event => changeFilters({ vendorSort: event.target.value }, "Vendor ranking updated"));
 measure.addEventListener("change", event => {
@@ -289,14 +248,9 @@ measure.addEventListener("change", event => {
 workflowCurrency.addEventListener("change", event => changeFilters({ currency: event.target.value }));
 billForm.addEventListener("submit", event => {
   event.preventDefault();
-  billFilters = {
-    q: billForm.elements.q.value.trim(),
-    vendor: billForm.elements.vendor.value,
-    status: billForm.elements.status.value,
-  };
+  billVendor = billForm.elements.vendor.value;
   state.page = 1;
-  if (form.elements.q.value.trim() !== state.q) changeFilters({});
-  else load("", true);
+  load("", true);
 });
 get("bill-filter-clear").addEventListener("click", () => {
   billForm.reset();
@@ -304,7 +258,6 @@ get("bill-filter-clear").addEventListener("click", () => {
 });
 
 function movePage(delta) {
-  if (pendingSearch !== undefined || form.elements.q.value.trim() !== state.q) { changeFilters({ q: form.elements.q.value.trim() }); return; }
   state.page += delta; remember(); load("", true);
 }
 previous.addEventListener("click", () => movePage(-1));
@@ -332,4 +285,5 @@ csv.addEventListener("click", async () => {
   finally { if (!signal.aborted) csv.disabled = false; }
 });
 syncSort(); syncMeasures(); syncPeriod(); syncFilters(form, chips, state, changeFilters);
+syncExportLink();
 load();

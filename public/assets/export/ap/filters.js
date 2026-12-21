@@ -1,33 +1,19 @@
 import { statusLabels } from "./chart-data.js";
 
-export const filterKeys = ["q", "from", "to", "currency", "vendor", "gl", "type", "status", "flag", "stage"];
+export const filterKeys = ["from", "to", "currency", "vendor", "gl", "type", "status", "flag", "stage"];
 export const initialState = {
-  q: "", from: "", to: "", currency: "all", vendor: "", gl: "", type: "", status: "", flag: "", stage: "",
+  from: "", to: "", currency: "all", vendor: "", gl: "", type: "", status: "", flag: "", stage: "",
   group: "month", sort: "date", direction: "desc", page: 1,
   vendorSort: "count", approvalMode: "count",
 };
-const labels = { q: "Search", from: "From", to: "Through", currency: "Currency", vendor: "Vendor",
+const labels = { from: "From", to: "Through", currency: "Currency", vendor: "Vendor",
   gl: "GL account", status: "Bill status", type: "Type", flag: "Queue", stage: "Progress" };
-const flags = { ready: "Ready to export", exceptions: "Needs attention", vendor_setup: "Vendor setup required",
+const flags = { ready: "Ready to export", intacct_ready: "Ready to export", exceptions: "Needs attention", vendor_setup: "Vendor setup required",
   review: "Review or correction needed", aging: "Approval queue aging", retry: "Export needs a retry" };
-
-export function addWorkflowQueues(field) {
-  const group = document.createElement("optgroup");
-  group.label = "Work queues";
-  for (const [key, label] of Object.entries(flags)) group.append(new Option(label, "queue:" + key));
-  field.append(group);
-}
-
-export function readFilter(field) {
-  if (field.name === "status" && field.value.startsWith("queue:")) {
-    return { flag: field.value.slice("queue:".length) };
-  }
-  return { [field.name]: field.value };
-}
 
 export function applyReportChanges(state, changes) {
   const next = { ...changes };
-  // Status and work queue share the same control and replace each other.
+  // Workflow selections from KPIs and charts replace each other.
   if (next.flag || Object.hasOwn(next, "status")) next.stage = "";
   if (next.flag) next.status = "";
   else if (Object.hasOwn(next, "status")) next.flag = "";
@@ -43,6 +29,14 @@ export function queryParams(state) {
   }
   params.set("vendor_order", state.vendorSort);
   return params;
+}
+
+export function sharedReportFilters(state) {
+  const query = new URLSearchParams();
+  for (const key of filterKeys) {
+    if (state[key] !== initialState[key]) query.set(key, state[key]);
+  }
+  return query;
 }
 
 function localDate(date) {
@@ -71,10 +65,9 @@ export function updateOptions(form, options, state) {
 
 export function syncFilters(form, chips, state, change) {
   chips.replaceChildren();
-  form.elements.status.value = state.flag ? "queue:" + state.flag : state.status;
   for (const key of filterKeys) {
-    const field = form.elements[key === "flag" ? "status" : key];
-    if (field && field !== form.elements.status && field.value !== state[key]) field.value = state[key];
+    const field = form.elements[key];
+    if (field && field.value !== state[key]) field.value = state[key];
     if (state[key] === initialState[key]) continue;
     const name = filterName(form, state, key);
     const chip = document.createElement("button");
@@ -97,7 +90,7 @@ function filterName(form, state, key) {
 }
 
 export function describeFilterChange(form, state, changed) {
-  const key = ["flag", "status", "vendor", "gl", "currency", "type", "from", "to", "q"].find(name => changed.includes(name));
+  const key = ["flag", "status", "vendor", "gl", "currency", "type", "from", "to"].find(name => changed.includes(name));
   if (!key) return "";
   if (key === "from" || key === "to") return state.from || state.to ? "Date range applied" : "Date range cleared";
   if (key === "flag" || key === "status") {
@@ -106,6 +99,5 @@ export function describeFilterChange(form, state, changed) {
     return state.status ? "Showing " + filterName(form, state, "status").toLowerCase() + " bills" : "Showing all statuses";
   }
   if (state[key] === initialState[key]) return labels[key] + " filter cleared";
-  if (key === "q") return "Search applied: " + state.q;
   return "Filtered by " + labels[key].toLowerCase().replace("gl account", "GL account") + ": " + filterName(form, state, key);
 }

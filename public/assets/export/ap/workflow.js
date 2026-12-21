@@ -1,13 +1,20 @@
 import { money, number, statusLabels } from "./chart-data.js";
 import { createDataFeeder } from "./data-feeder.js";
-import { initialState, queryParams } from "./filters.js";
+import { initialState, queryParams, sharedReportFilters } from "./filters.js";
+import { readReportState } from "./report-state.js";
 import { button } from "./tables.js";
 import { createToast } from "./toast.js";
 
 const workflow = document.querySelector("#ap-export-workflow");
 const get = name => workflow.querySelector("[data-" + name + "]");
 const feeder = createDataFeeder(JSON.parse(workflow.dataset.feeder));
-const state = { ...initialState, flag: "intacct_ready" };
+const dashboardScope = sharedReportFilters(readReportState(location.search));
+const state = { ...initialState, ...Object.fromEntries(dashboardScope) };
+get("queue-clear").hidden = dashboardScope.size === 0;
+const dashboardLink = document.querySelector("[data-dashboard-link]");
+const dashboardUrl = new URL(dashboardLink.href);
+dashboardUrl.search = dashboardScope.toString();
+dashboardLink.href = dashboardUrl.href;
 const list = get("queue-bills");
 const previewTitle = workflow.querySelector("#ap-preview-title");
 const previewContent = get("preview-content");
@@ -102,9 +109,12 @@ async function loadQueue() {
   const { signal } = queueRequest;
   get("queue").setAttribute("aria-busy", "true");
   get("queue-previous").disabled = get("queue-next").disabled = true;
+  get("queue-empty").hidden = true;
   message("queue", "Loading bills…");
   try {
-    const { invoices, total, page, pages } = await (await feeder).loadInvoices(queryParams(state), signal);
+    const params = queryParams(state);
+    params.set("ready_only", "1");
+    const { invoices, total, page, pages } = await (await feeder).loadInvoices(params, signal);
     if (signal.aborted) return;
     state.page = page;
     list.replaceChildren(...invoices.map(invoice => {
@@ -124,6 +134,7 @@ async function loadQueue() {
       return row;
     }));
     message("queue", Number(total) ? number(total) + (Number(total) === 1 ? " ready bill" : " ready bills") : "No bills are ready to export.");
+    get("queue-empty").hidden = Number(total) > 0;
     get("queue-pagination").hidden = pages <= 1;
     get("queue-page").textContent = "Page " + number(page) + " of " + number(pages);
     get("queue-previous").disabled = page <= 1;

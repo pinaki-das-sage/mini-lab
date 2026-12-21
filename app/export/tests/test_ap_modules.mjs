@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createChartHistory } from "../../../public/assets/export/ap/chart-history.js";
 import { readFileSync } from "node:fs";
 import { buildChartData } from "../../../public/assets/export/ap/chart-data.js";
-import { initialState, applyReportChanges, queryParams } from "../../../public/assets/export/ap/filters.js";
+import { initialState, applyReportChanges, queryParams, sharedReportFilters } from "../../../public/assets/export/ap/filters.js";
 import { readReportState, reportKey } from "../../../public/assets/export/ap/report-state.js";
 import { createDataFeeder, registerDataLoader, validateReport } from "../../../public/assets/export/ap/data-feeder.js";
 
@@ -18,9 +18,10 @@ assert.deepEqual(model.series.map(series => series.values), [[1, 0, 0], [0, 0, 2
 assert.deepEqual(model.series.map(series => series.filter.stage), ["exported", "approved", "open"]);
 assert.equal(buildChartData(report, { ...state, from: "2000-01-01", to: "2026-12-31" }).trend.rows.length, 120);
 assert.equal(buildChartData(report, { ...state, from: "2000-01-01", to: "2026-12-31" }).trend.limited, true);
-const restored = readReportState("currency=USD&vendor=12&stage=approved&page=2&engine=d3&sort=amount&vendorSort=value", "chartjs", ["chartjs", "echarts", "d3"]);
-assert.equal(restored.vendor, "12"); assert.equal(restored.stage, "approved"); assert.equal(restored.page, 2); assert.equal(restored.engine, "d3");
-assert.equal(readReportState("engine=__proto__&page=-2&vendor=bad", "chartjs", ["chartjs"]).engine, "chartjs");
+const restored = readReportState("currency=USD&vendor=12&stage=approved&page=2&engine=d3&sort=amount&vendorSort=value&q=old-search");
+assert.equal(restored.vendor, "12"); assert.equal(restored.stage, "approved"); assert.equal(restored.page, 2);
+assert.equal(sharedReportFilters(restored).toString(), "currency=USD&vendor=12&stage=approved");
+assert.equal(readReportState("engine=__proto__&page=-2&vendor=bad").page, 1);
 assert.equal(reportKey(state), reportKey({ ...state, page: 2, sort: "amount" }), "Paging must reuse the report");
 assert.notEqual(reportKey(state), reportKey({ ...state, vendor: "2" }));
 applyReportChanges(restored, { status: "DRAFT" }); assert.equal(restored.stage, "");
@@ -67,7 +68,7 @@ assert.deepEqual(clicked, { from: "2026-12-01", to: "2026-12-31", stage: "approv
 let managerSource = readFileSync(new URL("../../../public/assets/export/ap/charts/manager.js", import.meta.url), "utf8")
   .replace('import { loadChartLibrary } from "../../chart-loader.js";', 'const loadChartLibrary = async () => {};')
   .replace('import { pointLabel } from "../chart-data.js";', 'const pointLabel = row => row.label;')
-  .replaceAll(/adapter: \(\) => import\("\.\/[a-z]+\.js"\)/g, 'adapter: async () => ({ renderChart: globalThis.mockRender })');
+  .replace('import { renderChart } from "./chartjs.js";', 'const renderChart = globalThis.mockRender;');
 class Element {
   constructor(tag = "div") { this.tag = tag; this.children = []; this.value = ""; this.dataset = {}; this.classList = { remove() {} }; }
   get options() { return this.children; }
@@ -84,7 +85,7 @@ let oldClick;
 globalThis.mockRender = (container, model, select) => { oldClick = select; return { destroy() {}, resize() {} }; };
 const { createChartManager } = await import("data:text/javascript;base64," + Buffer.from(managerSource).toString("base64"));
 const accepted = [];
-const manager = createChartManager([{ dataset: { widget: "vendor" }, querySelector: key => elements[key] }], new Element("select"), new Element(), filter => accepted.push(filter), () => {});
+const manager = createChartManager([{ dataset: { widget: "vendor" }, querySelector: key => elements[key] }], new Element(), filter => accepted.push(filter));
 manager.update({ vendor: { kind: "vendor", rows: [{ label: "Vendor", value: 1, filter: { vendor: "1" } }], format: String } }, false);
 await new Promise(resolve => setTimeout(resolve, 0));
 assert.equal(typeof oldClick, "function");

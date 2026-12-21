@@ -12,6 +12,6 @@ Purpose: Displays the learning dashboard using the shared Smarty layout.
   <article class="card"><h2>Master Data</h2><p>Vendors, GL accounts and mapping IDs.</p><a href="{$base_path|escape}/master_data/index.php">Open Master Data</a></article>
   <article class="card"><h2>Ingestion</h2><p>Secure file intake and AI-assisted extraction.</p><a href="{$base_path|escape}/ingestion/index.php">Open Ingestion</a></article>
   <article class="card"><h2>Approvals</h2><p>GL coding, decisions and audit history.</p><a href="{$base_path|escape}/approvals/index.php">Open Approvals</a></article>
-  <article class="card"><h2>Export</h2><p>Finance metrics and payload previews.</p><a href="{$base_path|escape}/export/index.php">Open Export</a></article>
+  <article class="card"><h2>Export</h2><p>Review ready bills and copy Sage Intacct payloads.</p><a href="{$base_path|escape}/export/index.php">Open Export</a></article>
 </section>
 {/block}

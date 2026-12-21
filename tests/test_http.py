@@ -85,11 +85,14 @@ def main():
             assert status == 200 and mounted_login['user']['role'] == 'admin'
             status, _ = request(mounted, base, '/mini/public/api/index.php/users')
             assert status == 200
+            status, mounted_dashboard = request(mounted, base, '/mini/public/dashboard/index.php')
+            assert status == 200 and '/mini/public/assets/export/ap/dashboard.js' in mounted_dashboard
+            assert 'data-api="/mini/public/api/index.php/export"' in mounted_dashboard
+            assert 'API documentation' not in mounted_dashboard and '/swagger.html' not in mounted_dashboard
             mounted_export_path = '/mini/public/export/index.php'
             status, mounted_export = request(mounted, base, mounted_export_path)
-            assert status == 200 and '/mini/public/assets/export/ap/dashboard.js' in mounted_export
-            assert 'data-api="/mini/public/api/index.php/export"' in mounted_export
-            assert 'API documentation' not in mounted_export and '/swagger.html' not in mounted_export
+            assert status == 200 and '/mini/public/assets/export/ap/workflow.js' in mounted_export
+            assert 'href="/mini/public/dashboard/index.php"' in mounted_export
             for filename in ('ap/dashboard.js', 'ap/dashboard.css', 'ap/charts/manager.js', 'chart-loader.js'):
                 status, asset = request(mounted, base, '/mini/public/assets/export/' + filename)
                 assert status == 200 and asset, filename
@@ -155,16 +158,21 @@ def main():
             assert status == 422
             status, _ = request(admin, base, '/api/index.php/export/vendor-spend', 'POST')
             assert status == 405
-            status, page = request(admin, base, '/export/index.php')
+            status, page = request(admin, base, '/dashboard/index.php')
             assert status == 200 and 'Finance overview' in page and 'Primary navigation' in page
             assert '/assets/export/ap/dashboard.js' in page and 'Recent bills' in page
-            assert 'id="ap-engine"' in page and 'PENDING_APPROVAL' in page
-            for view in ['ap', 'overview', 'chartjs']:
+            assert all(removed not in page for removed in (
+                'id="ap-engine"', 'id="ap-search"', 'id="ap-status"', 'id="ap-saved-views"', 'Chart.js overview', 'ECharts studio'
+            ))
+            nav = re.search(r'<nav aria-label="Primary navigation">(.*?)</nav>', page, re.S).group(1)
+            assert re.findall(r'>([^<]+)</a>', nav) == ['Home', 'Master Data', 'Ingestion', 'Approvals', 'Dashboard', 'Export', 'Users']
+            for view in ['ap', 'overview', 'chartjs', 'studio', 'echarts']:
                 status, detail_page = request(admin, base, '/export/index.php?view=' + view)
                 assert status == 200 and detail_page == page
-            for view in ['studio', 'echarts']:
-                status, detail_page = request(admin, base, '/export/index.php?view=' + view)
-                assert status == 200 and detail_page == page
+            for path in ['/export/index.php', '/export/index.php?view=export']:
+                status, workflow = request(admin, base, path)
+                assert status == 200 and 'Ready to export' in workflow and '/assets/export/ap/workflow.js' in workflow
+                assert 'Recent bills' not in workflow
             for query in ['view=unknown', 'view[]=echarts']:
                 status, _ = request(admin, base, '/export/index.php?' + query)
                 assert status == 404
@@ -184,6 +192,8 @@ def main():
             assert status == 403
             status, _ = request(graduate, base, '/export/index.php')
             assert status == 403
+            status, _ = request(graduate, base, '/dashboard/index.php')
+            assert status == 403
             status, choices = request(graduate, base, catalog)
             assert status == 200 and set(choices) == {'master-data'}
             assert request(graduate, base, specs + 'master_data/master-data.yaml')[0] == 200
@@ -197,6 +207,8 @@ def main():
             status, data = request(graduate, base, '/api/index.php/export/vendor-spend')
             assert status == 200 and len(data['vendors']) == 2
             status, _ = request(graduate, base, '/export/index.php')
+            assert status == 200
+            status, _ = request(graduate, base, '/dashboard/index.php')
             assert status == 200
             status, choices = request(graduate, base, catalog)
             assert status == 200 and set(choices) == {'export'}

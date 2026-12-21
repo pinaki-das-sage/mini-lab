@@ -8,7 +8,7 @@ export function loadChartLibrary(library) {
     function fail() {
       clearTimeout(timer);
       script.remove();
-      reject(new Error(library.label + " could not load. Try again or choose another engine."));
+      reject(new Error(library.label + " could not load. Use Refresh to try again."));
     }
     const timer = setTimeout(fail, 10000);
     script.onerror = fail;

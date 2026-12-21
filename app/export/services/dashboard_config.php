@@ -7,8 +7,4 @@ return [
     // A custom same-origin ES module can export createLoader(settings).
     'module' => null,
     'settings' => ['url' => '../api/index.php/export'],
-    'charts' => [
-        'default' => 'chartjs',
-        'engines' => ['chartjs', 'echarts', 'd3', 'apexcharts'],
-    ],
 ];

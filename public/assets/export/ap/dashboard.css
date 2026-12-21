@@ -153,20 +153,9 @@
   .ap-plot { height: 250px; }
 }
 
-.ap-view-tabs { display: flex; gap: .4rem; flex-wrap: wrap; border-bottom: 1px solid var(--ap-line); padding: .5rem 0 .8rem; }
-.ap-view-tabs a { padding: .55rem .85rem; border-radius: .5rem; text-decoration: none; color: var(--ap-muted); font-weight: 650; }
-.ap-view-tabs a[aria-current=page] { color: #fff; background: var(--ap-accent); }
-.ap-dashboard-views a { font-size: .86rem; }
 .ap-fields > input, .ap-fields > select { align-self: end; }
-.ap-fields > label[for=ap-search], .ap-fields > label[for=ap-status] { align-self: end; }
-.ap-saved { margin: .85rem 0; }
-.ap-saved summary { cursor: pointer; color: var(--ap-accent); font-weight: 650; }
-.ap-saved .ap-actions { margin-top: .8rem; align-items: end; }
-.ap-saved label { display: grid; gap: .3rem; }
-.ap-saved p { font-size: .8rem; margin-top: .6rem; }
 .ap-plot[data-pending=true] { opacity: .45; pointer-events: none; }
 .ap-plot[data-pending=true]::after { content: 'Updating...'; position: absolute; inset: 45% 0 auto; text-align: center; font-weight: 650; }
-@media (max-width: 485px) { .ap-fields { grid-template-columns: minmax(0, 1fr); } .ap-saved .ap-actions > * { width: 100%; } }
 
 .ap-chart-card .ap-row > select { width: auto; max-width: 100%; min-width: 7rem; }
 .ap .ap-mobile-hint { display: none; }

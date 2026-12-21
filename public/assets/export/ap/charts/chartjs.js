@@ -5,7 +5,7 @@ import { pointLabel } from "../chart-data.js";
 const compact = value => Intl.NumberFormat(undefined, { notation: "compact" }).format(value);
 
 export function renderChart(container, model, select) {
-  const { rows, series, kind, format, appearance } = chartAppearance("chartjs", model);
+  const { rows, series, kind, format, appearance } = chartAppearance(model);
   const canvas = document.createElement("canvas");
   const plot = reportPlot(container, { ...model, rows, series }, select);
   plot.append(canvas);

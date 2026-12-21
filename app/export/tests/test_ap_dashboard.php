@@ -39,7 +39,7 @@ checkAp($dashboard(['q' => 'ARC'])['summary']['INVOICE_COUNT'] === 1, 'Case-inse
 checkAp($dashboard(['q' => '%'])['summary']['INVOICE_COUNT'] === 0, 'Literal search');
 checkAp($dashboard(['status' => 'PENDING_APPROVAL', 'approval' => 'OTHER'])['invoices'] === [], 'Intersecting filters');
 checkAp($dashboard(['approval' => 'OTHER'])['summary']['TOTAL_VALUE'] === 16, 'Other workflow states');
-checkAp($dashboard(['flag' => 'ready'])['summary']['INVOICE_COUNT'] === 1, 'Export readiness');
+checkAp($dashboard(['flag' => 'ready'])['summary']['INVOICE_COUNT'] === 0, 'Taxed bills are not payload-ready');
 checkAp($dashboard(['flag' => 'exceptions'])['summary']['INVOICE_COUNT'] === 20, 'Exception filter');
 checkAp($dashboard(['sort' => 'amount', 'direction' => 'asc'])['invoices'][0]['TOTAL_AMOUNT'] === 0, 'Amount sorting');
 checkAp($dashboard(['group' => 'week'])['trend'][0]['PERIOD_START'] === '2025-02-24', 'ISO-week grouping');
@@ -131,4 +131,25 @@ checkAp($previewDb->selectOne('SELECT STATUS, EXPORTED_AT, INTACCT_BILL_ID FROM 
 $previewDb->execute('UPDATE GL_ACCOUNTS SET INTACCT_GL_ACCOUNT_ID = NULL WHERE GL_ACCOUNT_ID = 1');
 checkAp(apInvoicePage($previewDb, $queue, false)['total'] === 0 && !apIntacctPreview($previewDb, '1')['ready'],
     'Missing external GL mappings block the queue and preview');
+
+$readyDb = new ApFixture();
+$readyDb->execute('UPDATE INVOICES SET TAX_AMOUNT = 0, TOTAL_AMOUNT = 100 WHERE INVOICE_ID = 1');
+$readyDb->execute("UPDATE INVOICES SET VENDOR_ID = 1, STATUS = 'APPROVED', DUE_DATE = '2025-06-01'
+    WHERE STATUS = 'DRAFT'");
+$readyDb->execute("INSERT INTO INVOICE_ITEMS (INVOICE_ID, LINE_NUMBER, DESCRIPTION, QUANTITY, UNIT_PRICE, LINE_AMOUNT, GL_ACCOUNT_ID)
+    SELECT INVOICE_ID, 1, 'Eligible test line', 1, 0, 0, 1 FROM INVOICES WHERE INVOICE_ID >= 6");
+$reportScope = ['currency' => 'USD', 'vendor' => '1', 'gl' => '1', 'from' => '2025-03-01', 'to' => '2025-05-04', 'type' => 'invoice'];
+$readyCount = (int) apDashboard($readyDb, apFilters($reportScope), false)['summary']['READY_COUNT'];
+$first = apInvoicePage($readyDb, apFilters($reportScope + ['ready_only' => '1']), false);
+$last = apInvoicePage($readyDb, apFilters($reportScope + ['ready_only' => '1', 'page' => '2']), false);
+$queueIds = array_column(array_merge($first['invoices'], $last['invoices']), 'INVOICE_ID');
+checkAp($first['pages'] > 1 && $readyCount === $first['total'] && $first['total'] === count(array_unique($queueIds)),
+    'Dashboard count equals all paginated ready IDs under the same date, vendor, GL, currency and type');
+checkAp(array_column(apInvoicePage($readyDb, apFilters($reportScope + ['flag' => 'ready']), false)['invoices'], 'INVOICE_ID')
+    === array_slice($queueIds, 0, 15), 'The readiness flag returns the same ready bills');
+checkAp(apInvoicePage($readyDb, apFilters($reportScope + ['ready_only' => '1', 'flag' => 'retry']), false)['total'] === 0,
+    'Ready-only selection keeps workflow filters');
+foreach ($queueIds as $id) {
+    checkAp(apIntacctPreview($readyDb, (string) $id)['ready'], 'Every bill in the queue produces a preview');
+}
 echo "Draft integration and Intacct preview, queue, validation and read-only checks passed.\n";

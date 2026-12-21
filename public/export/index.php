@@ -1,6 +1,6 @@
 <?php
 /**
- * Purpose: Renders Team 4 dashboard and export pages through the shared Smarty layout.
+ * Purpose: Renders the AP Bill export workflow and redirects legacy dashboard links.
  *
  * @author    Pinaki Das <pinaki.das@sage.com>
  * @copyright 2026 Sage Intacct Corporation, All Rights Reserved
@@ -17,26 +17,23 @@ if (($_SERVER['PATH_INFO'] ?? '') !== '') {
     http_response_code(404);
     exit;
 }
-$view = $_GET['view'] ?? 'overview';
-require_once dirname(__DIR__, 2) . '/app/export/services/vendor_spend.php';
-if (!is_string($view) || !in_array($view, ['overview', 'studio', 'ap', 'chartjs', 'echarts'], true)) {
+$view = $_GET['view'] ?? null;
+if (in_array($view, ['overview', 'studio', 'ap', 'chartjs', 'echarts'], true)
+    || ($view === null && array_key_exists('engine', $_GET))) {
+    $query = array_diff_key($_GET, array_flip(['view', 'engine', 'q']));
+    $destination = intelliFlowUrl('/dashboard/index.php');
+    header('Location: ' . $destination . ($query ? '?' . http_build_query($query) : ''));
+    exit;
+}
+if ($view !== null && $view !== 'export') {
     http_response_code(404);
-    intelliFlowRender('error.tpl', ['title' => 'Page not found', 'user' => $user, 'message' => 'Unknown finance dashboard page.']);
+    intelliFlowRender('error.tpl', ['title' => 'Page not found', 'user' => $user, 'message' => 'Unknown Export page.']);
     exit;
 }
 $config = require dirname(__DIR__, 2) . '/app/export/services/dashboard_config.php';
-if ($view === 'export') {
-    intelliFlowRender('export/workflow.tpl', [
-        'user' => $user,
-        'title' => 'Ready to export',
-        'export_page' => 'export',
-        'feeder_config' => json_encode($config, JSON_THROW_ON_ERROR),
-    ]);
-    exit;
-}
-intelliFlowRender('export/export.tpl', [
+intelliFlowRender('export/workflow.tpl', [
     'user' => $user,
-    'title' => 'Finance overview',
+    'title' => 'Ready to export',
+    'export_page' => 'export',
     'feeder_config' => json_encode($config, JSON_THROW_ON_ERROR),
-    'invoice_statuses' => intelliFlowInvoiceStatuses(),
 ]);

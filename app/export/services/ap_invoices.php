@@ -11,13 +11,13 @@ const AP_SORTS = [
 const AP_APPROVED_UNSENT = "i.STATUS = 'APPROVED' AND i.INTACCT_BILL_ID IS NULL AND i.EXPORTED_AT IS NULL";
 const AP_CODING_MISSING = "(NOT EXISTS (SELECT 1 FROM INVOICE_ITEMS missing WHERE missing.INVOICE_ID = i.INVOICE_ID) OR
     EXISTS (SELECT 1 FROM INVOICE_ITEMS unassigned WHERE unassigned.INVOICE_ID = i.INVOICE_ID AND unassigned.GL_ACCOUNT_ID IS NULL))";
-const AP_READY = AP_APPROVED_UNSENT . ' AND LENGTH(TRIM(v.INTACCT_VENDOR_ID)) > 0 AND NOT ' . AP_CODING_MISSING;
 const AP_EXPORT_GL_MISSING = 'EXISTS (SELECT 1 FROM INVOICE_ITEMS export_line
     LEFT JOIN GL_ACCOUNTS export_gl ON export_gl.GL_ACCOUNT_ID = export_line.GL_ACCOUNT_ID
     WHERE export_line.INVOICE_ID = i.INVOICE_ID AND COALESCE(LENGTH(TRIM(export_gl.INTACCT_GL_ACCOUNT_ID)), 0) = 0)';
 const AP_EXPORT_AMOUNTS_MATCH = '(SELECT SUM(export_total.LINE_AMOUNT) FROM INVOICE_ITEMS export_total
     WHERE export_total.INVOICE_ID = i.INVOICE_ID) = i.TOTAL_AMOUNT';
-const AP_INTACCT_READY = AP_READY . ' AND NOT ' . AP_EXPORT_GL_MISSING
+const AP_READY = AP_APPROVED_UNSENT . ' AND LENGTH(TRIM(v.INTACCT_VENDOR_ID)) > 0 AND NOT ' . AP_CODING_MISSING
+    . ' AND NOT ' . AP_EXPORT_GL_MISSING
     . " AND LENGTH(TRIM(i.INVOICE_NUMBER)) > 0 AND i.INVOICE_DATE IS NOT NULL
     AND i.DUE_DATE IS NOT NULL AND REGEXP_LIKE(TRIM(i.CURRENCY_CODE), '^[A-Z]{3}$', 'c')"
     . ' AND i.TAX_AMOUNT = 0 AND ' . AP_EXPORT_AMOUNTS_MATCH;
@@ -26,7 +26,7 @@ const AP_REVIEW = "(i.STATUS IN ('PENDING_REVIEW', 'REJECTED') OR " . AP_CODING_
 const AP_RETRY = "i.STATUS = 'EXPORT_FAILED'";
 const AP_QUEUES = [
     'ready' => AP_READY, 'vendor_setup' => AP_VENDOR_SETUP, 'review' => AP_REVIEW, 'retry' => AP_RETRY,
-    'intacct_ready' => AP_INTACCT_READY,
+    'intacct_ready' => AP_READY,
 ];
 const AP_INVOICE_COLUMNS = "i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.STATUS, i.TOTAL_AMOUNT,
     TRIM(i.CURRENCY_CODE) AS CURRENCY_CODE, TO_CHAR(i.INVOICE_DATE, 'YYYY-MM-DD') AS INVOICE_DATE,
@@ -73,7 +73,7 @@ function apFilters(array $input): array
     $defaults = [
         'from' => '', 'to' => '', 'vendor' => '', 'gl' => '', 'status' => '',
         'approval' => '', 'q' => '', 'flag' => '', 'type' => '', 'currency' => 'USD', 'group' => 'month',
-        'sort' => 'date', 'direction' => 'desc', 'page' => '1', 'stage' => '', 'vendor_order' => 'count',
+        'sort' => 'date', 'direction' => 'desc', 'page' => '1', 'stage' => '', 'vendor_order' => 'count', 'ready_only' => '0',
     ];
     $filters = array_replace($defaults, array_intersect_key($input, $defaults));
     foreach ($filters as $name => $value) {
@@ -105,7 +105,7 @@ function apFilters(array $input): array
         'flag' => ['', ...array_keys(AP_QUEUES), 'exceptions', 'aging'], 'type' => ['', 'invoice', 'expense'],
         'group' => ['day', 'week', 'month'],
         'stage' => ['', 'exported', 'approved', 'open'], 'vendor_order' => ['count', 'value', 'name'],
-        'sort' => array_keys(AP_SORTS), 'direction' => ['asc', 'desc'],
+        'sort' => array_keys(AP_SORTS), 'direction' => ['asc', 'desc'], 'ready_only' => ['0', '1'],
     ];
     foreach ($choices as $name => $allowed) {
         if (!in_array($filters[$name], $allowed, true)) {
@@ -173,6 +173,9 @@ function apInvoiceScope(array $filters, ?string $approvalTime = null): array
     }
     if ($filters['flag'] !== '') {
         $where[] = '(' . apQueueCondition($filters['flag'], $approvalTime) . ')';
+    }
+    if ($filters['ready_only'] === '1' && !in_array($filters['flag'], ['ready', 'intacct_ready'], true)) {
+        $where[] = '(' . AP_READY . ')';
     }
     if ($filters['q'] !== '') {
         $where[] = '(INSTR(UPPER(i.INVOICE_NUMBER), UPPER(:search)) > 0

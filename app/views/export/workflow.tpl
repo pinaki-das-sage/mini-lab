@@ -5,18 +5,21 @@
 {/block}
 {block name='content'}
 <div class="ap" id="ap-export-workflow" data-feeder="{$feeder_config|escape}">
-  {include file='export/tabs.tpl'}
   <header class="ap-heading ap-row">
     <div><p class="ap-eyebrow">Downstream handoff</p><h1>Ready to export</h1>
       <p>Review a ready AP Bill request, then export its JSON to your clipboard.</p>
     </div>
-    <button type="button" data-queue-refresh>Refresh</button>
+    <div class="ap-actions">
+      <a href="{$base_path|escape}/export/index.php" data-queue-clear hidden>Clear dashboard filters</a>
+      <button type="button" data-queue-refresh>Refresh</button>
+    </div>
   </header>
   <noscript><p class="ap-message">Enable JavaScript to preview AP Bill requests.</p></noscript>
   <div class="ap-export-grid">
     <section aria-labelledby="ap-export-queue-title" data-queue>
       <h2 id="ap-export-queue-title">AP Bill requests</h2>
       <p class="ap-export-status" data-queue-status role="status">Loading bills…</p>
+      <p class="ap-export-status" data-queue-empty hidden>Ready bills need approval, Intacct vendor and GL mappings, bill and due dates, and matching tax-free line totals.</p>
       <ul class="ap-export-bills" data-queue-bills></ul>
       <div class="ap-actions ap-pagination" aria-label="AP Bill request pages" data-queue-pagination hidden>
         <button type="button" data-queue-previous disabled>Previous</button>

@@ -25,6 +25,7 @@ app/ingestion/ai/                   Server-side AI code
 app/views/<team>/                   Team Smarty templates
 public/assets/<team>/               Team JavaScript and CSS
 public/<team>/index.php             Team page entry point
+public/dashboard/index.php         Team 4 finance dashboard
 openapi/<team>/                     Team API contracts
 openapi/openapi.yaml                Root OpenAPI document
 public/api/index.php                Shared JSON entry point
