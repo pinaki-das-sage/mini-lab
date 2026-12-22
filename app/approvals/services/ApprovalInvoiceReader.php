@@ -34,7 +34,7 @@ final class ApprovalInvoiceReader
 
     /**
      * Every bill, newest update first; bills are shared, so there is no owner filter.
-     * A submitted bill (Submitted or Partially approved) with no required approval levels is not listed.
+     * A DRAFT bill is not listed, and neither is a submitted bill with no required approval levels.
      *
      * @return list<array<string, mixed>>
      */
@@ -48,7 +48,7 @@ final class ApprovalInvoiceReader
             . 'FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID '
             . 'LEFT JOIN (SELECT INVOICE_ID, MAX(APPROVAL_LOG_ID) AS LOG_ID FROM APPROVAL_LOGS WHERE ACTION_TYPE = \'SUBMITTED\' GROUP BY INVOICE_ID) ls ON ls.INVOICE_ID = i.INVOICE_ID '
             . 'LEFT JOIN APPROVAL_LOGS sl ON sl.APPROVAL_LOG_ID = ls.LOG_ID '
-            . 'WHERE NOT (i.STATUS IN (\'PENDING_APPROVAL\', \'PARTIALLY_APPROVED\') AND i.REQUIRED_APPROVAL_LEVELS IS NULL) '
+            . 'WHERE i.STATUS <> \'DRAFT\' AND NOT (i.STATUS IN (\'PENDING_APPROVAL\', \'PARTIALLY_APPROVED\') AND i.REQUIRED_APPROVAL_LEVELS IS NULL) '
             . 'ORDER BY i.UPDATED_AT DESC, i.INVOICE_ID DESC'
         );
 
