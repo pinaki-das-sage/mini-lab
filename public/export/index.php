@@ -18,6 +18,10 @@ if (($_SERVER['PATH_INFO'] ?? '') !== '') {
     exit;
 }
 $view = $_GET['view'] ?? 'overview';
+if ($view === 'export') {
+    intelliFlowRender('export/workflow.tpl', ['user' => $user, 'title' => 'Export']);
+    exit;
+}
 require_once dirname(__DIR__, 2) . '/app/export/services/vendor_spend.php';
 if (!is_string($view) || !in_array($view, ['overview', 'studio', 'ap', 'chartjs', 'echarts'], true)) {
     http_response_code(404);

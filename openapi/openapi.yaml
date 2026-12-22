@@ -49,6 +49,8 @@ paths:
     $ref: './export/ap.yaml#/invoice'
   /export/vendor-spend:
     $ref: './export/dashboards.yaml#/vendorSpend'
+  /export/ready-bills:
+    $ref: './export/intacct-preview.yaml#/queue'
   /export/invoices/{invoiceId}/intacct-preview:
     $ref: './export/intacct-preview.yaml#/preview'
 components:

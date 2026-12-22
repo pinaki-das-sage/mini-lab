@@ -22,7 +22,8 @@ Purpose: Defines the reusable Smarty page layout and navigation.
       {if $can_access_master_data}<a href="{$base_path|escape}/master_data/index.php">Master Data</a>{/if}
       <a href="{$base_path|escape}/ingestion/index.php">Ingestion</a>
       <a href="{$base_path|escape}/approvals/index.php">Approvals</a>
-      <a href="{$base_path|escape}/export/index.php">Export</a>
+      <a href="{$base_path|escape}/export/index.php">Dashboard</a>
+      <a href="{$base_path|escape}/export/index.php?view=export">Export</a>
       {if $user.role === 'admin'}<a href="{$base_path|escape}/users/index.php">Users</a>{/if}
     </nav>
     <div class="user-menu"><span>{$user.display_name|escape}</span>

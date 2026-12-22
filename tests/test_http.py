@@ -260,6 +260,15 @@ vm.runInNewContext(`${interceptorSource}\nglobalThis.interceptor = requestInterc
             assert status == 200 and 'Finance overview' in page and 'Primary navigation' in page
             assert '/assets/export/ap/dashboard.js' in page and 'Recent bills' in page
             assert 'id="ap-engine"' in page and 'PENDING_APPROVAL' in page
+            status, home = request(admin, base, '/index.php')
+            assert status == 200
+            assert 'href="/export/index.php">Open Dashboard</a>' in home
+            assert 'href="/export/index.php?view=export">Open Export</a>' in home
+            status, export = request(admin, base, '/export/index.php?view=export')
+            assert status == 200 and '<h1 id="export-title">Export</h1>' in export
+            assert '/assets/export/ap/workflow.js' in export
+            status, mounted_export = request(mounted, base, '/mini/public/export/index.php?view=export')
+            assert status == 200 and 'data-api="/mini/public/api/index.php/export"' in mounted_export
             for view in ['ap', 'overview', 'chartjs']:
                 status, detail_page = request(admin, base, '/export/index.php?view=' + view)
                 assert status == 200 and detail_page == page
@@ -452,8 +461,8 @@ vm.runInNewContext(`${interceptorSource}\nglobalThis.interceptor = requestInterc
             assert status == 403
             status, _ = request(graduate, base, '/api/index.php/export/vendor-spend')
             assert status == 403
-            status, _ = request(graduate, base, '/export/index.php')
-            assert status == 403
+            for path in ('/export/index.php', '/export/index.php?view=export'):
+                assert request(graduate, base, path)[0] == 403
             status, page = request(graduate, base, docs)
             assert status == 200 and 'Master Data</option>' in page and 'Complete API</option>' not in page
             assert request(graduate, base, specs + 'master_data/master-data.yaml')[0] == 200
