@@ -206,7 +206,8 @@ function intelliFlowIngestionApi(string $path): void
             if ($action === 'review' && $method === 'GET') {
                 ingestionReply(200, $review->get($id, $user));
             }
-            if ($action === 'review' && $method === 'PUT') {
+            
+            if ($action === 'review' && ($method === 'PUT' || $method === 'POST')) {
                 ingestionReply(200, $review->save($id, $user, ingestionJsonBody()));
             }
             if ($action === 'confirm' && $method === 'POST') {

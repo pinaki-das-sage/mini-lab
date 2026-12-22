@@ -251,7 +251,7 @@ window.IngestionReview = (() => {
         saveButton.disabled = true;
         try {
             fill(await request(`/uploads/${current.id}/review`, {
-                method: 'PUT',
+                method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(readDraft()),
             }));

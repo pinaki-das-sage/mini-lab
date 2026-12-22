@@ -176,3 +176,14 @@
   .upload-modal { width: calc(100vw - 1rem); max-height: 94vh; }
   .upload-modal__header, .upload-form { padding-right: 1rem; padding-left: 1rem; }
 }
+
+/* Raw JSON tab: dark code-style background. */
+#panel-json .raw-text {
+    background: #1e2433;
+    color: #e6e9f0;
+    border: 1px solid #2c3446;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    line-height: 1.5;
+}
+#panel-json .raw-text::selection { background: #3d5afe; color: #fff; }
+#panel-json .raw-text:focus-visible { outline: 3px solid #536dfe; outline-offset: 2px; }
