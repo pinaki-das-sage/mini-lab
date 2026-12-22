@@ -114,10 +114,22 @@ checkAp(array_unique(array_column($draft['invoices'], 'STATUS')) === ['DRAFT'], 
 
 $previewDb = new ApFixture();
 $queue = apFilters(['currency' => 'all', 'flag' => 'intacct_ready']);
-checkAp(apInvoicePage($previewDb, $queue, false)['total'] === 0, 'Taxed bills stay out of the Intacct queue');
+checkAp(apInvoicePage($previewDb, $queue, false)['total'] === 0, 'Taxed bills without tax codes stay out of the Intacct queue');
 $blocked = apIntacctPreview($previewDb, '1');
 checkAp(!$blocked['ready'] && $blocked['payload'] === null && str_contains($blocked['validationErrors'][0], 'tax allocation'),
     'Tax validation suppresses the payload');
+$previewDb->execute("UPDATE INVOICE_ITEMS SET TAX_CODE = 'SALES_TAX' WHERE INVOICE_ID = 1");
+$previewDb->execute('UPDATE INVOICES SET TAX_AMOUNT = 10.01, TOTAL_AMOUNT = 110.01 WHERE INVOICE_ID = 1');
+$taxed = apIntacctPreview($previewDb, '1');
+checkAp($taxed['ready'] && apInvoicePage($previewDb, $queue, false)['total'] === 1
+    && (int) apDashboard($previewDb, apFilters(['currency' => 'all']), false)['summary']['READY_COUNT'] === 1,
+    'A reconciled taxed bill is ready in the preview, dashboard, and queue');
+$entries = array_map(static fn(array $line): array => $line['taxEntries'][0], $taxed['payload']['lines']);
+checkAp(array_column($entries, 'txnTaxAmount') === ['2.00', '2.00', '6.01']
+    && $entries[2]['purchasingTaxDetail'] === ['id' => 'SALES_TAX'], 'Allocated tax preserves the recorded total to the cent');
+$previewDb->execute("UPDATE INVOICE_ITEMS SET TAX_CODE = 'OTHER_TAX' WHERE INVOICE_ID = 1 AND LINE_NUMBER = 1");
+checkAp(!apIntacctPreview($previewDb, '1')['ready'] && apInvoicePage($previewDb, $queue, false)['total'] === 0,
+    'Mixed tax codes require explicit allocations and remain out of the queue');
 $previewDb->execute('UPDATE INVOICES SET TAX_AMOUNT = 0, TOTAL_AMOUNT = 100 WHERE INVOICE_ID = 1');
 checkAp(apInvoicePage($previewDb, $queue, false)['total'] === 1, 'The Intacct queue includes eligible approved bills');
 $preview = apIntacctPreview($previewDb, '1');

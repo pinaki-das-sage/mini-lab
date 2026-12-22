@@ -624,6 +624,7 @@ def check_export_workflow(cdp, base, cookie):
     cdp.call("Network.setCookie", url=base, name=cookie.name, value=cookie.value)
     cdp.call("Page.navigate", url=base + "/dashboard/index.php?currency=USD&vendor=1&gl=1&from=2025-05-04&to=2025-05-04")
     cdp.wait("document.querySelector('#ap-kpis .ap-kpi:nth-child(3) strong')?.textContent === '1'")
+    assert cdp.evaluate("document.querySelector('#ap-rows .ap-badge').textContent") == "Ready to export"
     cdp.click("nav [data-export-link]")
     cdp.wait("location.pathname === '/export/index.php' && location.search.includes('vendor=1')")
     cdp.wait("document.querySelector('[data-queue-bills] button') !== null")
@@ -648,7 +649,9 @@ def check_export_workflow(cdp, base, cookie):
         cdp.evaluate("document.querySelector('[data-preview-status]').textContent")
     )
     result = cdp.call("Runtime.evaluate", expression="navigator.clipboard.readText()", awaitPromise=True, returnByValue=True)
-    assert json.loads(result["result"]["value"])["lines"][2]["txnAmount"] == "60.00"
+    copied_line = json.loads(result["result"]["value"])["lines"][2]
+    assert copied_line["txnAmount"] == "60.00"
+    assert copied_line["taxEntries"] == [{"purchasingTaxDetail": {"id": "SALES_TAX"}, "txnTaxAmount": "6.00"}]
     cdp.evaluate("""Object.defineProperty(navigator, 'clipboard', {value: {
       writeText: () => Promise.reject(new Error('Clipboard blocked'))
     }}); true""")
@@ -721,7 +724,7 @@ def main():
         check_swagger(cdp, base)
         # Exercise ready, approved but ineligible, and extracted bills in the isolated fixture.
         with (temporary / "app/bootstrap.php").open("a", encoding="utf8") as bootstrap:
-            bootstrap.write("\nintelliFlowDatabase()->execute('UPDATE INVOICES SET TAX_AMOUNT = 0, TOTAL_AMOUNT = 100 WHERE INVOICE_ID = 1');")
+            bootstrap.write("\nintelliFlowDatabase()->execute(\"UPDATE INVOICE_ITEMS SET TAX_CODE = 'SALES_TAX' WHERE INVOICE_ID = 1\");")
             bootstrap.write("\nintelliFlowDatabase()->execute(\"UPDATE INVOICES SET STATUS = 'APPROVED' WHERE INVOICE_ID = 5\");")
             bootstrap.write("\nintelliFlowDatabase()->execute(\"UPDATE INVOICES SET STATUS = 'EXTRACTED' WHERE INVOICE_ID = 6\");")
         check_ready_http(base, cookie)

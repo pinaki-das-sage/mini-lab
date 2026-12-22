@@ -5,12 +5,19 @@ require_once __DIR__ . '/ap_invoices.php';
 
 function apIntacctPreview($db, string $id): ?array
 {
+    // Differences between rounded running totals allocate every cent, including the rounding remainder.
+    $runningTotal = 'SUM(li.LINE_AMOUNT) OVER (ORDER BY li.LINE_NUMBER ROWS UNBOUNDED PRECEDING)';
     // A single Oracle statement keeps readiness, header and lines on one read snapshot.
     $rows = $db->select('SELECT ' . AP_INVOICE_COLUMNS . ', v.VENDOR_CODE, v.INTACCT_VENDOR_ID,
-        i.SUBTOTAL_AMOUNT, i.TAX_AMOUNT, ' . AP_ITEM_COLUMNS . ", g.INTACCT_GL_ACCOUNT_ID, li.PROJECT_CODE,
+        i.SUBTOTAL_AMOUNT, i.TAX_AMOUNT, ' . AP_ITEM_COLUMNS . ", g.INTACCT_GL_ACCOUNT_ID, li.PROJECT_CODE, TRIM(li.TAX_CODE) AS TAX_CODE,
         TO_CHAR(li.LINE_AMOUNT, 'FM9999999999999990D00', 'NLS_NUMERIC_CHARACTERS = ''.,''') AS TXN_AMOUNT,
+        TO_CHAR(CASE WHEN i.TAX_AMOUNT > 0 AND li.LINE_AMOUNT > 0 THEN
+            ROUND(i.TAX_AMOUNT * ({$runningTotal} * 1.0 / NULLIF(i.SUBTOTAL_AMOUNT, 0)), 2)
+            - ROUND(i.TAX_AMOUNT * (({$runningTotal} - li.LINE_AMOUNT) * 1.0 / NULLIF(i.SUBTOTAL_AMOUNT, 0)), 2)
+            END, 'FM9999999999999990D00', 'NLS_NUMERIC_CHARACTERS = ''.,''') AS TXN_TAX_AMOUNT,
         CASE WHEN " . AP_APPROVED_UNSENT . ' THEN 1 ELSE 0 END AS APPROVED_UNSENT,
         CASE WHEN ' . AP_EXPORT_AMOUNTS_MATCH . ' THEN 1 ELSE 0 END AS AMOUNTS_MATCH,
+        CASE WHEN ' . AP_EXPORT_TAX_SUPPORTED . ' THEN 1 ELSE 0 END AS TAX_SUPPORTED,
         CASE WHEN ' . AP_READY . ' THEN 1 ELSE 0 END AS READY_FOR_EXPORT
         FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID
         LEFT JOIN INVOICE_ITEMS li ON li.INVOICE_ID = i.INVOICE_ID
@@ -51,10 +58,11 @@ function apIntacctPreview($db, string $id): ?array
             $errors[] = 'Assign an Intacct GL account to line ' . $item['LINE_NUMBER'] . '.';
         }
     }
-    if ((float) $row['TAX_AMOUNT'] !== 0.0) {
-        $errors[] = 'This bill has tax, but the invoice data does not provide an Intacct tax allocation for each line.';
-    } elseif ($items !== [] && !(int) $row['AMOUNTS_MATCH']) {
-        $errors[] = 'The line amounts must add up to the bill total.';
+    if (!(int) $row['TAX_SUPPORTED']) {
+        $errors[] = 'This bill needs a single Intacct tax code on all positive-amount lines for proportional tax allocation.';
+    }
+    if ($items !== [] && !(int) $row['AMOUNTS_MATCH']) {
+        $errors[] = 'Line amounts must add up to the subtotal, and the subtotal plus tax must equal the bill total.';
     }
     if (!(int) $row['READY_FOR_EXPORT'] && $errors === []) {
         $errors[] = 'This bill is no longer ready for export.';
@@ -78,10 +86,19 @@ function apIntacctBillPayload(array $invoice, array $items): array
         'createdDate' => $invoice['INVOICE_DATE'],
         'dueDate' => $invoice['DUE_DATE'],
         'currency' => ['txnCurrency' => $invoice['CURRENCY_CODE']],
-        'lines' => array_map(static fn(array $item): array => [
-            'glAccount' => ['id' => trim($item['INTACCT_GL_ACCOUNT_ID'])],
-            'txnAmount' => $item['TXN_AMOUNT'],
-            'memo' => $item['DESCRIPTION'],
-        ], $items),
+        'lines' => array_map(static function (array $item): array {
+            $line = [
+                'glAccount' => ['id' => trim($item['INTACCT_GL_ACCOUNT_ID'])],
+                'txnAmount' => $item['TXN_AMOUNT'],
+                'memo' => $item['DESCRIPTION'],
+            ];
+            if ($item['TXN_TAX_AMOUNT'] !== null) {
+                $line['taxEntries'] = [[
+                    'purchasingTaxDetail' => ['id' => $item['TAX_CODE']],
+                    'txnTaxAmount' => $item['TXN_TAX_AMOUNT'],
+                ]];
+            }
+            return $line;
+        }, $items),
     ];
 }
