@@ -101,6 +101,27 @@ def review_checks(base, temp):
     assert data['uploads'][0]['can_submit'] is False, data
     status, data, _ = request(admin, api + '/invoices/3000/submit', 'POST', {}, csrf=admin_csrf)
     assert status == 409, (status, data)
+    with sqlite3.connect(temp / 'test.sqlite') as database:
+        logs = database.execute('SELECT ACTION_TYPE, APPROVAL_LEVEL, MODIFIED_BY FROM APPROVAL_LOGS WHERE INVOICE_ID = 3000').fetchall()
+    assert logs == [('SUBMITTED', 1, 'admin')], logs
+    with sqlite3.connect(temp / 'test.sqlite') as database:
+        database.execute("UPDATE INVOICES SET STATUS = 'REJECTED' WHERE INVOICE_ID = 3000")
+    status, data, _ = request(admin, api + f'/workspace?search={upload_id}')
+    assert status == 200 and data['uploads'][0]['can_resubmit'] is True and data['uploads'][0]['can_submit'] is False, (status, data)
+    status, data, _ = request(admin, api + '/invoices/3000/resubmit', 'POST', {})
+    assert status == 403 and 'CSRF' in data['error'], (status, data)
+    status, data, _ = request(admin, api + '/invoices/3000/resubmit', 'POST', {}, csrf=admin_csrf)
+    assert status == 200 and data == {
+        'invoice_id': 3000,
+        'upload_id': upload_id,
+        'status': 'PENDING_APPROVAL',
+        'status_label': 'Submitted',
+    }, (status, data)
+    with sqlite3.connect(temp / 'test.sqlite') as database:
+        logs = database.execute('SELECT ACTION_TYPE, APPROVAL_LEVEL, MODIFIED_BY FROM APPROVAL_LOGS WHERE INVOICE_ID = 3000 ORDER BY APPROVAL_LOG_ID').fetchall()
+    assert logs == [('SUBMITTED', 1, 'admin'), ('SUBMITTED', 1, 'admin')], logs
+    status, data, _ = request(admin, api + '/invoices/3000/resubmit')
+    assert status == 405, (status, data)
     status, data, _ = request(admin, api + '/invoices/999999/submit', 'POST', {}, csrf=admin_csrf)
     assert status == 404, (status, data)
     for invoice_status, expected_label, filter_value in [

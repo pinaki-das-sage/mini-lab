@@ -10,6 +10,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/service.php';
+require_once dirname(__DIR__) . '/approvals/services/ApprovalSubmitService.php';
 
 /** The submitted draft is malformed (wrong types, formats or lengths); the message is safe to show. */
 final class ReviewFormatException extends RuntimeException
@@ -181,43 +182,17 @@ BEGIN
             TO_DATE(:due_date, 'YYYY-MM-DD'), :currency, :subtotal_cents / 100.0, :tax_cents / 100.0, :total_cents / 100.0,
             'EXTRACTED', :source_filename, :extraction, :confidence_hundredths / 100.0);
 END;
-SQL, [
-                'vendor_id' => $draft['vendor_id'],
-                'location' => $draft['location'],
-                'invoice_number' => $draft['invoice_number'],
-                'invoice_date' => $draft['invoice_date'],
-                'due_date' => $draft['due_date'],
-                'currency' => $draft['currency'],
-                // Whole cents and hundredths: no locale-dependent decimal separators in the binds.
-                'subtotal_cents' => self::units($draft['subtotal'], 2),
-                'tax_cents' => self::units($draft['tax'], 2),
-                'total_cents' => self::units($draft['total'], 2),
+SQL, array_merge(self::headerBinds($draft), [
                 'source_filename' => $upload['ORIGINAL_FILENAME'],
                 'extraction' => $extraction,
                 'confidence_hundredths' => is_int($confidence) || is_float($confidence) ? (int) round($confidence * 100) : null,
-            ]);
+            ]));
             $invoice = $this->db->selectOne(
                 'SELECT INVOICE_ID FROM INVOICES WHERE VENDOR_ID = :vendor_id AND INVOICE_NUMBER = :invoice_number',
                 ['vendor_id' => $draft['vendor_id'], 'invoice_number' => $draft['invoice_number']]
             );
             $invoiceId = (int) $invoice['INVOICE_ID'];
-            foreach ($draft['lines'] as $index => $line) {
-                $this->db->execute(
-                    'INSERT INTO INVOICE_ITEMS (INVOICE_ITEM_ID, INVOICE_ID, LINE_NUMBER, DESCRIPTION, QUANTITY, UNIT_PRICE, '
-                    . 'LINE_AMOUNT, GL_ACCOUNT_ID, PROJECT_CODE) VALUES (INVOICE_ITEMS_SEQ.NEXTVAL, :invoice_id, :line_number, '
-                    . ':description, :quantity_units / 10000.0, :unit_price_units / 10000.0, :amount_cents / 100.0, :gl_account_id, :project_code)',
-                    [
-                        'invoice_id' => $invoiceId,
-                        'line_number' => $index + 1,
-                        'description' => $line['description'],
-                        'quantity_units' => self::units($line['quantity'], 4),
-                        'unit_price_units' => self::units($line['unit_price'], 4),
-                        'amount_cents' => self::units($line['amount'], 2),
-                        'gl_account_id' => $line['gl_account_id'],
-                        'project_code' => $line['project_code'],
-                    ]
-                );
-            }
+            $this->insertLines($invoiceId, $draft);
             $this->db->execute(<<<'SQL'
 BEGIN
     UPDATE INVOICE_UPLOADS
@@ -236,11 +211,80 @@ SQL, ['invoice_id' => $invoiceId, 'review' => self::encode($draft), 'user_id' =>
     }
 
     /**
-     * Submits one confirmed upload's linked invoice to Team 3 by transitioning EXTRACTED to PENDING_APPROVAL.
+     * Saves changes to the confirmed invoice of an upload while the invoice is still EXTRACTED or REJECTED. The upload
+     * stays CONFIRMED and the invoice keeps its status; submit or resubmit follows separately.
+     *
+     * @return array<string, mixed> The review, as get() returns it.
+     * @throws ReviewIncompleteException When anything required is missing or inconsistent (nothing is saved).
+     */
+    public function revise(int $id, array $user, $input): array
+    {
+        $this->requirePermission($user, 'create');
+        $draft = $this->normalize($input);
+
+        $this->db->beginTransaction();
+        try {
+            $upload = $this->lockRevisable($id, $user);
+            $problems = $this->problems($draft, true, (int) $upload['INVOICE_ID']);
+            if ($problems !== []) {
+                throw new ReviewIncompleteException($problems);
+            }
+            $invoiceId = (int) $upload['INVOICE_ID'];
+            $this->db->execute(<<<'SQL'
+BEGIN
+    UPDATE INVOICES
+       SET VENDOR_ID = :vendor_id, VENDOR_LOCATION = :location, INVOICE_NUMBER = :invoice_number,
+           INVOICE_DATE = TO_DATE(:invoice_date, 'YYYY-MM-DD'), DUE_DATE = TO_DATE(:due_date, 'YYYY-MM-DD'),
+           CURRENCY_CODE = :currency, SUBTOTAL_AMOUNT = :subtotal_cents / 100.0, TAX_AMOUNT = :tax_cents / 100.0,
+           TOTAL_AMOUNT = :total_cents / 100.0, UPDATED_AT = SYSTIMESTAMP
+     WHERE INVOICE_ID = :invoice_id;
+END;
+SQL, array_merge(self::headerBinds($draft), ['invoice_id' => $invoiceId]));
+            $this->db->execute('DELETE FROM INVOICE_ITEMS WHERE INVOICE_ID = :invoice_id', ['invoice_id' => $invoiceId]);
+            $this->insertLines($invoiceId, $draft);
+            $this->db->execute(<<<'SQL'
+BEGIN
+    UPDATE INVOICE_UPLOADS
+       SET REVIEW_JSON = :review, REVIEW_SAVED_AT = SYSTIMESTAMP, REVIEW_SAVED_BY = :user_id, UPDATED_AT = SYSTIMESTAMP
+     WHERE UPLOAD_ID = :id;
+END;
+SQL, ['review' => self::encode($draft), 'user_id' => (int) $user['id'], 'id' => $id]);
+            $this->db->commit();
+        } catch (Throwable $error) {
+            $this->db->rollback();
+            throw $error;
+        }
+
+        return $this->get($id, $user);
+    }
+
+    /**
+     * Submits the linked invoice of a confirmed upload for approval (EXTRACTED to PENDING_APPROVAL).
      *
      * @return array{invoice_id: int, upload_id: int, status: string, status_label: string}
      */
     public function submit(int $invoiceId, array $user): array
+    {
+        return $this->handOff($invoiceId, $user, false);
+    }
+
+    /**
+     * Sends the linked invoice of a confirmed upload back for approval after rejection (REJECTED to PENDING_APPROVAL).
+     *
+     * @return array{invoice_id: int, upload_id: int, status: string, status_label: string}
+     */
+    public function resubmit(int $invoiceId, array $user): array
+    {
+        return $this->handOff($invoiceId, $user, true);
+    }
+
+    /**
+     * Checks that a confirmed upload links to the invoice and that the user may see it, then lets the Approvals service
+     * change the status, set the required levels and write the log row in its own transaction.
+     *
+     * @return array{invoice_id: int, upload_id: int, status: string, status_label: string}
+     */
+    private function handOff(int $invoiceId, array $user, bool $resubmit): array
     {
         $this->requirePermission($user, 'create');
         if ($invoiceId < 1) {
@@ -253,70 +297,33 @@ SQL, ['invoice_id' => $invoiceId, 'review' => self::encode($draft), 'user_id' =>
             $uploadScope = ' AND UPLOADED_BY = :uploaded_by';
             $params['uploaded_by'] = (int) $user['id'];
         }
+        $linkedUploads = $this->db->select(
+            'SELECT UPLOAD_ID, STATUS FROM INVOICE_UPLOADS WHERE INVOICE_ID = :invoice_id' . $uploadScope,
+            $params
+        );
+        if ($linkedUploads === []) {
+            throw new IngestionNotFoundException('Invoice not found.');
+        }
+        $upload = null;
+        foreach ($linkedUploads as $linkedUpload) {
+            if ($linkedUpload['STATUS'] === 'CONFIRMED') {
+                $upload = $linkedUpload;
+                break;
+            }
+        }
+        if ($upload === null) {
+            throw new InvoiceSubmissionConflictException('The linked upload is not confirmed.');
+        }
 
-        $this->db->beginTransaction();
-        try {
-            $linkedUploads = $this->db->select(
-                'SELECT UPLOAD_ID, STATUS FROM INVOICE_UPLOADS '
-                . 'WHERE INVOICE_ID = :invoice_id' . $uploadScope . ' FOR UPDATE',
-                $params
-            );
-            if ($linkedUploads === []) {
-                throw new IngestionNotFoundException('Invoice not found.');
-            }
-            $upload = null;
-            foreach ($linkedUploads as $linkedUpload) {
-                if ($linkedUpload['STATUS'] === 'CONFIRMED') {
-                    $upload = $linkedUpload;
-                    break;
-                }
-            }
-            if ($upload === null) {
-                throw new InvoiceSubmissionConflictException('The linked upload is not confirmed.');
-            }
-
-            $invoice = $this->db->selectOne(
-                'SELECT INVOICE_ID, STATUS FROM INVOICES WHERE INVOICE_ID = :invoice_id FOR UPDATE',
-                ['invoice_id' => $invoiceId]
-            );
-            if ($invoice === null) {
-                throw new IngestionNotFoundException('Invoice not found.');
-            }
-            if ($invoice['STATUS'] !== 'EXTRACTED') {
-                throw new InvoiceSubmissionConflictException('This invoice is no longer eligible for submission.');
-            }
-
-            $updateParams = [
-                'invoice_id' => $invoiceId,
-                'upload_id' => (int) $upload['UPLOAD_ID'],
-                'linked_invoice_id' => $invoiceId,
-            ];
-            $updateScope = '';
-            if (($user['role'] ?? '') !== 'admin') {
-                $updateScope = ' AND u.UPLOADED_BY = :uploaded_by';
-                $updateParams['uploaded_by'] = (int) $user['id'];
-            }
-            $updated = $this->db->execute(<<<'SQL'
-UPDATE INVOICES
-   SET STATUS = 'PENDING_APPROVAL'
- WHERE INVOICE_ID = :invoice_id
-   AND STATUS = 'EXTRACTED'
-   AND EXISTS (
-       SELECT 1
-         FROM INVOICE_UPLOADS u
-        WHERE u.UPLOAD_ID = :upload_id
-          AND u.INVOICE_ID = :linked_invoice_id
-          AND u.STATUS = 'CONFIRMED'
-SQL . $updateScope . <<<'SQL'
-   )
-SQL, $updateParams);
-            if ($updated !== 1) {
-                throw new InvoiceSubmissionConflictException('This invoice is no longer eligible for submission.');
-            }
-            $this->db->commit();
-        } catch (Throwable $error) {
-            $this->db->rollback();
-            throw $error;
+        $approvals = new ApprovalSubmitService($this->db);
+        $result = $resubmit ? $approvals->resubmit($user, $invoiceId) : $approvals->submit($user, $invoiceId);
+        if ($result['ok'] !== true) {
+            throw match ($result['code']) {
+                'not_found' => new IngestionNotFoundException($result['message']),
+                'stale' => new InvoiceSubmissionConflictException('This invoice is no longer eligible for submission.'),
+                'forbidden' => new IngestionForbiddenException($result['message']),
+                default => new RuntimeException($result['message']),
+            };
         }
 
         return [
@@ -510,7 +517,7 @@ SQL, $updateParams);
      *
      * @return list<array{field: string, message: string}>
      */
-    private function problems(array $draft, bool $forConfirm): array
+    private function problems(array $draft, bool $forConfirm, ?int $ignoreInvoiceId = null): array
     {
         $problems = [];
         $add = static function (string $field, string $message) use (&$problems): void {
@@ -569,10 +576,13 @@ SQL, $updateParams);
             } elseif ($vendor['STATUS'] !== 'ACTIVE') {
                 $add('vendor_id', 'The selected vendor is not active.');
             } elseif ($draft['invoice_number'] !== null) {
-                $existing = $this->db->selectOne(
-                    'SELECT INVOICE_ID FROM INVOICES WHERE VENDOR_ID = :vendor_id AND INVOICE_NUMBER = :invoice_number',
-                    ['vendor_id' => $draft['vendor_id'], 'invoice_number' => $draft['invoice_number']]
-                );
+                $sql = 'SELECT INVOICE_ID FROM INVOICES WHERE VENDOR_ID = :vendor_id AND INVOICE_NUMBER = :invoice_number';
+                $binds = ['vendor_id' => $draft['vendor_id'], 'invoice_number' => $draft['invoice_number']];
+                if ($ignoreInvoiceId !== null) {
+                    $sql .= ' AND INVOICE_ID <> :ignore_id';
+                    $binds['ignore_id'] = $ignoreInvoiceId;
+                }
+                $existing = $this->db->selectOne($sql, $binds);
                 if ($existing !== null) {
                     $add('invoice_number', 'Bill ' . $draft['invoice_number'] . ' from this vendor already exists as invoice #' . (int) $existing['INVOICE_ID'] . '.');
                 }
@@ -618,7 +628,70 @@ SQL, $updateParams);
             'invoice_status' => $invoiceStatus,
             'invoice_status_label' => $invoiceStatus === null ? null : (self::INVOICE_STATUS_LABELS[$invoiceStatus] ?? 'Status unavailable'),
             'can_submit' => $confirmed && $invoiceStatus === 'EXTRACTED' && $canSubmitPermission,
+            'can_resubmit' => $confirmed && $invoiceStatus === 'REJECTED' && $canSubmitPermission,
+            'can_revise' => $confirmed && in_array($invoiceStatus, ['EXTRACTED', 'REJECTED'], true) && $canSubmitPermission,
         ];
+    }
+
+    /** Locks a confirmed upload and its invoice for a revision; the invoice must not have been submitted yet. */
+    private function lockRevisable(int $id, array $user): array
+    {
+        $row = $this->db->selectOne(
+            'SELECT UPLOAD_ID, UPLOADED_BY, STATUS, INVOICE_ID FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id FOR UPDATE',
+            ['id' => $id]
+        );
+        if ($row === null || (($user['role'] ?? '') !== 'admin' && (int) $row['UPLOADED_BY'] !== (int) $user['id'])) {
+            throw new IngestionNotFoundException('Upload not found.');
+        }
+        if ($row['STATUS'] !== 'CONFIRMED' || $row['INVOICE_ID'] === null) {
+            throw new IngestionValidationException('This upload is not confirmed, so its invoice cannot be edited here.');
+        }
+        $invoiceId = (int) $row['INVOICE_ID'];
+        $invoice = $this->db->selectOne('SELECT STATUS FROM INVOICES WHERE INVOICE_ID = :id FOR UPDATE', ['id' => $invoiceId]);
+        if (!in_array($invoice['STATUS'] ?? null, ['EXTRACTED', 'REJECTED'], true)) {
+            throw new IngestionValidationException('Invoice #' . $invoiceId . ' is no longer waiting for submission and cannot change.');
+        }
+
+        return $row;
+    }
+
+    /** The INVOICES header binds shared by confirm and revise. */
+    private static function headerBinds(array $draft): array
+    {
+        return [
+            'vendor_id' => $draft['vendor_id'],
+            'location' => $draft['location'],
+            'invoice_number' => $draft['invoice_number'],
+            'invoice_date' => $draft['invoice_date'],
+            'due_date' => $draft['due_date'],
+            'currency' => $draft['currency'],
+            // Whole cents and hundredths: no locale-dependent decimal separators in the binds.
+            'subtotal_cents' => self::units($draft['subtotal'], 2),
+            'tax_cents' => self::units($draft['tax'], 2),
+            'total_cents' => self::units($draft['total'], 2),
+        ];
+    }
+
+    /** Inserts the draft's lines as the items of an invoice. */
+    private function insertLines(int $invoiceId, array $draft): void
+    {
+        foreach ($draft['lines'] as $index => $line) {
+            $this->db->execute(
+                'INSERT INTO INVOICE_ITEMS (INVOICE_ITEM_ID, INVOICE_ID, LINE_NUMBER, DESCRIPTION, QUANTITY, UNIT_PRICE, '
+                . 'LINE_AMOUNT, GL_ACCOUNT_ID, PROJECT_CODE) VALUES (INVOICE_ITEMS_SEQ.NEXTVAL, :invoice_id, :line_number, '
+                . ':description, :quantity_units / 10000.0, :unit_price_units / 10000.0, :amount_cents / 100.0, :gl_account_id, :project_code)',
+                [
+                    'invoice_id' => $invoiceId,
+                    'line_number' => $index + 1,
+                    'description' => $line['description'],
+                    'quantity_units' => self::units($line['quantity'], 4),
+                    'unit_price_units' => self::units($line['unit_price'], 4),
+                    'amount_cents' => self::units($line['amount'], 2),
+                    'gl_account_id' => $line['gl_account_id'],
+                    'project_code' => $line['project_code'],
+                ]
+            );
+        }
     }
 
     /** Locks the upload for a change; it must be visible to the user and not yet confirmed or discarded. */

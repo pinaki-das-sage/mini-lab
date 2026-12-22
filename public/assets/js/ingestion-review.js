@@ -30,6 +30,7 @@ window.IngestionReview = (() => {
     let lookups = null;      // { vendors, gl_accounts }
     let loading = 0;
     let dirty = false;
+    let reviseMode = false;  // a confirmed invoice that is still EXTRACTED or REJECTED: changes go to /uploads/{id}/invoice
 
     async function request(path, options = {}) {
         const headers = { Accept: 'application/json', ...(options.headers || {}) };
@@ -183,11 +184,15 @@ window.IngestionReview = (() => {
         renderLines(draft.lines);
         showProblems(response.problems);
         const confirmed = response.invoice_id != null;
-        const editable = context.canEdit && !confirmed && ['UPLOADED', 'EXTRACTED'].includes(response.upload.status);
+        reviseMode = context.canEdit && response.can_revise === true;
+        const editable = reviseMode || (context.canEdit && !confirmed && ['UPLOADED', 'EXTRACTED'].includes(response.upload.status));
         const canSubmit = context.canSubmit && response.can_submit === true;
+        const canResubmit = context.canSubmit && response.can_resubmit === true;
         formElement.querySelectorAll('input, select, textarea').forEach((control) => { control.disabled = !editable; });
-        [saveButton, confirmButton, addLineButton].forEach((element) => { element.hidden = !editable; });
-        submitButton.hidden = !canSubmit;
+        [saveButton, addLineButton].forEach((element) => { element.hidden = !editable; });
+        confirmButton.hidden = !editable || reviseMode;
+        submitButton.hidden = !(canSubmit || canResubmit);
+        submitButton.textContent = canResubmit ? 'Resubmit for approval' : 'Submit for approval';
         submitButton.disabled = false;
         submitMessage.hidden = true;
         submitMessage.textContent = '';
@@ -200,9 +205,11 @@ window.IngestionReview = (() => {
         document.getElementById('review-intro').textContent = confirmed
             ? (response.invoice_status === 'PENDING_APPROVAL'
                 ? `Invoice #${response.invoice_id} has been submitted for approval and is read-only.`
-                : (canSubmit
-                    ? `Invoice #${response.invoice_id} is confirmed and ready to submit for approval.`
-                    : `Invoice #${response.invoice_id} is read-only.`))
+                : (reviseMode
+                    ? `Invoice #${response.invoice_id} can be corrected here. Save the changes, then ${canResubmit ? 'resubmit' : 'submit'} it for approval.`
+                    : (canSubmit || canResubmit
+                        ? `Invoice #${response.invoice_id} is confirmed and ready to ${canResubmit ? 'resubmit' : 'submit'} for approval.`
+                        : `Invoice #${response.invoice_id} is read-only.`)))
             : (editable ? 'Compare with the document, correct any value, choose the vendor and a GL account for every line, then confirm. Saving keeps a draft.'
                 : 'You can view this review; changing it needs the invoices create permission.');
         savedNote.textContent = response.source === 'saved' && response.saved_at ? `Draft saved ${response.saved_at}` : (confirmed ? '' : 'Not saved yet: values from the extraction');
@@ -250,7 +257,7 @@ window.IngestionReview = (() => {
     async function save() {
         saveButton.disabled = true;
         try {
-            fill(await request(`/uploads/${current.id}/review`, {
+            fill(await request(`/uploads/${current.id}/${reviseMode ? 'invoice' : 'review'}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(readDraft()),
@@ -264,13 +271,20 @@ window.IngestionReview = (() => {
     }
 
     async function submitInvoice() {
-        if (!context.canSubmit || !review.can_submit || review.invoice_id == null) return;
-        if (!window.confirm('Submit this confirmed invoice for approval?')) return;
+        const resubmit = review.can_resubmit === true;
+        if (!context.canSubmit || !(review.can_submit === true || resubmit) || review.invoice_id == null) return;
+        if (dirty) {
+            submitMessage.textContent = 'Save your changes before submitting.';
+            submitMessage.className = 'notice notice--error';
+            submitMessage.hidden = false;
+            return;
+        }
+        if (!window.confirm(resubmit ? 'Resubmit this invoice for approval?' : 'Submit this confirmed invoice for approval?')) return;
 
         submitButton.disabled = true;
         submitMessage.hidden = true;
         try {
-            await request(`/invoices/${review.invoice_id}/submit`, { method: 'POST' });
+            await request(`/invoices/${review.invoice_id}/${resubmit ? 'resubmit' : 'submit'}`, { method: 'POST' });
             await load(current);
             if (context.onSubmit) context.onSubmit();
             submitMessage.textContent = 'Invoice submitted for approval.';

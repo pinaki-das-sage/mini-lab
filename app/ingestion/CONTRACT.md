@@ -28,7 +28,7 @@ review form ◀── GET /api/uploads/{id}/review ── draft from the extract
 save draft ───── PUT /api/uploads/{id}/review ─▶ REVIEW_JSON on the upload (any completeness)
 confirm ──────── POST /api/uploads/{id}/confirm ─▶ INVOICES (EXTRACTED) + INVOICE_ITEMS, upload CONFIRMED
 submit ───────── POST /api/invoices/{invoice_id}/submit ─▶ INVOICES: EXTRACTED → PENDING_APPROVAL
-                                           upload remains CONFIRMED; no APPROVAL_LOGS write
+                                           upload remains CONFIRMED; one SUBMITTED APPROVAL_LOGS row via ApprovalSubmitService
 ```
 
 Clear documents are read in the browser only. A reading is **unclear** when the extraction failed, OCR confidence is under 60%, fewer than 20 characters were found, two or more of vendor / invoice number / invoice date / total are missing, or the totals do not add up (`ReadingQuality::unclearReasons`). The page then asks the server for a second reading automatically; the server also reads the stored original when the browser could not read it at all. The server never replaces a reading blindly: the one with more values found, then fewer errors, then clearly (over 5 points) higher confidence is used (`ReadingQuality::serverIsBetter`); both are kept.
@@ -96,7 +96,8 @@ Base URL: `{APP_BASE_PATH}/ingestion/index.php/api`. Session cookie required (sa
 | `GET /summary` | `invoices` read | — | `{"summary": {"total_invoices": 12, "needs_review": 3, "submitted": 2}}`; admins see all uploads and other users see their own uploads. Total counts distinct `UPLOAD_ID` values from `INVOICE_UPLOADS`, excluding `DISCARDED`; Needs Review counts uploads with status `EXTRACTED`; Submitted counts uploads linked to invoices whose status is `PENDING_APPROVAL`. Linked invoice rows are not counted separately. |
 | `GET /workspace` | `invoices` read | Optional `search` (upload ID, file name, vendor, or invoice number), display `status` (`UPLOADED`, `EXTRACTED`, `CONFIRMED`, `SUBMITTED`, `APPROVED`, `REJECTED`, or `EXPORTED`), `uploaded_date` (`YYYY-MM-DD`), `page` (default 1), and `page_size` (10, 25, or 50) | `{"uploads": [WorkspaceRow…], "pagination": {"page", "page_size", "total", "total_pages"}}`. Lists upload records only. The backend derives the display label from `INVOICE_UPLOADS.STATUS` and, for confirmed uploads, the linked `INVOICES.STATUS`. Each row includes `can_submit`, true only for a `CONFIRMED` upload linked to an `EXTRACTED` invoice when the user has invoice-create permission. Confirmed uploads remain listed, while discarded uploads and split parents are excluded. |
 | `GET /workspace/invoices/{id}` | `invoices` read, owned invoice or admin | Invoice ID | `{"invoice": Invoice}` with the invoice header fields and `LINES`; this read-only endpoint is separate from the upload-only workspace list. |
-| `POST /invoices/{id}/submit` | `invoices` create, linked upload owner or admin; upload `CONFIRMED`, invoice `EXTRACTED` | Invoice ID in path; CSRF header required | `200 {"invoice_id": id, "upload_id": id, "status": "PENDING_APPROVAL", "status_label": "Submitted"}`. Updates only the linked invoice in a transaction; upload remains `CONFIRMED`. `404` for missing or unauthorized invoice/link; `409` if the upload or invoice is no longer eligible. Does not write `APPROVAL_LOGS`. |
+| `POST /invoices/{id}/submit` | `invoices` create, linked upload owner or admin; upload `CONFIRMED`, invoice `EXTRACTED` | Invoice ID in path; CSRF header required | `200 {"invoice_id": id, "upload_id": id, "status": "PENDING_APPROVAL", "status_label": "Submitted"}`. Hands the linked invoice to Approvals' `ApprovalSubmitService`, which sets `REQUIRED_APPROVAL_LEVELS` and `UPDATED_AT` and writes one `SUBMITTED` row to `APPROVAL_LOGS` (level 1, session user) in its own transaction; upload remains `CONFIRMED`. `404` for missing or unauthorized invoice/link; `409` if the upload or invoice is no longer eligible. |
+| `POST /invoices/{id}/resubmit` | `invoices` create, linked upload owner or admin; upload `CONFIRMED`, invoice `REJECTED` | Invoice ID in path; CSRF header required | `200` with the same body as submit. Same hand-off as submit (invoice to `PENDING_APPROVAL`, a further `SUBMITTED` row). `404`, `403`, and `409` as for submit. Other methods return `405`. |
 | `POST /uploads` | `invoices` create | multipart form, field `file`: one PDF, PNG, JPEG, Word (`.docx`) or TXT file, max `INTELLIFLOW_UPLOAD_MAX_BYTES` (default 10 MB); TXT max 30,000 bytes | `201 {"upload": Upload, "duplicate_of": id or null}`. For a TXT or Word file the upload is already `EXTRACTED` and includes the detailed fields. A duplicate may already carry a copied `server_reading`. Several files: one request each. |
 
 The workspace bulk action selects at most five eligible invoices on the current page and sequentially calls the individual submission endpoint above. It refreshes the workspace and summary; successful submissions appear with their updated status, and a workspace notice is shown only when submissions fail. It does not add a batch endpoint.
@@ -169,14 +170,15 @@ Format rules (a value that breaks one is a `422` on save and confirm): IDs are p
   "invoice_id": null,
   "invoice_status": null,
   "invoice_status_label": null,
-  "can_submit": false
+  "can_submit": false,
+  "can_resubmit": false
 }
 ```
 
 - `source` is `extraction` (a new draft built from the reading in use) or `saved` (the reviewer's saved draft). A new draft takes the extracted values, preselects the matched vendor, proposes one line for the subtotal when no lines were recognised (tax `0.00` when none was read), and leaves GL accounts empty.
 - The vendor is matched among **active** vendors by tax ID, then by vendor or legal name, ignoring case, spaces and punctuation. No match: `vendor_suggestion` and `vendor_id` are `null`, and the reviewer picks one (creating vendors is Team 1's).
 - `problems` lists everything that blocks confirmation; the form shows each next to its `field` (`lines[2].amount` is line 2). Checked: vendor, bill number, bill date, due date, currency, subtotal, tax and total are required; the vendor must exist and be active; the due date not before the bill date; total = subtotal + tax; at least one line; every line needs a description, a quantity above 0, a unit price, an amount and an active GL account; line amounts add up to the subtotal; and the same bill number from the same vendor must not already be an invoice. Project is optional.
-- After confirmation `invoice_id` is set, `can_confirm` is `false`, `problems` is empty and the review is read-only. `can_submit` is true only for users with `invoices.create` permission when the upload is `CONFIRMED` and its linked invoice is `EXTRACTED`. Submission changes the invoice to `PENDING_APPROVAL`, leaves the upload `CONFIRMED`, and does not write `APPROVAL_LOGS`; subsequent review responses label that invoice `Submitted` and set `can_submit` false.
+- After confirmation `invoice_id` is set, `can_confirm` is `false`, `problems` is empty and the review is read-only. `can_submit` is true only for users with `invoices.create` permission when the upload is `CONFIRMED` and its linked invoice is `EXTRACTED`. `can_resubmit` is true only for users with `invoices.create` permission when the upload is `CONFIRMED` and its linked invoice is `REJECTED`. Submission and resubmission both go through Approvals' `ApprovalSubmitService`: the invoice becomes `PENDING_APPROVAL` with `REQUIRED_APPROVAL_LEVELS` set from the threshold, the upload stays `CONFIRMED`, and one `SUBMITTED` row is written to `APPROVAL_LOGS`. Subsequent review responses label that invoice `Submitted` and set `can_submit` and `can_resubmit` false.
 
 Field mapping to the Sage Intacct AP bill (shown on the review form, used by Team 4 for export):
 
@@ -206,5 +208,5 @@ Upload statuses: `UPLOADED` → `EXTRACTED` (text received and parsed) → `CONF
 
 - **Team 1:** vendor lookup function, and what happens when the vendor is unknown.
 - **Cohort:** the Company object. `INVOICE_UPLOADS.COMPANY_ID` exists but is not filled until that is agreed.
-- **Team 3:** confirm handoff status `PENDING_REVIEW`, who writes the first `APPROVAL_LOGS` row, and who corrects values after a Return.
+- **Team 3:** confirm handoff status `PENDING_REVIEW`, and who corrects values after a Return. Ingestion's submit already writes the `SUBMITTED` row.
 - **Pinaki:** may OCR text be sent to an external LLM to structure it, or must field extraction be rule-based?

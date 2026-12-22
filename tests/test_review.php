@@ -39,7 +39,7 @@ function hasProblem(array $problems, string $field): bool
 final class ReviewTestDatabase
 {
     public PDO $pdo;
-    private array $next = ['INVOICE_UPLOADS_SEQ' => 6000, 'INVOICES_SEQ' => 3000, 'INVOICE_ITEMS_SEQ' => 4000];
+    private array $next = ['INVOICE_UPLOADS_SEQ' => 6000, 'INVOICES_SEQ' => 3000, 'INVOICE_ITEMS_SEQ' => 4000, 'APPROVAL_LOGS_SEQ' => 0];
 
     public function __construct()
     {
@@ -52,7 +52,8 @@ final class ReviewTestDatabase
         $this->pdo->exec("CREATE TABLE INVOICES (INVOICE_ID INTEGER PRIMARY KEY, VENDOR_ID INTEGER NOT NULL REFERENCES VENDORS (VENDOR_ID),
             VENDOR_LOCATION TEXT, INVOICE_NUMBER TEXT NOT NULL, INVOICE_DATE TEXT NOT NULL, DUE_DATE TEXT, CURRENCY_CODE TEXT NOT NULL,
             SUBTOTAL_AMOUNT NUMERIC NOT NULL, TAX_AMOUNT NUMERIC NOT NULL, TOTAL_AMOUNT NUMERIC NOT NULL, STATUS TEXT NOT NULL,
-            SOURCE_FILENAME TEXT, AI_EXTRACTION_JSON TEXT, EXTRACTION_CONFIDENCE NUMERIC,
+            SOURCE_FILENAME TEXT, AI_EXTRACTION_JSON TEXT, EXTRACTION_CONFIDENCE NUMERIC, REQUIRED_APPROVAL_LEVELS INTEGER,
+            CURRENT_APPROVAL_LEVEL INTEGER NOT NULL DEFAULT 0,
             CREATED_BY INTEGER, CREATED_AT TEXT DEFAULT CURRENT_TIMESTAMP, UPDATED_AT TEXT DEFAULT CURRENT_TIMESTAMP,
             UNIQUE (VENDOR_ID, INVOICE_NUMBER),
             CHECK (ROUND(TOTAL_AMOUNT * 100) = ROUND(SUBTOTAL_AMOUNT * 100) + ROUND(TAX_AMOUNT * 100)),
@@ -70,6 +71,9 @@ final class ReviewTestDatabase
             SERVER_READ_AT TEXT, READING_CHOICE TEXT NOT NULL DEFAULT 'browser', REVIEW_JSON TEXT, REVIEW_SAVED_AT TEXT, REVIEW_SAVED_BY INTEGER,
             INVOICE_ID INTEGER REFERENCES INVOICES (INVOICE_ID), CREATED_AT TEXT DEFAULT CURRENT_TIMESTAMP, UPDATED_AT TEXT DEFAULT CURRENT_TIMESTAMP,
             CHECK (STATUS <> 'CONFIRMED' OR INVOICE_ID IS NOT NULL))");
+        $this->pdo->exec("CREATE TABLE APPROVAL_LOGS (APPROVAL_LOG_ID INTEGER PRIMARY KEY, INVOICE_ID INTEGER NOT NULL REFERENCES INVOICES (INVOICE_ID),
+            APPROVAL_LEVEL INTEGER NOT NULL, ACTION_TYPE TEXT NOT NULL, MODIFIED_BY TEXT NOT NULL, MODIFIED_BY_USER_ID INTEGER NOT NULL,
+            MODIFIED_AT TEXT DEFAULT CURRENT_TIMESTAMP, COMMENTS TEXT)");
     }
     private function sql(string $sql): string
     {
@@ -125,10 +129,10 @@ $db->execute("INSERT INTO GL_ACCOUNTS (GL_ACCOUNT_ID, ACCOUNT_NUMBER, ACCOUNT_NA
     (2002, '6200', 'Marketing and advertising', 'EXPENSE', 'Y'),
     (2003, '6900', 'Retired account', 'EXPENSE', 'N')");
 
-$uploader = ['id' => 7, 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['create' => true, 'read' => true]]];
-$other = ['id' => 9, 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['create' => true, 'read' => true]]];
-$readOnly = ['id' => 8, 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['read' => true]]];
-$admin = ['id' => 1, 'role' => 'admin', 'active' => true, 'permissions' => []];
+$uploader = ['id' => 7, 'username' => 'uploader', 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['create' => true, 'read' => true]]];
+$other = ['id' => 9, 'username' => 'other', 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['create' => true, 'read' => true]]];
+$readOnly = ['id' => 8, 'username' => 'reader', 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['read' => true]]];
+$admin = ['id' => 1, 'username' => 'admin', 'role' => 'admin', 'active' => true, 'permissions' => []];
 $uploads = new InvoiceUploadService($db, $work . '/uploads', 1048576, new RuleBasedInvoiceExtractor('DMY'));
 $review = new InvoiceReviewService($db, $uploads);
 
@@ -289,4 +293,51 @@ $partInvoice = $review->confirm($parts[1]['id'], $uploader, $partDraft);
 check($partInvoice['upload']['status'] === 'CONFIRMED' && $db->selectOne('SELECT SOURCE_FILENAME FROM INVOICES WHERE INVOICE_ID = :id', ['id' => $partInvoice['invoice_id']])['SOURCE_FILENAME'] === 'two (page 2).pdf', 'A split bill becomes its own invoice, named after its pages.');
 [$class, , $message] = failure(fn () => $review->confirm($two['id'], $uploader, $partDraft));
 check($class === IngestionValidationException::class && str_contains($message, 'split'), 'The original of a split PDF cannot be confirmed itself.');
+// ---- Approval hand-off: Approvals sets the required levels and writes one SUBMITTED row per submit or resubmit ----------
+$stateOf = static fn (int $invoiceId): array => $db->selectOne(
+    'SELECT STATUS, CURRENT_APPROVAL_LEVEL, REQUIRED_APPROVAL_LEVELS, UPDATED_AT FROM INVOICES WHERE INVOICE_ID = :id',
+    ['id' => $invoiceId]
+);
+$logsFor = static fn (int $invoiceId): array => $db->select(
+    'SELECT APPROVAL_LEVEL, ACTION_TYPE, MODIFIED_BY, MODIFIED_BY_USER_ID FROM APPROVAL_LOGS WHERE INVOICE_ID = :id ORDER BY APPROVAL_LOG_ID',
+    ['id' => $invoiceId]
+);
+$billFor = static function (string $name, string $number, string $amount) use ($newText, $review, $uploader): array {
+    $upload = $newText($name, "Acme Office Supplies\nInvoice No: $number\nInvoice Date: 01/12/2026\nDue Date: 31/12/2026\nSubtotal $amount\nTax 0.00\nTotal $amount USD\n");
+    $draft = $review->get($upload['id'], $uploader)['review'];
+    $draft['lines'][0]['gl_account_id'] = 2001;
+    return $review->confirm($upload['id'], $uploader, $draft);
+};
+
+$state = $stateOf($confirmed['invoice_id']);
+check($state['STATUS'] === 'PENDING_APPROVAL' && (int) $state['CURRENT_APPROVAL_LEVEL'] === 0 && (int) $state['REQUIRED_APPROVAL_LEVELS'] === 1 && $state['UPDATED_AT'] !== null, 'A bill of 118.00 is submitted with one required level, level 0 and UPDATED_AT set.');
+$logs = $logsFor($confirmed['invoice_id']);
+check(count($logs) === 1 && $logs[0]['ACTION_TYPE'] === 'SUBMITTED' && (int) $logs[0]['APPROVAL_LEVEL'] === 1 && $logs[0]['MODIFIED_BY'] === 'uploader' && (int) $logs[0]['MODIFIED_BY_USER_ID'] === 7, 'Submitting writes exactly one SUBMITTED row at level 1 for the session user.');
+check(failure(fn () => $review->submit($confirmed['invoice_id'], $uploader))[0] === InvoiceSubmissionConflictException::class && count($logsFor($confirmed['invoice_id'])) === 1, 'A second submit is refused and writes no second SUBMITTED row.');
+
+$big = $billFor('big.txt', 'BIG-1', '600.00');
+$review->submit($big['invoice_id'], $uploader);
+check((int) $stateOf($big['invoice_id'])['REQUIRED_APPROVAL_LEVELS'] === 2 && (int) $logsFor($big['invoice_id'])[0]['APPROVAL_LEVEL'] === 1, 'A bill over the 500 threshold requires two levels; its SUBMITTED row is still level 1.');
+
+$guarded = $billFor('guarded.txt', 'GRD-1', '30.00');
+check(failure(fn () => $review->submit($guarded['invoice_id'], $other))[0] === IngestionNotFoundException::class && $stateOf($guarded['invoice_id'])['STATUS'] === 'EXTRACTED' && $logsFor($guarded['invoice_id']) === [], 'Another user cannot submit the bill: not found, nothing changes, no log row.');
+check(failure(fn () => $review->submit($guarded['invoice_id'], $readOnly))[0] === IngestionForbiddenException::class && $stateOf($guarded['invoice_id'])['STATUS'] === 'EXTRACTED', 'Submitting needs invoices create; a read-only user changes nothing.');
+$adminSubmit = $review->submit($guarded['invoice_id'], $admin);
+check($adminSubmit['status'] === 'PENDING_APPROVAL' && $logsFor($guarded['invoice_id'])[0]['MODIFIED_BY'] === 'admin', 'An admin can submit any bill, and the log names the admin.');
+
+$plain = $billFor('plain.txt', 'PLN-1', '25.00');
+check(failure(fn () => $review->resubmit($plain['invoice_id'], $uploader))[0] === InvoiceSubmissionConflictException::class && $stateOf($plain['invoice_id'])['STATUS'] === 'EXTRACTED' && $logsFor($plain['invoice_id']) === [], 'Resubmitting a bill that was never submitted is refused and changes nothing.');
+
+$rejected = $billFor('rejected.txt', 'REJ-1', '40.00');
+$review->submit($rejected['invoice_id'], $uploader);
+$db->execute("UPDATE INVOICES SET STATUS = 'REJECTED', REQUIRED_APPROVAL_LEVELS = 9 WHERE INVOICE_ID = :id", ['id' => $rejected['invoice_id']]);
+check($review->get($rejected['upload']['id'], $uploader)['can_resubmit'] === true && $review->get($rejected['upload']['id'], $uploader)['can_submit'] === false, 'A rejected bill can be resubmitted and cannot be submitted.');
+$again = $review->resubmit($rejected['invoice_id'], $uploader);
+check($again['status'] === 'PENDING_APPROVAL' && $again['invoice_id'] === (int) $rejected['invoice_id'] && $again['upload_id'] === (int) $rejected['upload']['id'], 'Resubmission returns the same shape as submission.');
+$state = $stateOf($rejected['invoice_id']);
+check($state['STATUS'] === 'PENDING_APPROVAL' && (int) $state['REQUIRED_APPROVAL_LEVELS'] === 1, 'Resubmission recomputes the required levels from the threshold.');
+$logs = $logsFor($rejected['invoice_id']);
+check(count($logs) === 2 && $logs[1]['ACTION_TYPE'] === 'SUBMITTED' && (int) $logs[1]['APPROVAL_LEVEL'] === 1, 'Resubmission adds a second SUBMITTED row at level 1.');
+check(failure(fn () => $review->resubmit($rejected['invoice_id'], $uploader))[0] === InvoiceSubmissionConflictException::class && $review->get($rejected['upload']['id'], $uploader)['can_resubmit'] === false, 'A pending bill cannot be resubmitted again.');
+
 echo "Review step: {$checks} checks passed (SQLite stand-in; Oracle not exercised).\n";

@@ -173,6 +173,11 @@ function intelliFlowIngestionApi(string $path): void
                 ? ingestionReply(200, $review->submit((int) $match[1], $user))
                 : ingestionReply(405, ['error' => 'Method not allowed.']);
         }
+        if (preg_match('#^invoices/([1-9][0-9]{0,11})/resubmit$#D', $path, $match)) {
+            $method === 'POST'
+                ? ingestionReply(200, $review->resubmit((int) $match[1], $user))
+                : ingestionReply(405, ['error' => 'Method not allowed.']);
+        }
         if (preg_match('#^workspace/invoices/([1-9][0-9]{0,11})$#D', $path, $match)) {
             $method === 'GET'
                 ? ingestionReply(200, ['invoice' => $service->invoiceRecord((int) $match[1], $user)])
@@ -188,7 +193,7 @@ function intelliFlowIngestionApi(string $path): void
             }
             ingestionReply(405, ['error' => 'Method not allowed.']);
         }
-        if (preg_match('#^uploads/([1-9][0-9]{0,11})(?:/(text|document|server-read|review|confirm|split))?$#D', $path, $match)) {
+        if (preg_match('#^uploads/([1-9][0-9]{0,11})(?:/(text|document|server-read|review|confirm|split|invoice))?$#D', $path, $match)) {
             $id = (int) $match[1];
             $action = $match[2] ?? '';
             if ($action === '' && $method === 'GET') {
@@ -212,6 +217,9 @@ function intelliFlowIngestionApi(string $path): void
             }
             if ($action === 'confirm' && $method === 'POST') {
                 ingestionReply(201, $review->confirm($id, $user, ingestionJsonBody()));
+            }
+            if ($action === 'invoice' && ($method === 'PUT' || $method === 'POST')) {
+                ingestionReply(200, $review->revise($id, $user, ingestionJsonBody()));
             }
             if ($action === 'split' && $method === 'POST') {
                 // No body (or {}) splits as proposed in the upload's bill_split.

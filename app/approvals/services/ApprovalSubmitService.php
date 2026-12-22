@@ -67,7 +67,7 @@ final class ApprovalSubmitService
     private function run(array $user, int $invoiceId, string $expectedStatus, string $code): array
     {
         $verb = $code === 'submitted' ? 'submit' : 'resubmit';
-        if (!intelliFlowCan($user, 'invoices', 'update')) {
+        if (!intelliFlowCan($user, 'invoices', 'create')) {
             return $this->refuse('forbidden', 'You do not have permission to ' . $verb . ' invoices.');
         }
         if ($invoiceId <= 0) {
