@@ -1,0 +1,19 @@
+.page-shell:has(> #ap-export-workflow) { width: min(1360px, calc(100% - 3rem)); }
+#ap-export-workflow [hidden] { display: none; }
+.ap-export-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
+.ap-export-bills { display: grid; gap: .55rem; padding: 0; list-style: none; }
+.ap-export-bills li { overflow-wrap: anywhere; }
+.ap-export-bills li > div { flex: 1 1 12rem; }
+.ap-export-bills li:has(button[aria-pressed=true]) { border-color: var(--ap-accent); }
+.ap-export-bills p, .ap .ap-export-status { font-size: .86rem; margin-top: .35rem; }
+.ap .ap-export-ready { display: inline-block; width: fit-content; padding: .15rem .5rem; border-radius: 1rem;
+  background: var(--ap-wash); color: #205c4e; }
+.ap-export-preview h3 { margin: .8rem 0 .35rem; }
+.ap-export-preview dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+.ap-export-preview dd { margin: .15rem 0 0; font-weight: 650; overflow-wrap: anywhere; }
+.ap-export-preview dt { color: var(--ap-muted); font-size: .78rem; }
+.ap-export-preview .ap-export-json-label { display: block; margin: .9rem 0 .4rem; font-weight: 650; }
+.ap-export-preview textarea { display: block; width: 100%; margin-bottom: .65rem; resize: vertical; padding: .85rem;
+  background: #17283a; color: #f1f8f7; border: 1px solid #17283a; border-radius: .5rem; font: .82rem/1.55 monospace; }
+@media (max-width: 850px) { .ap-export-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 485px) { .page-shell:has(> #ap-export-workflow) { width: calc(100% - 1.4rem); } }

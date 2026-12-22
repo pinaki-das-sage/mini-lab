@@ -1,42 +1,11 @@
-(async () => {
+(() => {
   const root = document.querySelector("#swagger-ui");
   const selector = document.querySelector("#swagger-specification");
   const status = document.querySelector("#swagger-status");
   const source = document.querySelector("#swagger-source");
-  const signIn = document.querySelector("#swagger-sign-in");
   const specPrefix = new URL(root.dataset.specPrefix, window.location.href);
   const documents = new Map();
   let selection = 0;
-
-  status.textContent = "Checking API documentation access…";
-  try {
-    const response = await fetch(new URL("../catalog", specPrefix), { credentials: "same-origin" });
-    if (response.status === 401) {
-      signIn.hidden = false;
-      status.textContent = "Sign in to view the API documentation.";
-      return;
-    }
-    if (response.status === 403) {
-      status.textContent = "API documentation requires a corresponding read permission.";
-      return;
-    }
-    if (!response.ok) throw new Error("HTTP " + response.status);
-    const catalog = await response.json();
-    const selected = new URLSearchParams(window.location.search).get("spec");
-    if (selected !== null && !Object.hasOwn(catalog, selected)) {
-      status.textContent = "The requested API specification is unavailable.";
-      return;
-    }
-    for (const [id, spec] of Object.entries(catalog)) {
-      selector.add(new Option(spec.label, new URL(spec.file, specPrefix).pathname, false, id === selected));
-    }
-    selector.disabled = false;
-    source.href = selector.value;
-    source.hidden = false;
-  } catch (error) {
-    status.textContent = "Could not load the API specification catalog (" + error.message + ").";
-    return;
-  }
 
   function fetchDocument(url) {
     const key = new URL(url, window.location.href);

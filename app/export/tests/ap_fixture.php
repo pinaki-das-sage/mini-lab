@@ -14,6 +14,10 @@ final class ApFixture
         $this->pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $this->pdo->sqliteCreateFunction('TO_CHAR', static fn(?string $value, string $format): ?string =>
             $value === null ? null : substr($value, 0, $format === 'YYYY-MM-DD' ? 10 : 19));
+        $this->pdo->sqliteCreateFunction('TO_CHAR', static fn($value, string $format, string $nls): ?string =>
+            $value === null ? null : number_format((float) $value, 2, '.', ''), 3);
+        $this->pdo->sqliteCreateFunction('REGEXP_LIKE', static fn(string $value, string $pattern, string $flags): int =>
+            (int) preg_match('/' . $pattern . '/D', $value), 3);
         $this->pdo->sqliteCreateFunction('TRUNC', static function (string $value, string $bucket): string {
             $date = new DateTimeImmutable($value);
             return match ($bucket) {
@@ -66,6 +70,10 @@ WITH RECURSIVE n(id) AS (SELECT 6 UNION ALL SELECT id + 1 FROM n WHERE id < 22)
 INSERT INTO INVOICES
 SELECT id, 2, printf('INV-%03d', id), NULL, NULL, '2025-03-01', NULL, 'USD', 'DRAFT', 0, 0, 0, NULL, NULL FROM n;
 SQL);
+        $this->pdo->exec("ALTER TABLE GL_ACCOUNTS ADD INTACCT_GL_ACCOUNT_ID TEXT;
+            UPDATE GL_ACCOUNTS SET INTACCT_GL_ACCOUNT_ID = ACCOUNT_NUMBER;
+            ALTER TABLE INVOICE_ITEMS ADD PROJECT_CODE TEXT;
+            ALTER TABLE INVOICE_ITEMS ADD TAX_CODE TEXT;");
         if ($modifiedApprovalColumns) {
             $this->pdo->exec('ALTER TABLE APPROVAL_LOGS RENAME COLUMN ACTED_AT TO MODIFIED_AT');
             $this->pdo->exec('ALTER TABLE APPROVAL_LOGS RENAME COLUMN ACTED_BY TO MODIFIED_BY');

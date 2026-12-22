@@ -28,8 +28,7 @@ public/<team>/index.php             Team page entry point
 openapi/<team>/                     Team API contracts
 openapi/openapi.yaml                Root OpenAPI document
 public/api/index.php                Shared JSON entry point
-public/swagger.html                 Standalone Swagger UI
-public/docs/index.php               Permission-filtered catalog and allowlisted OpenAPI documents
+public/docs/index.php               Shared Swagger UI and allowlisted OpenAPI documents
 app/bootstrap.php                   Shared startup and Oracle connection
 app/common/view/web.php             Smarty, sessions, and CSRF
 app/common/auth/permissions.php     Permission registry and checks
@@ -134,7 +133,70 @@ before applying migrations.
 
 ## Git
 
-Run any tests added for your feature.
+`main` is kept separate.
+
+We do our development from:
+
+```text
+main-clone
+```
+
+Normal flow:
+
+```text
+main-clone
+    ↓
+feature branch
+    ↓
+main-clone
+```
+
+There is no `develop` branch.
+
+To start a new feature with a clean working tree, fetch the integration branch and create a branch from it. Replace `feature/team-short-task` with your feature branch name.
+
+```sh
+git fetch origin
+git switch --no-track -c feature/team-short-task origin/main-clone
+```
+
+Examples:
+
+```text
+feature/master-data-vendors
+feature/ingestion-upload
+feature/approvals-review
+feature/export-dashboard
+```
+
+Before opening or updating the PR, run these commands from your feature branch after saving your work:
+
+```sh
+git fetch origin
+git merge origin/main-clone
+```
+
+Resolve conflicts in your feature branch, test it, push it, then create the PR:
+
+```text
+feature branch -> main-clone
+```
+
+Don't directly push feature work to `main`.
+
+## Before merging
+
+Run:
+
+```sh
+git ls-files '*.php' -z | xargs -0 -n 1 php -l
+
+php tests/test_migrations.php
+php tests/test_users.php
+python3 tests/test_http.py
+```
+
+Also run any tests added for your feature.
 
 Check the affected workflow through its normal entry point when possible. In your handoff or PR, summarize what changed, which checks passed, and what you could not verify. Mention any shared-file or cross-team contract changes explicitly so the next developer can pick up the work.
 

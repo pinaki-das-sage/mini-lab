@@ -221,7 +221,14 @@ user:
         "$ref": "./errors.yaml#/NotFound"
       "500":
         "$ref": "./errors.yaml#/ServerError"
-  put:
+
+userUpdate:
+  parameters:
+    - name: userId
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1, maximum: 999999999999}
+  post:
     tags: [Starter]
     operationId: updateUser
     summary: Update a user
@@ -274,7 +281,14 @@ user:
         "$ref": "./errors.yaml#/InvalidRequest"
       "500":
         "$ref": "./errors.yaml#/ServerError"
-  delete:
+
+userDelete:
+  parameters:
+    - name: userId
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1, maximum: 999999999999}
+  post:
     tags: [Starter]
     operationId: deleteUser
     summary: Delete a user

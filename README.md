@@ -239,7 +239,7 @@ JSON files cannot contain comment headers. The purpose, author and copyright met
 
 ## Swagger UI
 
-Sign in to IntelliFlow Hub, then open **`/swagger.html`** directly for development and testing. The standalone page uses [Swagger UI 5.34.1 from jsDelivr](https://www.jsdelivr.com/package/npm/swagger-ui-dist?version=5.34.1). The catalog and OpenAPI documents require the current IntelliFlow Hub session and existing read permissions. Complete API opens by default for administrators. Other users see their permitted team specifications and start with the first available one.
+Open **`/docs/index.php`** relative to the public root. The shared page uses [Swagger UI 5.34.1 from jsDelivr](https://www.jsdelivr.com/package/npm/swagger-ui-dist?version=5.34.1) and the current IntelliFlow Hub session. Complete API opens by default for administrators. Other users see their permitted team specifications and start with the first available one.
 
 | Selection | OpenAPI entry point | Required read permission |
 | --- | --- | --- |

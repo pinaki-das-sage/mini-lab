@@ -154,16 +154,15 @@ def check_http(base):
     admin = build_opener(HTTPCookieProcessor(jar))
     restricted = build_opener(HTTPCookieProcessor(CookieJar()))
     assert request(admin, base, api + "/export/dashboard")[0] == 401
-    docs = "/swagger.html?spec=export"
-    catalog = "/docs/index.php/catalog"
+    docs = "/docs/index.php?spec=export"
     spec = "/docs/index.php/spec/export/openapi.yaml"
-    assert request(admin, base, catalog)[0] == 401
+    assert "Sign in" in request(admin, base, docs)[1]
     for username, opener in [("admin", admin), ("blocked", restricted)]:
         assert request(opener, base, api + "/session",
                        {"username": username, "password": "dashboard-test"})[0] == 200
     for path in ["dashboard", "dashboard/csv", "invoices/1"]:
         assert request(restricted, base, api + "/export/" + path)[0] == 403
-    assert request(restricted, base, catalog)[0] == 403
+    assert request(restricted, base, docs)[0] == 403
     assert request(restricted, base, spec)[0] == 403
     assert "swagger-ui-dist@5.34.1" in request(admin, base, docs)[1]
     assert "openapi: 3.1.0" in request(admin, base, spec)[1]
@@ -596,12 +595,11 @@ def check_report_state(cdp, base):
 
 
 def check_swagger(cdp, base):
-    docs = base + "/swagger.html"
-    specs = base + "/docs/index.php/spec/"
+    docs = base + "/docs/index.php"
+    specs = docs + "/spec/"
     chart_requests = len(cdp.requests())
     cdp.call("Page.navigate", url=docs)
     cdp.wait("document.querySelectorAll('#swagger-ui .opblock').length === 18")
-    assert cdp.evaluate("!document.querySelector('nav[aria-label=\"Primary navigation\"]')")
     assert cdp.evaluate("document.querySelector('#swagger-specification').selectedOptions[0].textContent") == "Complete API"
     initial = cdp.requests(specs)
     assert initial[0] == specs + "openapi.yaml"
@@ -627,7 +625,6 @@ def check_swagger(cdp, base):
     cdp.change("#swagger-specification", "/docs/index.php/spec/export/openapi.yaml")
     cdp.wait("document.querySelectorAll('#swagger-ui:not([hidden]) .opblock').length === 5")
     assert len(cdp.requests(specs)) == before
-    assert len(cdp.requests(base + "/docs/index.php/catalog")) == 1
     cdp.evaluate("""[...document.querySelectorAll('.opblock')].find(block =>
       block.querySelector('.opblock-summary-path').textContent === '/export/dashboard')
       .querySelector('.opblock-summary-control').click()""")
