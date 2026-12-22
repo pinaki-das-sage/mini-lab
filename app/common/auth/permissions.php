@@ -24,7 +24,23 @@ function intelliFlowActions(): array
     return ['create', 'read', 'update', 'delete'];
 }
 
-/** Admins manage users and can perform every registered action. */
+function intelliFlowObjectActions(string $object): array
+{
+    return match ($object) {
+        'vendors' => ['create', 'read'],
+        'gl_accounts' => ['read'],
+        default => intelliFlowActions(),
+    };
+}
+
+function intelliFlowCanAccessMasterData(array $user): bool
+{
+    return intelliFlowCan($user, 'vendors', 'read')
+        || intelliFlowCan($user, 'vendors', 'create')
+        || intelliFlowCan($user, 'gl_accounts', 'read');
+}
+
+/** Admins manage users and can perform every supported action. */
 function intelliFlowCan(array $user, string $object, string $action): bool
 {
     if (($user['active'] ?? false) !== true || !in_array($action, intelliFlowActions(), true)) {
@@ -33,7 +49,7 @@ function intelliFlowCan(array $user, string $object, string $action): bool
     if ($object === 'users') {
         return ($user['role'] ?? '') === 'admin';
     }
-    if (!array_key_exists($object, intelliFlowObjects())) {
+    if (!array_key_exists($object, intelliFlowObjects()) || !in_array($action, intelliFlowObjectActions($object), true)) {
         return false;
     }
     if (($user['role'] ?? '') === 'admin') {

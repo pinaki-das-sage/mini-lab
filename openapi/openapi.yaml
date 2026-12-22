@@ -3,11 +3,10 @@ info:
   title: IntelliFlow Hub API
   version: 0.1.0
   description: |
-    The starter implements session, permission-registry, and admin user operations.
-    Domain operations marked `x-status: planned` are draft contracts for team review.
-    Those operations are unavailable in the starter. Their paths and payloads may change
-    during implementation. Server-side authorization uses the permission in
-    `x-required-permission` where present.
+    Session, user administration, Master Data, and Export dashboard operations are implemented.
+    Other domain operations marked `x-status: planned` are draft contracts for team
+    review and are not yet available. Server-side authorization uses the permission
+    in `x-required-permission` where present.
 servers:
   - url: /api/index.php
     description: For deployments under a URL prefix, prepend the configured APP_BASE_PATH.
@@ -20,8 +19,22 @@ paths:
     $ref: './common/starter-api.yaml#/users'
   /users/{userId}:
     $ref: './common/starter-api.yaml#/user'
+  /users/{userId}/update:
+    $ref: './common/starter-api.yaml#/userUpdate'
+  /users/{userId}/delete:
+    $ref: './common/starter-api.yaml#/userDelete'
   /master_data/vendors:
     $ref: './master_data/master-data.yaml#/vendors'
+  /master_data/vendors/payment_terms:
+    $ref: './master_data/master-data.yaml#/vendorPaymentTerms'
+  /master_data/vendors/{vendorId}:
+    $ref: './master_data/master-data.yaml#/vendor'
+  /master_data/vendors/{vendorId}/sync:
+    $ref: './master_data/master-data.yaml#/vendorSync'
+  /master_data/gl_accounts:
+    $ref: './master_data/master-data.yaml#/glAccounts'
+  /master_data/gl_accounts/{glAccountId}:
+    $ref: './master_data/master-data.yaml#/glAccount'
   /ingestion/uploads:
     $ref: './ingestion/upload.yaml#/upload'
   /ingestion/uploads/{uploadId}/extraction:
