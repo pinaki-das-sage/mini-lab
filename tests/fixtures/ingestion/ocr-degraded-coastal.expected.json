@@ -1,0 +1,12 @@
+{
+  "vendor.name": "Coastal Print House Ltd",
+  "vendor.tax_id": null,
+  "invoice_number": "CPH-3307",
+  "invoice_date": "2026-11-19",
+  "due_date": "2026-12-19",
+  "currency": "INR",
+  "subtotal": "3000.00",
+  "tax": "540.00",
+  "total": "3540.00",
+  "line_count": 2
+}

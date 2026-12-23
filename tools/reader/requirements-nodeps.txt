@@ -1,0 +1,3 @@
+# Purpose: Installed with --no-deps: RapidOCR's own dependency list asks for the desktop OpenCV build, which needs
+# graphics libraries servers do not have. requirements.txt already provides the headless build instead.
+rapidocr_onnxruntime==1.4.4

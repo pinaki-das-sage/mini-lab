@@ -8,7 +8,6 @@
 declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/app/common/view/web.php';
 require_once dirname(__DIR__, 2) . '/app/approvals/ApprovalAccess.php';
-require_once dirname(__DIR__, 2) . '/app/approvals/services/ApprovalSubmitService.php';
 require_once dirname(__DIR__, 2) . '/app/approvals/services/ApprovalInvoiceReader.php';
 require_once dirname(__DIR__, 2) . '/app/approvals/services/ApprovalQueueReader.php';
 require_once dirname(__DIR__, 2) . '/app/approvals/services/ApprovalDecisionService.php';
@@ -17,13 +16,6 @@ function approvalsFail(array $user, int $status, string $message): void
 {
     http_response_code($status);
     intelliFlowRender('error.tpl', ['user' => $user, 'title' => 'Approvals', 'message' => $message]);
-    exit;
-}
-
-function approvalsRedirect(string $query, array $flash): void
-{
-    $_SESSION['approvals_flash'] = $flash;
-    header('Location: ' . intelliFlowUrl('/approvals/index.php?' . $query));
     exit;
 }
 
@@ -64,16 +56,6 @@ try {
         $invoiceId = filter_var($_POST['invoice_id'] ?? null, FILTER_VALIDATE_INT);
         $invoiceId = $invoiceId === false ? 0 : $invoiceId;
 
-        if ($action === 'submit' || $action === 'resubmit') {
-            $service = new ApprovalSubmitService($db);
-            try {
-                $result = $action === 'submit' ? $service->submit($user, $invoiceId) : $service->resubmit($user, $invoiceId);
-            } catch (ApprovalConfigurationException $error) {
-                error_log($error->getMessage());
-                $result = ['ok' => false, 'message' => $error->getMessage()];
-            }
-            approvalsRedirect('view=all', $result);
-        }
         if ($action === 'open_detail') {
             approvalsOpenDetail($invoiceId);
         }

@@ -1,0 +1,12 @@
+{
+  "vendor.name": "Müller Bürobedarf GmbH",
+  "vendor.tax_id": "DE123456789",
+  "invoice_number": "2026-118",
+  "invoice_date": "2026-12-03",
+  "due_date": "2027-01-02",
+  "currency": "EUR",
+  "subtotal": "1000.00",
+  "tax": "190.00",
+  "total": "1190.00",
+  "line_count": 1
+}

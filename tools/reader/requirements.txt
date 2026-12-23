@@ -1,0 +1,12 @@
+# Purpose: Python libraries for the Team 2 server-side reader, pinned to the versions tested on the build server.
+# Installed into the portable Python by tools/setup_reader.sh (with --only-binary=:all:, so nothing is compiled).
+pypdfium2==5.15.2
+opencv-python-headless==5.1.0.95
+numpy==2.5.5
+pillow==13.0.0
+onnxruntime==1.32.0
+pyclipper==1.4.0
+shapely==2.2.0
+PyYAML==6.0.4
+six==1.17.0
+tqdm==4.70.1

@@ -49,7 +49,7 @@ Each approval level has its own screen. Users with only one level flag see only 
 | Screen | Route (proposed) | Who | Content |
 |---|---|---|---|
 | Users and permissions | `public/users/index.php` (exists) | admin | Create users, tick permissions. Needs deactivate for users with history. |
-| All bills | `public/approvals/index.php?view=all` | `invoices` read | Every bill, shared by all employees, with search, status filter and paging. View, Submit (extracted bills) and Edit (extracted and rejected bills, done in Ingestion). |
+| All bills | `public/approvals/index.php?view=all` | `invoices` read | Every bill, shared by all employees, with search, status filter and paging. View, and Edit (extracted and rejected bills, done in Ingestion). Submit and resubmit happen only in Ingestion. Rejected bills show the rejection reason. |
 | Waiting approvals | `public/approvals/index.php?view=waiting` | `invoices` read | Submitted, partially approved, approved and rejected bills with who submitted and who decided each level. View, and Edit for submitted and rejected bills. |
 | Level 1 approvals | `public/approvals/index.php?view=level1` | `approval_level_1` update, or admin | Queue of invoices waiting for level 1. Invoice detail, approve, reject with reason. |
 | Level 2 approvals | `public/approvals/index.php?view=level2` | `approval_level_2` update, or admin | Queue of invoices already approved at level 1 and needing level 2. Shows the level 1 approver and time. Approve, reject with reason. |

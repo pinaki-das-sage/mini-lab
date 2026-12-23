@@ -1,0 +1,11 @@
+Bill To:
+Example Buyer Pvt Ltd
+22 Park Road, Chennai
+Invoice #INV0042
+Invoice date 2026-12-02
+Sunrise Packaging Solutions LLP
+GSTIN 33AAACS1234K1Z9
+Corrugated boxes 500 12.50 6,250.00
+Sub Total 6,250.00
+IGST 12% 750.00
+Grand Total 7,000.00

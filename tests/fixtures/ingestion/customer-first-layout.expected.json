@@ -1,0 +1,12 @@
+{
+  "vendor.name": "Sunrise Packaging Solutions LLP",
+  "vendor.tax_id": "33AAACS1234K1Z9",
+  "invoice_number": "INV0042",
+  "invoice_date": "2026-12-02",
+  "due_date": null,
+  "currency": "INR",
+  "subtotal": "6250.00",
+  "tax": "750.00",
+  "total": "7000.00",
+  "line_count": 1
+}
