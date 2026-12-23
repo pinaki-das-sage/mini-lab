@@ -59,6 +59,7 @@ registerDataLoader("rest", settings => {
     return csv ? response.blob() : response.json();
   }
   return {
+    loadIntacctVendors: signal => request("/dashboard/vendors", signal),
     loadReport: (params, signal) => request("/dashboard?" + params, signal),
     loadInvoices: (params, signal) => request("/dashboard?" + params + "&section=invoices", signal),
     loadInvoice: (id, signal) => request("/invoices/" + encodeURIComponent(id), signal),
@@ -78,6 +79,15 @@ export async function createDataFeeder(config) {
   const methods = ["loadReport", "loadInvoices", "loadInvoice", "downloadCsv"];
   if (!loader || methods.some(key => typeof loader[key] !== "function")) throw new Error("Data loaders must implement reports, invoice pages, details and CSV.");
   return {
+    async loadIntacctVendors(signal) {
+      if (typeof loader.loadIntacctVendors !== "function") throw new Error("The configured data source does not provide Sage Intacct vendors.");
+      const { vendors } = await loader.loadIntacctVendors(signal);
+      if (!Array.isArray(vendors) || !vendors.every(row => row && typeof row.name === "string" && typeof row.code === "string"
+          && (row.vendorId === null || typeof row.vendorId === "string" && /^[1-9]\d{0,11}$/.test(row.vendorId)))) {
+        throw new Error("Invalid Sage Intacct vendor list.");
+      }
+      return vendors;
+    },
     async loadReport(params, signal) { return validateReport(await loader.loadReport(params, signal)); },
     async loadInvoices(params, signal) { return validateReport(await loader.loadInvoices(params, signal), "invoices"); },
     async loadInvoice(id, signal) {

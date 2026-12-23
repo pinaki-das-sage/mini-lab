@@ -39,7 +39,7 @@ function renderPreview({ invoice, items, ready, validationErrors, payload }) {
   const details = document.createElement("dl");
   for (const [label, value] of [
     ["Vendor", invoice.VENDOR_NAME], ["Vendor code", invoice.VENDOR_CODE],
-    ["Intacct vendor ID", invoice.INTACCT_VENDOR_ID],
+    ["Intacct vendor ID", payload?.vendor.id],
     ["Bill date", invoice.INVOICE_DATE], ["Due date", invoice.DUE_DATE],
     ["Currency", invoice.CURRENCY_CODE], ["Subtotal", money(invoice.SUBTOTAL_AMOUNT, invoice.CURRENCY_CODE)],
     ["Tax", money(invoice.TAX_AMOUNT, invoice.CURRENCY_CODE)], ["Total", money(invoice.TOTAL_AMOUNT, invoice.CURRENCY_CODE)],

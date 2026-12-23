@@ -33,5 +33,6 @@ intelliFlowRender('export/export.tpl', [
     'user' => $user,
     'title' => 'Finance overview',
     'feeder_config' => json_encode($config, JSON_THROW_ON_ERROR),
+    'can_read_intacct_vendors' => intelliFlowCan($user, 'vendors', 'read'),
     'invoice_statuses' => intelliFlowInvoiceStatuses(),
 ]);

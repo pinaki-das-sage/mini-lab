@@ -237,6 +237,7 @@ vm.runInNewContext(`${interceptorSource}\nglobalThis.interceptor = requestInterc
                     CREATE TABLE INVOICES (VENDOR_ID INTEGER NOT NULL, CURRENCY_CODE TEXT NOT NULL, TOTAL_AMOUNT NUMERIC NOT NULL, STATUS TEXT NOT NULL);
                     INSERT INTO VENDORS (VENDOR_ID, VENDOR_CODE, VENDOR_NAME)
                     VALUES (2, 'ZZZ-SPEND-002', 'Same name'), (3, 'ZZZ-SPEND-003', 'Same name'), (4, 'ZZZ-SPEND-004', 'No invoices');
+                    UPDATE VENDORS SET INTACCT_VENDOR_ID = 'V-1' WHERE VENDOR_ID = 2;
                     INSERT INTO INVOICES VALUES
                       (2, 'USD', 10.25, 'APPROVED'), (2, 'USD', 5.50, 'DRAFT'),
                       (2, 'EUR', 1000, 'APPROVED'), (3, 'USD', 7, 'REJECTED');
@@ -260,6 +261,14 @@ vm.runInNewContext(`${interceptorSource}\nglobalThis.interceptor = requestInterc
             assert status == 200 and 'Finance overview' in page and 'Primary navigation' in page
             assert '/assets/export/ap/dashboard.js' in page and 'Recent bills' in page
             assert 'id="ap-engine"' in page and 'PENDING_APPROVAL' in page
+            assert 'id="ap-vendor-source"' in page
+            vendor_source_api = '/api/index.php/export/dashboard/vendors'
+            status, catalog = request(admin, base, vendor_source_api)
+            assert status == 200 and catalog['vendors'] == [
+                {'vendorId': '2', 'code': 'APEX-REMOTE', 'name': 'Apex Office Intacct'},
+                {'vendorId': None, 'code': 'REMOTE-ONLY', 'name': 'Remote Only Vendor'},
+                {'vendorId': '1', 'code': 'vend-001', 'name': 'Seed Vendor Match'},
+            ]
             status, home = request(admin, base, '/index.php')
             assert status == 200
             assert 'href="/export/index.php">Open Dashboard</a>' in home
@@ -522,6 +531,7 @@ vm.runInNewContext(`${interceptorSource}\nglobalThis.interceptor = requestInterc
             assert status == 200
             status, data = request(graduate, base, '/api/index.php/export/vendor-spend')
             assert status == 200 and len(data['vendors']) == 2
+            assert request(graduate, base, vendor_source_api)[0] == 403
             status, _ = request(graduate, base, '/export/index.php')
             assert status == 200
             assert request(graduate, base, docs + '?spec=export')[0] == 200

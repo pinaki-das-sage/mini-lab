@@ -34,56 +34,24 @@ preview:
     tags: [Export]
     operationId: getIntacctPreview
     summary: Preview an Intacct payload for an approved invoice
-    description: Validate the current approved invoice and build the Sage Intacct REST AP bill request body. This read-only operation does not deliver a bill or change its status.
+    description: Validates the approved invoice and resolves its Sage Intacct vendor business ID. This operation is read-only.
+    parameters:
+      - name: format
+        in: query
+        description: Choose the preview envelope or the standalone Sage Intacct AP Bill request body.
+        schema: {type: string, enum: [preview, intacct], default: preview}
     x-required-permission: exports.read
     security:
       - sessionCookie: []
     responses:
       '200':
-        description: Approved invoice and its local validation result. Payload is null when validation fails.
+        description: Preview envelope by default, or the standalone AP Bill request body when format is intacct.
         content:
           application/json:
             schema:
-              type: object
-              required: [invoiceId, invoice, items, ready, validationErrors, payload]
-              properties:
-                invoiceId: {type: integer, minimum: 1}
-                invoice:
-                  type: object
-                  required: [INVOICE_NUMBER, INVOICE_DATE, DUE_DATE, VENDOR_NAME, VENDOR_CODE, INTACCT_VENDOR_ID, STATUS, SUBTOTAL_AMOUNT, TOTAL_AMOUNT, CURRENCY_CODE, TAX_AMOUNT]
-                  properties:
-                    INVOICE_NUMBER: {type: string}
-                    INVOICE_DATE: {type: string, format: date}
-                    DUE_DATE: {type: [string, 'null'], format: date}
-                    VENDOR_NAME: {type: string}
-                    VENDOR_CODE: {type: string}
-                    INTACCT_VENDOR_ID: {type: [string, 'null']}
-                    STATUS: {const: APPROVED}
-                    SUBTOTAL_AMOUNT: {$ref: './ap.yaml#/schemas/numeric'}
-                    TOTAL_AMOUNT: {$ref: './ap.yaml#/schemas/numeric'}
-                    CURRENCY_CODE: {type: string}
-                    TAX_AMOUNT: {$ref: './ap.yaml#/schemas/numeric'}
-                items:
-                  type: array
-                  items:
-                    type: object
-                    required: [LINE_NUMBER, DESCRIPTION, QUANTITY, UNIT_PRICE, LINE_AMOUNT, ACCOUNT_NUMBER, ACCOUNT_NAME, INTACCT_GL_ACCOUNT_ID, PROJECT_CODE]
-                    properties:
-                      LINE_NUMBER: {$ref: './ap.yaml#/schemas/numeric'}
-                      DESCRIPTION: {type: string}
-                      QUANTITY: {$ref: './ap.yaml#/schemas/numeric'}
-                      UNIT_PRICE: {$ref: './ap.yaml#/schemas/numeric'}
-                      LINE_AMOUNT: {$ref: './ap.yaml#/schemas/numeric'}
-                      ACCOUNT_NUMBER: {type: [string, 'null']}
-                      ACCOUNT_NAME: {type: [string, 'null']}
-                      INTACCT_GL_ACCOUNT_ID: {type: [string, 'null']}
-                      PROJECT_CODE: {type: [string, 'null']}
-                ready: {type: boolean}
-                validationErrors: {type: array, items: {type: string}}
-                payload:
-                  oneOf:
-                    - $ref: '#/payload'
-                    - type: 'null'
+              oneOf:
+                - $ref: '#/previewResult'
+                - $ref: '#/payload'
       '401':
         $ref: '../common/errors.yaml#/Unauthorized'
       '403':
@@ -108,18 +76,70 @@ preview:
             schema:
               $ref: '../common/errors.yaml#/Error'
       '409':
-        description: The invoice is not in Approved status.
+        description: The invoice is unapproved or the requested standalone body failed validation.
+        content:
+          application/json:
+            schema:
+              $ref: '../common/errors.yaml#/Error'
+      '503':
+        description: Sage Intacct could not verify the vendor business ID.
         content:
           application/json:
             schema:
               $ref: '../common/errors.yaml#/Error'
 
+previewResult:
+  type: object
+  required: [invoiceId, invoice, items, ready, validationErrors, payload]
+  properties:
+    invoiceId: {type: integer, minimum: 1}
+    invoice:
+      type: object
+      required: [INVOICE_NUMBER, INVOICE_DATE, DUE_DATE, VENDOR_NAME, VENDOR_CODE, INTACCT_VENDOR_ID, EXTERNAL_REFERENCE, STATUS, SUBTOTAL_AMOUNT, TOTAL_AMOUNT, CURRENCY_CODE, TAX_AMOUNT]
+      properties:
+        INVOICE_NUMBER: {type: string}
+        INVOICE_DATE: {type: string, format: date}
+        DUE_DATE: {type: [string, 'null'], format: date}
+        VENDOR_NAME: {type: string}
+        VENDOR_CODE: {type: string}
+        INTACCT_VENDOR_ID: {type: [string, 'null']}
+        EXTERNAL_REFERENCE: {type: [string, 'null']}
+        STATUS: {const: APPROVED}
+        SUBTOTAL_AMOUNT: {$ref: './ap.yaml#/schemas/numeric'}
+        TOTAL_AMOUNT: {$ref: './ap.yaml#/schemas/numeric'}
+        CURRENCY_CODE: {type: string}
+        TAX_AMOUNT: {$ref: './ap.yaml#/schemas/numeric'}
+    items:
+      type: array
+      items:
+        type: object
+        required: [LINE_NUMBER, DESCRIPTION, QUANTITY, UNIT_PRICE, LINE_AMOUNT, ACCOUNT_NUMBER, ACCOUNT_NAME, INTACCT_GL_ACCOUNT_ID, PROJECT_CODE]
+        properties:
+          LINE_NUMBER: {$ref: './ap.yaml#/schemas/numeric'}
+          DESCRIPTION: {type: string}
+          QUANTITY: {$ref: './ap.yaml#/schemas/numeric'}
+          UNIT_PRICE: {$ref: './ap.yaml#/schemas/numeric'}
+          LINE_AMOUNT: {$ref: './ap.yaml#/schemas/numeric'}
+          ACCOUNT_NUMBER: {type: [string, 'null']}
+          ACCOUNT_NAME: {type: [string, 'null']}
+          INTACCT_GL_ACCOUNT_ID: {type: [string, 'null']}
+          PROJECT_CODE: {type: [string, 'null']}
+    ready: {type: boolean}
+    validationErrors: {type: array, items: {type: string}}
+    payload:
+      oneOf:
+        - $ref: '#/payload'
+        - type: 'null'
+
 payload:
   type: object
-  required: [billNumber, vendor, createdDate, dueDate, currency, lines]
+  required: [billNumber, vendor, createdDate, dueDate, currency, isTaxInclusive, lines]
   properties:
     billNumber: {type: string}
-    vendor: {$ref: '#/intacctId'}
+    vendor:
+      description: Sage Intacct vendor business ID resolved from the saved record key.
+      $ref: '#/intacctId'
+    referenceNumber: {type: string}
     createdDate: {type: string, format: date}
     dueDate: {type: string, format: date}
     currency:
@@ -127,6 +147,7 @@ payload:
       required: [txnCurrency]
       properties:
         txnCurrency: {type: string, pattern: '^[A-Z]{3}$'}
+    isTaxInclusive: {const: false}
     lines:
       type: array
       minItems: 1
@@ -137,6 +158,10 @@ payload:
           glAccount: {$ref: '#/intacctId'}
           txnAmount: {type: string, pattern: '^[0-9]+\.[0-9]{2}$'}
           memo: {type: string}
+          dimensions:
+            type: object
+            properties:
+              project: {$ref: '#/intacctId'}
           taxEntries:
             type: array
             description: Proportional share of the recorded bill tax for a line with an Intacct tax detail ID.

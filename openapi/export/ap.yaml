@@ -385,3 +385,40 @@ invoice:
       '405': {$ref: '#/responses/MethodNotAllowed'}
       '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
       '500': {$ref: '../common/errors.yaml#/ServerError'}
+
+intacctVendors:
+  get:
+    tags: [Export]
+    operationId: listDashboardIntacctVendors
+    summary: List Sage Intacct vendors and their IntelliFlow mappings
+    description: Requires both Export and Vendor read permission. Vendors match by saved Intacct key or by a unique vendor code when no real key is saved. A null vendorId means the vendor cannot filter local bills.
+    security:
+      - sessionCookie: []
+    responses:
+      "200":
+        description: Intacct vendor names and codes with optional local vendor IDs.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vendors]
+              properties:
+                vendors:
+                  type: array
+                  items:
+                    type: object
+                    required: [vendorId, code, name]
+                    properties:
+                      vendorId:
+                        type: [string, 'null']
+                        pattern: '^[1-9][0-9]{0,11}$'
+                      code: {type: string}
+                      name: {type: string}
+      "401":
+        $ref: '../common/errors.yaml#/Unauthorized'
+      "403":
+        $ref: '../common/errors.yaml#/Forbidden'
+      "405":
+        description: Only GET is supported.
+      "503":
+        description: Sage Intacct vendor listing is temporarily unavailable.

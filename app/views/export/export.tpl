@@ -35,6 +35,11 @@
       <label>From date<input type="date" name="from" min="0001-01-01" max="9999-12-30"></label>
       <label>To date<input type="date" name="to" min="0001-01-01" max="9999-12-30"></label>
       <label><span id="ap-label-currency">Currency</span><select name="currency" aria-labelledby="ap-label-currency"><option value="all">All currencies</option></select></label>
+      <label>Vendor source<select id="ap-vendor-source" aria-describedby="ap-vendor-source-status">
+        <option value="local">IntelliFlow DB</option>
+        <option value="intacct"{if !$can_read_intacct_vendors} disabled{/if}>Sage Intacct{if !$can_read_intacct_vendors} (requires vendor read access){/if}</option>
+        <option value="both"{if !$can_read_intacct_vendors} disabled{/if}>Both sources{if !$can_read_intacct_vendors} (requires vendor read access){/if}</option>
+      </select></label>
       <label><span id="ap-label-vendor">Vendor</span><select name="vendor" aria-labelledby="ap-label-vendor"><option value="">All vendors</option></select></label>
       <label><span id="ap-label-gl">GL account</span><select name="gl" aria-labelledby="ap-label-gl"><option value="">All accounts</option><option value="unassigned">Unassigned</option></select></label>
       <label><span id="ap-label-type">Type</span><select name="type" aria-labelledby="ap-label-type">
@@ -45,6 +50,7 @@
           {foreach $invoice_statuses as $value => $label}<option value="{$value|escape}">{$label|escape}</option>{/foreach}
         </select></label>
     </div>
+    <p id="ap-vendor-source-status" class="ap-vendor-source-status" role="status" hidden></p>
     <div class="ap-chips" id="ap-chips" aria-label="Active filters"></div>
   </form>
   <details class="ap-saved ap-panel" id="ap-saved-views">

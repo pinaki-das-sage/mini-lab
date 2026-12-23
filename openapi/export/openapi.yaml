@@ -13,6 +13,8 @@ tags:
 paths:
   /export/dashboard:
     $ref: './ap.yaml#/dashboard'
+  /export/dashboard/vendors:
+    $ref: './ap.yaml#/intacctVendors'
   /export/dashboard/csv:
     $ref: './ap.yaml#/csv'
   /export/invoices/{invoiceId}:
