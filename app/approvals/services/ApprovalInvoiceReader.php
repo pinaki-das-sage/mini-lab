@@ -33,8 +33,8 @@ final class ApprovalInvoiceReader
     }
 
     /**
-     * Every bill, newest update first; bills are shared, so there is no owner filter.
-     * A DRAFT bill is not listed, and neither is a submitted bill with no required approval levels.
+     * Every bill uploaded through Ingestion (a confirmed upload), newest update first; bills are shared, so there is no owner filter.
+     * Seeded bills with no upload are not listed, and neither is a submitted bill with no required approval levels.
      *
      * @return list<array<string, mixed>>
      */
@@ -44,19 +44,22 @@ final class ApprovalInvoiceReader
             'SELECT i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.INVOICE_DATE, i.TOTAL_AMOUNT, i.CURRENCY_CODE, i.STATUS, '
             . 'sl.MODIFIED_BY AS SUBMITTED_BY, sl.MODIFIED_AT AS SUBMITTED_AT, rl.MODIFIED_BY AS REJECT_BY, rl.COMMENTS AS REJECT_REASON, '
             . '(SELECT MAX(u.UPLOAD_ID) FROM INVOICE_UPLOADS u WHERE u.INVOICE_ID = i.INVOICE_ID AND u.STATUS = \'CONFIRMED\') AS UPLOAD_ID, '
+            . '(SELECT u.UPLOADED_BY FROM INVOICE_UPLOADS u WHERE u.UPLOAD_ID = (SELECT MAX(m.UPLOAD_ID) FROM INVOICE_UPLOADS m WHERE m.INVOICE_ID = i.INVOICE_ID AND m.STATUS = \'CONFIRMED\')) AS UPLOAD_OWNER_ID, '
             . '(SELECT COUNT(DISTINCT ii.GL_ACCOUNT_ID) FROM INVOICE_ITEMS ii WHERE ii.INVOICE_ID = i.INVOICE_ID) AS GL_COUNT, '
             . '(SELECT COUNT(DISTINCT ii.GL_ACCOUNT_ID) FROM INVOICE_ITEMS ii JOIN GL_ACCOUNTS ga ON ga.GL_ACCOUNT_ID = ii.GL_ACCOUNT_ID WHERE ii.INVOICE_ID = i.INVOICE_ID AND ga.IS_ACTIVE <> \'Y\') AS GL_INACTIVE_COUNT '
             . 'FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID '
             . 'LEFT JOIN (SELECT INVOICE_ID, MAX(APPROVAL_LOG_ID) AS LOG_ID FROM APPROVAL_LOGS WHERE ACTION_TYPE = \'SUBMITTED\' GROUP BY INVOICE_ID) ls ON ls.INVOICE_ID = i.INVOICE_ID '
             . 'LEFT JOIN APPROVAL_LOGS sl ON sl.APPROVAL_LOG_ID = ls.LOG_ID '
             . self::LATEST_REJECTION_JOIN . ' '
-            . 'WHERE NOT (i.STATUS IN (\'PENDING_APPROVAL\', \'PARTIALLY_APPROVED\') AND i.REQUIRED_APPROVAL_LEVELS IS NULL) '
+            . 'WHERE EXISTS (SELECT 1 FROM INVOICE_UPLOADS cu WHERE cu.INVOICE_ID = i.INVOICE_ID AND cu.STATUS = \'CONFIRMED\') '
+            . 'AND NOT (i.STATUS IN (\'PENDING_APPROVAL\', \'PARTIALLY_APPROVED\') AND i.REQUIRED_APPROVAL_LEVELS IS NULL) '
             . 'ORDER BY i.UPDATED_AT DESC, i.INVOICE_ID DESC'
         );
 
         return array_map(static fn (array $row): array => [
             'id' => (int) $row['INVOICE_ID'],
             'upload_id' => $row['UPLOAD_ID'] === null ? null : (int) $row['UPLOAD_ID'],
+            'upload_owner_id' => $row['UPLOAD_OWNER_ID'] === null ? null : (int) $row['UPLOAD_OWNER_ID'],
             'invoice_number' => $row['INVOICE_NUMBER'],
             'vendor_name' => $row['VENDOR_NAME'],
             'invoice_date' => $row['INVOICE_DATE'],
