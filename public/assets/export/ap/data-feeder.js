@@ -92,7 +92,9 @@ export async function createDataFeeder(config) {
       const data = await loader.loadPreview(id, signal);
       if (!data?.invoice || String(data.invoiceId) !== String(id) || data.invoice.STATUS !== "APPROVED"
           || typeof data.ready !== "boolean" || !Array.isArray(data.items) || !Array.isArray(data.validationErrors)
-          || (data.ready ? !Array.isArray(data.payload?.lines) || !data.payload.lines.length : data.payload !== null)) {
+          || (data.ready ? !Array.isArray(data.payload?.lines) || !data.payload.lines.length : data.payload !== null)
+          || (data.manualPayload != null && (data.ready || !Array.isArray(data.manualPayload.lines) || !data.manualPayload.lines.length))
+          || (data.mappingWarnings != null && !Array.isArray(data.mappingWarnings))) {
         throw new Error("Invalid Intacct preview response.");
       }
       return data;

@@ -8,7 +8,7 @@ function apIntacctPreview($db, string $id): ?array
     // Differences between rounded running totals allocate every cent, including the rounding remainder.
     $runningTotal = 'SUM(li.LINE_AMOUNT) OVER (ORDER BY li.LINE_NUMBER ROWS UNBOUNDED PRECEDING)';
     // A single Oracle statement keeps readiness, header and lines on one read snapshot.
-    $rows = $db->select('SELECT ' . AP_INVOICE_COLUMNS . ', v.VENDOR_CODE, v.INTACCT_VENDOR_ID,
+    $rows = $db->select('SELECT ' . AP_INVOICE_COLUMNS . ', i.EXTERNAL_REFERENCE, v.VENDOR_CODE, v.INTACCT_VENDOR_ID, v.PAYMENT_TERM_CODE,
         i.SUBTOTAL_AMOUNT, i.TAX_AMOUNT, ' . AP_ITEM_COLUMNS . ", g.INTACCT_GL_ACCOUNT_ID, li.PROJECT_CODE, TRIM(li.TAX_CODE) AS TAX_CODE,
         TO_CHAR(li.LINE_AMOUNT, 'FM9999999999999990D00', 'NLS_NUMERIC_CHARACTERS = ''.,''') AS TXN_AMOUNT,
         TO_CHAR(CASE WHEN i.TAX_AMOUNT > 0 AND li.LINE_AMOUNT > 0 THEN
@@ -30,11 +30,12 @@ function apIntacctPreview($db, string $id): ?array
     $invoice = array_intersect_key($row, array_flip([
         'INVOICE_NUMBER', 'INVOICE_DATE', 'DUE_DATE', 'VENDOR_NAME', 'VENDOR_CODE',
         'INTACCT_VENDOR_ID', 'STATUS', 'SUBTOTAL_AMOUNT', 'TOTAL_AMOUNT', 'CURRENCY_CODE', 'TAX_AMOUNT',
+        'EXTERNAL_REFERENCE', 'PAYMENT_TERM_CODE',
     ]));
     $items = $row['LINE_NUMBER'] === null ? [] : array_map(static fn(array $item): array =>
         array_intersect_key($item, array_flip([
             'LINE_NUMBER', 'DESCRIPTION', 'QUANTITY', 'UNIT_PRICE', 'LINE_AMOUNT',
-            'ACCOUNT_NUMBER', 'ACCOUNT_NAME', 'INTACCT_GL_ACCOUNT_ID', 'PROJECT_CODE',
+            'ACCOUNT_NUMBER', 'ACCOUNT_NAME', 'INTACCT_GL_ACCOUNT_ID', 'PROJECT_CODE', 'TAX_CODE',
         ])), $rows);
     $errors = [];
     if (!(int) $row['APPROVED_UNSENT']) {
@@ -42,7 +43,7 @@ function apIntacctPreview($db, string $id): ?array
             : 'This bill must be approved before export.';
     }
     if (trim((string) $row['INTACCT_VENDOR_ID']) === '') {
-        $errors[] = 'Set an Intacct vendor ID for this vendor.';
+        $errors[] = 'Intacct vendor ID is unresolved. The test payload uses local vendor code ' . $row['VENDOR_CODE'] . '.';
     }
     if (trim((string) $row['INVOICE_NUMBER']) === '' || !$row['INVOICE_DATE'] || !$row['DUE_DATE']) {
         $errors[] = 'A bill number, bill date, and due date are required.';
@@ -55,11 +56,12 @@ function apIntacctPreview($db, string $id): ?array
     }
     foreach ($items as $item) {
         if (trim((string) $item['INTACCT_GL_ACCOUNT_ID']) === '') {
-            $errors[] = 'Assign an Intacct GL account to line ' . $item['LINE_NUMBER'] . '.';
+            $errors[] = 'Intacct GL ID is unresolved on line ' . $item['LINE_NUMBER']
+                . ($item['ACCOUNT_NUMBER'] ? '. The test payload uses local account number ' . $item['ACCOUNT_NUMBER'] : '. No source account number is available') . '.';
         }
     }
     if (!(int) $row['TAX_SUPPORTED']) {
-        $errors[] = 'This bill needs a single Intacct tax code on all positive-amount lines for proportional tax allocation.';
+        $errors[] = 'Tax allocation is unresolved. Review the recorded tax and line tax codes before adding tax entries to the test payload.';
     }
     if ($items !== [] && !(int) $row['AMOUNTS_MATCH']) {
         $errors[] = 'Line amounts must add up to the subtotal, and the subtotal plus tax must equal the bill total.';
@@ -67,38 +69,70 @@ function apIntacctPreview($db, string $id): ?array
     if (!(int) $row['READY_FOR_EXPORT'] && $errors === []) {
         $errors[] = 'This bill is no longer ready for export.';
     }
+    $mappingWarnings = [];
+    if (trim((string) $row['PAYMENT_TERM_CODE']) !== '') {
+        $mappingWarnings[] = 'Verify the vendor default term code against the target Intacct term ID.';
+    }
+    if (array_filter($items, static fn(array $item): bool => trim((string) $item['PROJECT_CODE']) !== '')) {
+        $mappingWarnings[] = 'Verify the local project codes against the target Intacct project IDs.';
+    }
+    $allocateTax = (bool) $row['TAX_SUPPORTED'] && (bool) $row['AMOUNTS_MATCH'];
+    if ($allocateTax && (float) $row['TAX_AMOUNT'] > 0) {
+        $mappingWarnings[] = 'Verify the line tax code against the target Intacct purchasing tax detail ID.';
+    }
+    $payload = (int) $row['APPROVED_UNSENT'] && $items !== [] ? apIntacctBillPayload($invoice, $rows, $allocateTax) : null;
     return [
         'invoiceId' => (int) $id,
         'invoice' => $invoice,
         'items' => $items,
         'ready' => $errors === [],
         'validationErrors' => $errors,
-        'payload' => $errors === [] ? apIntacctBillPayload($invoice, $rows) : null,
+        'mappingWarnings' => $mappingWarnings,
+        'payload' => $errors === [] ? $payload : null,
+        'manualPayload' => $errors === [] ? null : $payload,
     ];
 }
 
-/** Transform validated local records into the Sage Intacct AP bill request body. */
-function apIntacctBillPayload(array $invoice, array $items): array
+/** Build the Create Bill body from stored values, including source IDs for manual previews. */
+function apIntacctBillPayload(array $invoice, array $items, bool $allocateTax): array
 {
-    return [
-        'billNumber' => trim($invoice['INVOICE_NUMBER']),
-        'vendor' => ['id' => trim($invoice['INTACCT_VENDOR_ID'])],
+    $vendorId = trim((string) $invoice['INTACCT_VENDOR_ID']);
+    $header = array_filter([
+        'billNumber' => trim((string) $invoice['INVOICE_NUMBER']),
+        'referenceNumber' => $invoice['EXTERNAL_REFERENCE'],
         'createdDate' => $invoice['INVOICE_DATE'],
         'dueDate' => $invoice['DUE_DATE'],
-        'currency' => ['txnCurrency' => $invoice['CURRENCY_CODE']],
-        'lines' => array_map(static function (array $item): array {
-            $line = [
-                'glAccount' => ['id' => trim($item['INTACCT_GL_ACCOUNT_ID'])],
-                'txnAmount' => $item['TXN_AMOUNT'],
-                'memo' => $item['DESCRIPTION'],
-            ];
-            if ($item['TXN_TAX_AMOUNT'] !== null) {
-                $line['taxEntries'] = [[
-                    'purchasingTaxDetail' => ['id' => $item['TAX_CODE']],
-                    'txnTaxAmount' => $item['TXN_TAX_AMOUNT'],
-                ]];
-            }
-            return $line;
-        }, $items),
-    ];
+    ], static fn($value): bool => $value !== null && trim($value) !== '');
+    $header['vendor'] = ['id' => $vendorId !== '' ? $vendorId : $invoice['VENDOR_CODE']];
+    $term = trim((string) $invoice['PAYMENT_TERM_CODE']);
+    if ($term !== '') {
+        $header['term'] = ['id' => $term];
+    }
+    if (preg_match('/^[A-Z]{3}$/D', (string) $invoice['CURRENCY_CODE'])) {
+        $header['currency'] = ['txnCurrency' => $invoice['CURRENCY_CODE']];
+    }
+    $header['isTaxInclusive'] = false;
+    $header['lines'] = array_map(static function (array $item) use ($allocateTax): array {
+        $line = [
+            'txnAmount' => $item['TXN_AMOUNT'],
+            'memo' => $item['DESCRIPTION'],
+        ];
+        $account = trim((string) $item['INTACCT_GL_ACCOUNT_ID']);
+        $account = $account !== '' ? $account : trim((string) $item['ACCOUNT_NUMBER']);
+        if ($account !== '') {
+            $line = ['glAccount' => ['id' => $account]] + $line;
+        }
+        $project = trim((string) $item['PROJECT_CODE']);
+        if ($project !== '') {
+            $line['dimensions'] = ['project' => ['id' => $project]];
+        }
+        if ($allocateTax && $item['TXN_TAX_AMOUNT'] !== null) {
+            $line['taxEntries'] = [[
+                'purchasingTaxDetail' => ['id' => $item['TAX_CODE']],
+                'txnTaxAmount' => $item['TXN_TAX_AMOUNT'],
+            ]];
+        }
+        return $line;
+    }, $items);
+    return $header;
 }

@@ -97,7 +97,8 @@ checkAp((int) apInvoiceDetails($invalidCoding, '1')['invoice']['VENDOR_SETUP_REQ
 checkAp(apInvoiceDetails($invalidCoding, '1')['invoice']['STATUS'] === 'APPROVED', 'Dashboard checks never change approval status');
 $ranked = new ApFixture();
 for ($vendorId = 3; $vendorId <= 16; $vendorId++) {
-    $ranked->execute('INSERT INTO VENDORS VALUES (:id, :name, :code, :external)',
+    $ranked->execute('INSERT INTO VENDORS (VENDOR_ID, VENDOR_NAME, VENDOR_CODE, INTACCT_VENDOR_ID)
+        VALUES (:id, :name, :code, :external)',
         ['id' => $vendorId, 'name' => sprintf('Vendor %02d', $vendorId), 'code' => 'V' . $vendorId, 'external' => 'MAP' . $vendorId]);
     $ranked->execute("INSERT INTO INVOICES (INVOICE_ID, VENDOR_ID, INVOICE_NUMBER, INVOICE_DATE, CURRENCY_CODE, STATUS, TOTAL_AMOUNT)
         VALUES (:id, :vendor, :number, '2025-05-04', 'USD', 'DRAFT', :amount)",
@@ -116,15 +117,22 @@ $previewDb = new ApFixture();
 $queue = apFilters(['currency' => 'all', 'flag' => 'intacct_ready']);
 checkAp(apInvoicePage($previewDb, $queue, false)['total'] === 0, 'Taxed bills without tax codes stay out of the Intacct queue');
 $blocked = apIntacctPreview($previewDb, '1');
-checkAp(!$blocked['ready'] && $blocked['payload'] === null && str_contains($blocked['validationErrors'][0], 'tax allocation'),
+checkAp(!$blocked['ready'] && $blocked['payload'] === null && str_contains($blocked['validationErrors'][0], 'Tax allocation'),
     'Tax validation suppresses the payload');
+checkAp(count($blocked['manualPayload']['lines']) === 3 && !isset($blocked['manualPayload']['lines'][0]['taxEntries']),
+    'Manual preview preserves all lines and flags unsupported tax without inventing allocations');
 $previewDb->execute("UPDATE INVOICE_ITEMS SET TAX_CODE = 'SALES_TAX' WHERE INVOICE_ID = 1");
+$previewDb->execute("UPDATE INVOICE_ITEMS SET PROJECT_CODE = 'TRAINING' WHERE INVOICE_ID = 1 AND LINE_NUMBER = 3");
 $previewDb->execute('UPDATE INVOICES SET TAX_AMOUNT = 10.01, TOTAL_AMOUNT = 110.01 WHERE INVOICE_ID = 1');
 $taxed = apIntacctPreview($previewDb, '1');
 checkAp($taxed['ready'] && apInvoicePage($previewDb, $queue, false)['total'] === 1
     && (int) apDashboard($previewDb, apFilters(['currency' => 'all']), false)['summary']['READY_COUNT'] === 1,
     'A reconciled taxed bill is ready in the preview, dashboard, and queue');
 $entries = array_map(static fn(array $line): array => $line['taxEntries'][0], $taxed['payload']['lines']);
+checkAp($taxed['payload']['referenceNumber'] === 'ref-arc' && $taxed['payload']['term'] === ['id' => 'NET30']
+    && $taxed['payload']['isTaxInclusive'] === false
+    && $taxed['payload']['lines'][2]['dimensions'] === ['project' => ['id' => 'TRAINING']]
+    && $taxed['manualPayload'] === null, 'Create Bill maps the source reference, vendor term, tax mode and project');
 checkAp(array_column($entries, 'txnTaxAmount') === ['2.00', '2.00', '6.01']
     && $entries[2]['purchasingTaxDetail'] === ['id' => 'SALES_TAX'], 'Allocated tax preserves the recorded total to the cent');
 $previewDb->execute("UPDATE INVOICE_ITEMS SET TAX_CODE = 'OTHER_TAX' WHERE INVOICE_ID = 1 AND LINE_NUMBER = 1");
@@ -134,7 +142,8 @@ $previewDb->execute('UPDATE INVOICES SET TAX_AMOUNT = 0, TOTAL_AMOUNT = 100 WHER
 checkAp(apInvoicePage($previewDb, $queue, false)['total'] === 1, 'The Intacct queue includes eligible approved bills');
 $preview = apIntacctPreview($previewDb, '1');
 checkAp($preview['ready'] && $preview['payload']['vendor'] === ['id' => 'V-1']
-    && $preview['payload']['lines'][2] === ['glAccount' => ['id' => '6200'], 'txnAmount' => '60.00', 'memo' => 'Consulting'],
+    && $preview['payload']['lines'][2] === ['glAccount' => ['id' => '6200'], 'txnAmount' => '60.00', 'memo' => 'Consulting',
+        'dimensions' => ['project' => ['id' => 'TRAINING']]],
     'Payload uses Intacct mappings and decimal amounts');
 checkAp(apIntacctPreview($previewDb, '6')['payload'] === null, 'Draft invoices cannot generate an AP Bill payload');
 checkAp(apIntacctPreview($previewDb, '999') === null, 'Unknown invoices return no preview');
@@ -143,6 +152,12 @@ checkAp($previewDb->selectOne('SELECT STATUS, EXPORTED_AT, INTACCT_BILL_ID FROM 
 $previewDb->execute('UPDATE GL_ACCOUNTS SET INTACCT_GL_ACCOUNT_ID = NULL WHERE GL_ACCOUNT_ID = 1');
 checkAp(apInvoicePage($previewDb, $queue, false)['total'] === 0 && !apIntacctPreview($previewDb, '1')['ready'],
     'Missing external GL mappings block the queue and preview');
+$previewDb->execute('UPDATE VENDORS SET INTACCT_VENDOR_ID = NULL WHERE VENDOR_ID = 1');
+$manual = apIntacctPreview($previewDb, '1');
+checkAp(!$manual['ready'] && $manual['payload'] === null && $manual['manualPayload']['vendor'] === ['id' => 'APEX']
+    && $manual['manualPayload']['lines'][0]['glAccount'] === ['id' => '6100']
+    && str_contains(implode(' ', $manual['validationErrors']), 'unresolved'),
+    'Manual IDs use the vendor code and account number while readiness stays false');
 
 $readyDb = new ApFixture();
 $readyDb->execute('UPDATE INVOICES SET TAX_AMOUNT = 0, TOTAL_AMOUNT = 100 WHERE INVOICE_ID = 1');

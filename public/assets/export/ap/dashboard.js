@@ -49,7 +49,11 @@ const period = get("period");
 const measure = get("approval-mode");
 const workflowCurrency = get("workflow-currency");
 const vendorSort = get("vendor-sort");
-const openInvoice = createInvoiceDetails(get("detail"), async (id, signal) => (await feeder).loadInvoice(id, signal));
+const openInvoice = createInvoiceDetails(get("detail"), async (id, signal) => (await feeder).loadInvoice(id, signal), id => {
+  const url = new URL(exportUrl);
+  url.searchParams.set("invoice", id);
+  return url.href;
+});
 
 function setMessage(value, error = false) {
   message.textContent = value;

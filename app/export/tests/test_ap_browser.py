@@ -635,6 +635,13 @@ def check_export_workflow(cdp, base, cookie):
     assert cdp.evaluate("document.querySelector('[data-preview-details]').textContent.includes('6200')")
     cdp.call("Browser.grantPermissions", origin=base, permissions=["clipboardReadWrite", "clipboardSanitizedWrite"])
     cdp.call("Page.bringToFront")
+    cdp.evaluate("""(() => {
+      const nativeWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
+      navigator.clipboard.writeText = value => {
+        window.copiedPreviewText = value;
+        return nativeWrite(value);
+      };
+    })()""")
     x, y = cdp.evaluate("""(() => {
       const button = document.querySelector('[data-preview-export]');
       button.scrollIntoView({ block: 'center' });
@@ -649,8 +656,14 @@ def check_export_workflow(cdp, base, cookie):
         cdp.evaluate("document.querySelector('[data-preview-status]').textContent")
     )
     result = cdp.call("Runtime.evaluate", expression="navigator.clipboard.readText()", awaitPromise=True, returnByValue=True)
-    copied_line = json.loads(result["result"]["value"])["lines"][2]
+    preview_text = cdp.evaluate("document.querySelector('[data-preview-json]').value")
+    assert cdp.evaluate("window.copiedPreviewText") == preview_text
+    assert result["result"]["value"].replace("\r\n", "\n") == preview_text
+    copied = json.loads(result["result"]["value"])
+    assert copied["referenceNumber"] == "ref-arc" and copied["term"] == {"id": "NET30"} and copied["isTaxInclusive"] is False
+    copied_line = copied["lines"][2]
     assert copied_line["txnAmount"] == "60.00"
+    assert copied_line["dimensions"] == {"project": {"id": "TRAINING"}}
     assert copied_line["taxEntries"] == [{"purchasingTaxDetail": {"id": "SALES_TAX"}, "txnTaxAmount": "6.00"}]
     cdp.evaluate("""Object.defineProperty(navigator, 'clipboard', {value: {
       writeText: () => Promise.reject(new Error('Clipboard blocked'))
@@ -664,6 +677,15 @@ def check_export_workflow(cdp, base, cookie):
     assert len(cdp.requests(base + "/api/index.php/export/invoices/1/intacct-preview")) == 1
     cdp.click("nav [data-dashboard-link]")
     cdp.wait("document.querySelector('#ap-dashboard') !== null")
+    cdp.call("Page.navigate", url=base + "/dashboard/index.php?vendor=2")
+    cdp.wait("document.querySelector('[aria-label=\"View details for INV-004\"]') !== null")
+    cdp.click('[aria-label="View details for INV-004"]')
+    cdp.wait("document.querySelector('#ap-detail a[href*=\"invoice=4\"]') !== null")
+    cdp.click('#ap-detail a[href*="invoice=4"]')
+    cdp.wait("document.querySelector('[data-preview-export]')?.textContent === 'Copy test JSON'")
+    assert cdp.evaluate("JSON.parse(document.querySelector('[data-preview-json]').value).vendor.id") == "BIRCH"
+    assert cdp.evaluate("document.querySelector('[data-preview-details]').textContent.includes('unresolved')")
+    assert cdp.evaluate("!document.querySelector('[data-queue-bills] [data-invoice-id=\"4\"]')")
     print("Chromium: Dashboard and Export navigation, AP Bill preview, clipboard copy and manual fallback passed.")
 
 
@@ -725,7 +747,10 @@ def main():
         # Exercise ready, approved but ineligible, and extracted bills in the isolated fixture.
         with (temporary / "app/bootstrap.php").open("a", encoding="utf8") as bootstrap:
             bootstrap.write("\nintelliFlowDatabase()->execute(\"UPDATE INVOICE_ITEMS SET TAX_CODE = 'SALES_TAX' WHERE INVOICE_ID = 1\");")
+            bootstrap.write("\nintelliFlowDatabase()->execute(\"UPDATE INVOICE_ITEMS SET PROJECT_CODE = 'TRAINING' WHERE INVOICE_ID = 1 AND LINE_NUMBER = 3\");")
             bootstrap.write("\nintelliFlowDatabase()->execute(\"UPDATE INVOICES SET STATUS = 'APPROVED' WHERE INVOICE_ID = 5\");")
+            bootstrap.write("\nintelliFlowDatabase()->execute(\"UPDATE INVOICES SET STATUS = 'APPROVED' WHERE INVOICE_ID = 4\");")
+            bootstrap.write("\nintelliFlowDatabase()->execute(\"INSERT INTO INVOICE_ITEMS (INVOICE_ID, LINE_NUMBER, DESCRIPTION, QUANTITY, UNIT_PRICE, LINE_AMOUNT, GL_ACCOUNT_ID) VALUES (4, 1, 'Manual test line', 1, 35, 35, 1)\");")
             bootstrap.write("\nintelliFlowDatabase()->execute(\"UPDATE INVOICES SET STATUS = 'EXTRACTED' WHERE INVOICE_ID = 6\");")
         check_ready_http(base, cookie)
         check_bill_workflow(cdp, base)

@@ -2,7 +2,7 @@ import { money, statusLabels } from "./chart-data.js";
 
 const text = (tag, value) => Object.assign(document.createElement(tag), { textContent: value });
 
-export function createInvoiceDetails(dialog, fetchInvoice) {
+export function createInvoiceDetails(dialog, fetchInvoice, previewUrl) {
   const title = dialog.querySelector("h2");
   const content = dialog.querySelector("#ap-detail-body");
   let request;
@@ -83,6 +83,11 @@ export function createInvoiceDetails(dialog, fetchInvoice) {
         attention.append(list);
       } else attention.append(text("p", "No issues were detected by the current dashboard checks."));
       content.replaceChildren(meta, attention, lines, approvals);
+      if (previewUrl && invoice.STATUS === "APPROVED" && !invoice.INTACCT_BILL_ID && !invoice.EXPORTED_AT) {
+        const link = text("a", "Preview Intacct JSON");
+        link.href = previewUrl(id);
+        content.prepend(link);
+      }
     } catch (error) {
       if (!signal.aborted) message.textContent = error.message;
     }
