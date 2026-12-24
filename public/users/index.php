@@ -13,4 +13,10 @@ if (!intelliFlowCan($user, 'users', 'read')) {
     intelliFlowRender('error.tpl', ['title' => 'Access denied', 'user' => $user, 'message' => 'Only administrators can manage users.']);
     exit;
 }
-intelliFlowRender('users.tpl', ['title' => 'Users', 'user' => $user, 'objects' => intelliFlowObjects(), 'actions' => intelliFlowActions()]);
+$objects = intelliFlowObjects();
+$objectActions = [];
+foreach (array_keys($objects) as $object) {
+    $objectActions[$object] = array_fill_keys(intelliFlowObjectActions($object), true);
+}
+intelliFlowRender('users.tpl', ['title' => 'Users', 'user' => $user, 'objects' => $objects,
+    'actions' => intelliFlowActions(), 'object_actions' => $objectActions]);

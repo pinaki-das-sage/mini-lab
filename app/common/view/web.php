@@ -11,6 +11,7 @@ require_once dirname(__DIR__, 2) . '/bootstrap.php';
 $autoload = dirname(__DIR__, 3) . '/vendor/autoload.php';
 if (is_file($autoload)) { require_once $autoload; }
 require_once dirname(__DIR__, 2) . '/users/service.php';
+require_once dirname(__DIR__, 2) . '/master_data/services/MasterDataService.php';
 
 function intelliFlowBasePath(): string
 {
@@ -24,7 +25,7 @@ function intelliFlowBasePath(): string
     }
     $script = $_SERVER['SCRIPT_NAME'] ?? '/index.php';
     if ($script === '' || $script[0] !== '/') { $script = '/index.php'; }
-    $base = preg_replace('#/(?:api|docs|login|logout|users|master_data|ingestion|approvals|dashboard|export)/index\.php$#', '', $script);
+    $base = preg_replace('#/(?:api|docs|login|logout|users|master_data|ingestion|approvals|dashboard|export|openapi)/index\.php$#', '', $script);
     if ($base === $script) { $base = preg_replace('#/index\.php$#', '', $script); }
     return rtrim($base ?? '', '/');
 }
@@ -48,6 +49,8 @@ function intelliFlowStartSession(): void
 }
 
 function intelliFlowUserService(): UserService { return new UserService(intelliFlowDatabase()); }
+
+function intelliFlowMasterDataService(): MasterDataService { return new MasterDataService(intelliFlowDatabase()); }
 
 function intelliFlowCurrentUser(): ?array
 {
@@ -108,6 +111,7 @@ function intelliFlowRender(string $template, array $values = []): void
     $smarty->setCompileDir($compileDir);
     $smarty->assign('base_path', intelliFlowBasePath());
     $smarty->assign('csrf', $_SESSION['csrf'] ?? '');
+    $smarty->assign('can_access_master_data', isset($values['user']) && intelliFlowCanAccessMasterData($values['user']));
     foreach ($values as $name => $value) { $smarty->assign($name, $value); }
     $smarty->display($template);
 }

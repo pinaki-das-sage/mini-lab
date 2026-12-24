@@ -12,6 +12,12 @@ function intelliFlowOpenApiCatalog(): array
     ];
 }
 
+function intelliFlowCanReadOpenApi(?array $user, ?string $permission): bool
+{
+    return $user !== null && ($permission === null || intelliFlowCan($user, $permission, 'read')
+        || ($permission === 'vendors' && intelliFlowCan($user, 'gl_accounts', 'read')));
+}
+
 function intelliFlowServeOpenApi(string $path, ?array $user): void
 {
     $documents = [
@@ -43,7 +49,7 @@ function intelliFlowServeOpenApi(string $path, ?array $user): void
         return;
     }
     [$file, $permission] = $documents[$path];
-    if ($permission !== null && !intelliFlowCan($user, $permission, 'read')) {
+    if (!intelliFlowCanReadOpenApi($user, $permission)) {
         http_response_code(403);
         return;
     }
@@ -54,6 +60,7 @@ function intelliFlowServeOpenApi(string $path, ?array $user): void
     }
     $document = @file_get_contents(dirname(__DIR__, 3) . '/openapi/' . $file);
     if ($document === false) {
+        error_log('Unable to read allowlisted OpenAPI document: ' . $file);
         http_response_code(500);
         return;
     }
@@ -62,7 +69,11 @@ function intelliFlowServeOpenApi(string $path, ?array $user): void
         return;
     }
     if (basename($file) === 'openapi.yaml') {
-        $document = str_replace('url: /api/index.php', 'url: ' . intelliFlowUrl('/api/index.php'), $document);
+        $document = preg_replace_callback(
+            '~^(  - url: )/api/index\.php(?=\r?$)~m',
+            static fn(array $match): string => $match[1] . intelliFlowUrl('/api/index.php'),
+            $document
+        );
     }
     echo $document;
 }

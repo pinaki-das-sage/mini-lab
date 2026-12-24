@@ -5,12 +5,19 @@
   const source = document.querySelector("#swagger-source");
   const signIn = document.querySelector("#swagger-sign-in");
   const specPrefix = new URL(root.dataset.specPrefix, window.location.href);
+  const apiUrl = new URL("./api/index.php/", window.location.href);
+  const sessionUrl = new URL("session", apiUrl);
+  const fetchOptions = { credentials: "same-origin", redirect: "error" };
   const documents = new Map();
   let selection = 0;
 
+  function isSpec(url) {
+    return url.origin === specPrefix.origin && url.pathname.startsWith(specPrefix.pathname) && !url.search;
+  }
+
   status.textContent = "Checking API documentation access…";
   try {
-    const response = await fetch(new URL("../catalog", specPrefix), { credentials: "same-origin" });
+    const response = await fetch(new URL("../catalog", specPrefix), fetchOptions);
     if (response.status === 401) {
       signIn.hidden = false;
       status.textContent = "Sign in to view the API documentation.";
@@ -28,7 +35,9 @@
       return;
     }
     for (const [id, spec] of Object.entries(catalog)) {
-      selector.add(new Option(spec.label, new URL(spec.file, specPrefix).pathname, false, id === selected));
+      const url = new URL(spec.file, specPrefix);
+      if (!isSpec(url) || url.hash) throw new Error("Invalid specification URL");
+      selector.add(new Option(spec.label, url.pathname, false, id === selected));
     }
     selector.disabled = false;
     source.href = selector.value;
@@ -41,8 +50,9 @@
   function fetchDocument(url) {
     const key = new URL(url, window.location.href);
     key.hash = "";
+    if (!isSpec(key)) throw new Error("The specification reference is outside IntelliFlow Hub.");
     if (!documents.has(key.href)) {
-      const request = fetch(key, { credentials: "same-origin" }).then(response => {
+      const request = fetch(key, fetchOptions).then(response => {
         if (!response.ok) documents.delete(key.href);
         return response;
       }).catch(error => {
@@ -63,13 +73,14 @@
   const ui = window.SwaggerUIBundle({
     domNode: root,
     validatorUrl: null,
-    withCredentials: true,
+    showMutatedRequest: false,
     displayRequestDuration: true,
-    requestInterceptor(request) {
+    async requestInterceptor(request) {
       const url = new URL(request.url, window.location.href);
+      const method = (request.method ?? "GET").toUpperCase();
+      Object.assign(request, fetchOptions);
       // Share the in-page cache with Swagger's reference resolver. API calls stay live.
-      if (url.origin === specPrefix.origin && url.pathname.startsWith(specPrefix.pathname) &&
-          !url.search && (request.method ?? "GET").toUpperCase() === "GET") {
+      if (isSpec(url) && method === "GET") {
         request.userFetch = async resource => {
           const response = await fetchDocument(resource);
           const headers = new Headers(response.headers);
@@ -77,6 +88,20 @@
           headers.delete("Content-Type");
           return new Response(response.body, { headers, status: response.status, statusText: response.statusText });
         };
+        return request;
+      }
+      if (url.origin !== apiUrl.origin || !url.pathname.startsWith(apiUrl.pathname)) {
+        throw new Error("Swagger can only send requests to the IntelliFlow Hub API.");
+      }
+      if (["POST", "PUT", "PATCH", "DELETE"].includes(method)
+          && !(method === "POST" && url.pathname.replace(/\/$/, "") === sessionUrl.pathname)) {
+        const response = await fetch(sessionUrl, { ...fetchOptions, cache: "no-store" });
+        if (!response.ok) throw new Error("Could not verify the session. Sign in again and retry.");
+        const { csrf_token: token } = await response.json();
+        if (typeof token !== "string" || token === "") throw new Error("The session did not provide a CSRF token.");
+        const headers = new Headers(request.headers);
+        headers.set("X-CSRF-Token", token);
+        return { ...request, headers: Object.fromEntries(headers) };
       }
       return request;
     },

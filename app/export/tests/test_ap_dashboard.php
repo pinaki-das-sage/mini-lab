@@ -39,7 +39,7 @@ checkAp($dashboard(['q' => 'ARC'])['summary']['INVOICE_COUNT'] === 1, 'Case-inse
 checkAp($dashboard(['q' => '%'])['summary']['INVOICE_COUNT'] === 0, 'Literal search');
 checkAp($dashboard(['status' => 'PENDING_APPROVAL', 'approval' => 'OTHER'])['invoices'] === [], 'Intersecting filters');
 checkAp($dashboard(['approval' => 'OTHER'])['summary']['TOTAL_VALUE'] === 16, 'Other workflow states');
-checkAp($dashboard(['flag' => 'ready'])['summary']['INVOICE_COUNT'] === 0, 'Taxed bills are not payload-ready');
+checkAp($dashboard(['flag' => 'ready'])['summary']['INVOICE_COUNT'] === 1, 'Missing tax codes do not block readiness');
 checkAp($dashboard(['flag' => 'exceptions'])['summary']['INVOICE_COUNT'] === 20, 'Exception filter');
 checkAp($dashboard(['sort' => 'amount', 'direction' => 'asc'])['invoices'][0]['TOTAL_AMOUNT'] === 0, 'Amount sorting');
 checkAp($dashboard(['group' => 'week'])['trend'][0]['PERIOD_START'] === '2025-02-24', 'ISO-week grouping');
@@ -115,29 +115,23 @@ checkAp(array_unique(array_column($draft['invoices'], 'STATUS')) === ['DRAFT'], 
 
 $previewDb = new ApFixture();
 $queue = apFilters(['currency' => 'all', 'flag' => 'intacct_ready']);
-checkAp(apInvoicePage($previewDb, $queue, false)['total'] === 0, 'Taxed bills without tax codes stay out of the Intacct queue');
-$blocked = apIntacctPreview($previewDb, '1');
-checkAp(!$blocked['ready'] && $blocked['payload'] === null && str_contains($blocked['validationErrors'][0], 'Tax allocation'),
-    'Tax validation suppresses the payload');
-checkAp(count($blocked['manualPayload']['lines']) === 3 && !isset($blocked['manualPayload']['lines'][0]['taxEntries']),
-    'Manual preview preserves all lines and flags unsupported tax without inventing allocations');
-$previewDb->execute("UPDATE INVOICE_ITEMS SET TAX_CODE = 'SALES_TAX' WHERE INVOICE_ID = 1");
+checkAp(apInvoicePage($previewDb, $queue, false)['total'] === 1, 'Taxed bills without tax codes enter the Intacct queue');
 $previewDb->execute("UPDATE INVOICE_ITEMS SET PROJECT_CODE = 'TRAINING' WHERE INVOICE_ID = 1 AND LINE_NUMBER = 3");
-$previewDb->execute('UPDATE INVOICES SET TAX_AMOUNT = 10.01, TOTAL_AMOUNT = 110.01 WHERE INVOICE_ID = 1');
 $taxed = apIntacctPreview($previewDb, '1');
 checkAp($taxed['ready'] && apInvoicePage($previewDb, $queue, false)['total'] === 1
     && (int) apDashboard($previewDb, apFilters(['currency' => 'all']), false)['summary']['READY_COUNT'] === 1,
     'A reconciled taxed bill is ready in the preview, dashboard, and queue');
-$entries = array_map(static fn(array $line): array => $line['taxEntries'][0], $taxed['payload']['lines']);
 checkAp($taxed['payload']['referenceNumber'] === 'ref-arc' && $taxed['payload']['term'] === ['id' => 'NET30']
-    && $taxed['payload']['isTaxInclusive'] === false
     && $taxed['payload']['lines'][2]['dimensions'] === ['project' => ['id' => 'TRAINING']]
-    && $taxed['manualPayload'] === null, 'Create Bill maps the source reference, vendor term, tax mode and project');
-checkAp(array_column($entries, 'txnTaxAmount') === ['2.00', '2.00', '6.01']
-    && $entries[2]['purchasingTaxDetail'] === ['id' => 'SALES_TAX'], 'Allocated tax preserves the recorded total to the cent');
+    && $taxed['manualPayload'] === null, 'Create Bill maps the source reference, vendor term and project');
+checkAp(array_column($taxed['payload']['lines'], 'txnAmount') === ['20.00', '20.00', '60.00']
+    && (float) $taxed['invoice']['TAX_AMOUNT'] === 10.0, 'Export preserves source amounts and preview retains stored tax');
+checkAp(!preg_match('/"(taxEntries|purchasingTaxDetail|txnTaxAmount|taxSolution|isTaxInclusive)"\s*:/',
+    json_encode($taxed['payload'], JSON_THROW_ON_ERROR)), 'Payload contains no tax fields');
+$previewDb->execute("UPDATE INVOICE_ITEMS SET TAX_CODE = 'SALES_TAX' WHERE INVOICE_ID = 1");
 $previewDb->execute("UPDATE INVOICE_ITEMS SET TAX_CODE = 'OTHER_TAX' WHERE INVOICE_ID = 1 AND LINE_NUMBER = 1");
-checkAp(!apIntacctPreview($previewDb, '1')['ready'] && apInvoicePage($previewDb, $queue, false)['total'] === 0,
-    'Mixed tax codes require explicit allocations and remain out of the queue');
+checkAp(apIntacctPreview($previewDb, '1')['payload'] === $taxed['payload'] && apInvoicePage($previewDb, $queue, false)['total'] === 1,
+    'Mixed tax codes leave the payload and queue unchanged');
 $previewDb->execute('UPDATE INVOICES SET TAX_AMOUNT = 0, TOTAL_AMOUNT = 100 WHERE INVOICE_ID = 1');
 checkAp(apInvoicePage($previewDb, $queue, false)['total'] === 1, 'The Intacct queue includes eligible approved bills');
 $preview = apIntacctPreview($previewDb, '1');

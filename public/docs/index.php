@@ -28,7 +28,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
     header('Allow: GET');
     exit;
 }
-$choices = array_filter(intelliFlowOpenApiCatalog(), static fn(array $spec): bool => intelliFlowCan($user, $spec['permission'], 'read'));
+$choices = array_filter(intelliFlowOpenApiCatalog(), static fn(array $spec): bool => intelliFlowCanReadOpenApi($user, $spec['permission']));
 if ($choices === []) {
     http_response_code(403);
     exit;

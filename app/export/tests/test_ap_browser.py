@@ -181,12 +181,12 @@ def check_http(base):
     assert request(admin, base, preview_path + "6/intacct-preview")[0] == 409
     assert request(admin, base, preview_path + "1/intacct-preview", {})[0] == 405
     code, preview = request(admin, base, preview_path + "1/intacct-preview")
-    assert code == 200 and not preview["ready"] and preview["payload"] is None
+    assert code == 200 and preview["ready"] and preview["payload"] is not None
     scope = api + "/export/dashboard?currency=all"
     code, report = request(admin, base, scope)
     assert code == 200
     code, ready = request(admin, base, scope + "&section=invoices&ready_only=1")
-    assert code == 200 and ready["total"] == int(report["summary"]["READY_COUNT"]) == 0
+    assert code == 200 and ready["total"] == int(report["summary"]["READY_COUNT"]) == 1
     assert request(admin, base, scope + "&ready_only=invalid")[0] == 422
     code, report = request(admin, base, api + "/export/dashboard?gl=1")
     assert code == 200 and report["summary"]["TOTAL_VALUE"] == 110 and report["summary"]["LINE_VALUE"] == 40
@@ -329,7 +329,7 @@ def check_browser(cdp, base, cookie):
     assert "from=2025-05-04" in cdp.requests(base + "/api/index.php/export/dashboard/csv?")[-1]
     reset()
 
-    for position, bills in [(2, "1 bill"), (3, "0 bills"), (4, "20 bills"), (1, "22 bills")]:
+    for position, bills in [(2, "1 bill"), (3, "1 bill"), (4, "20 bills"), (1, "22 bills")]:
         cdp.click(f"#ap-kpis .ap-kpi:nth-child({position})")
         count(bills)
         expected = {1: "", 2: "status=PENDING_APPROVAL", 3: "flag=ready", 4: "flag=exceptions"}[position]
@@ -530,7 +530,7 @@ def check_swagger(cdp, base):
     specs = base + "/docs/index.php/spec/"
     chart_requests = len(cdp.requests())
     cdp.call("Page.navigate", url=docs)
-    cdp.wait("document.querySelectorAll('#swagger-ui .opblock').length === 18")
+    cdp.wait("document.querySelectorAll('#swagger-ui .opblock').length === 24")
     assert cdp.evaluate("!document.querySelector('nav[aria-label=\"Primary navigation\"]')")
     assert cdp.evaluate("document.querySelector('#swagger-specification').selectedOptions[0].textContent") == "Complete API"
     initial = cdp.requests(specs)
@@ -539,7 +539,9 @@ def check_swagger(cdp, base):
     assert not any(url.endswith("/openapi.yaml") for url in initial[1:]), initial
     assert len(cdp.requests()) == chart_requests + 2, cdp.requests()
     for manifest, paths in [
-        ("master_data/openapi.yaml", ["/master_data/vendors"]),
+        ("master_data/openapi.yaml", ["/master_data/gl_accounts", "/master_data/gl_accounts/{glAccountId}",
+                                      "/master_data/vendors", "/master_data/vendors", "/master_data/vendors/payment_terms",
+                                      "/master_data/vendors/{vendorId}", "/master_data/vendors/{vendorId}/sync"]),
         ("ingestion/openapi.yaml", ["/ingestion/uploads", "/ingestion/uploads/{uploadId}/extraction"]),
         ("approvals/openapi.yaml", ["/approvals/invoices/{invoiceId}/decision"]),
         ("export/openapi.yaml", ["/export/dashboard", "/export/dashboard/csv", "/export/invoices/{invoiceId}",
@@ -553,7 +555,7 @@ def check_swagger(cdp, base):
         assert cdp.requests(specs)[before:] == [specs + manifest], cdp.requests(specs)[before:]
     before = len(cdp.requests(specs))
     cdp.change("#swagger-specification", "/docs/index.php/spec/master_data/openapi.yaml")
-    cdp.wait("document.querySelectorAll('#swagger-ui:not([hidden]) .opblock').length === 1")
+    cdp.wait("document.querySelectorAll('#swagger-ui:not([hidden]) .opblock').length === 7")
     cdp.change("#swagger-specification", "/docs/index.php/spec/export/openapi.yaml")
     cdp.wait("document.querySelectorAll('#swagger-ui:not([hidden]) .opblock').length === 5")
     assert len(cdp.requests(specs)) == before
@@ -660,11 +662,14 @@ def check_export_workflow(cdp, base, cookie):
     assert cdp.evaluate("window.copiedPreviewText") == preview_text
     assert result["result"]["value"].replace("\r\n", "\n") == preview_text
     copied = json.loads(result["result"]["value"])
-    assert copied["referenceNumber"] == "ref-arc" and copied["term"] == {"id": "NET30"} and copied["isTaxInclusive"] is False
+    assert copied["referenceNumber"] == "ref-arc" and copied["term"] == {"id": "NET30"}
+    assert [line["txnAmount"] for line in copied["lines"]] == ["20.00", "20.00", "60.00"]
+    assert not any(f'"{key}"' in preview_text for key in (
+        "taxEntries", "purchasingTaxDetail", "txnTaxAmount", "taxSolution", "isTaxInclusive"
+    ))
     copied_line = copied["lines"][2]
     assert copied_line["txnAmount"] == "60.00"
     assert copied_line["dimensions"] == {"project": {"id": "TRAINING"}}
-    assert copied_line["taxEntries"] == [{"purchasingTaxDetail": {"id": "SALES_TAX"}, "txnTaxAmount": "6.00"}]
     cdp.evaluate("""Object.defineProperty(navigator, 'clipboard', {value: {
       writeText: () => Promise.reject(new Error('Clipboard blocked'))
     }}); true""")

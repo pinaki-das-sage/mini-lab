@@ -2,13 +2,25 @@ openapi: 3.1.0
 info:
   title: IntelliFlow Hub Master Data API
   version: 0.1.0
-  description: Operations marked planned are draft contracts and may be unavailable.
+  description: Manage vendors and browse GL accounts with the corresponding permissions.
 servers:
   - url: /api/index.php
 paths:
   /master_data/vendors:
     $ref: './master-data.yaml#/vendors'
+  /master_data/vendors/payment_terms:
+    $ref: './master-data.yaml#/vendorPaymentTerms'
+  /master_data/vendors/{vendorId}:
+    $ref: './master-data.yaml#/vendor'
+  /master_data/vendors/{vendorId}/sync:
+    $ref: './master-data.yaml#/vendorSync'
+  /master_data/gl_accounts:
+    $ref: './master-data.yaml#/glAccounts'
+  /master_data/gl_accounts/{glAccountId}:
+    $ref: './master-data.yaml#/glAccount'
 components:
   securitySchemes:
     sessionCookie:
       $ref: '../common/security.yaml#/sessionCookie'
+    csrfToken:
+      $ref: '../common/security.yaml#/csrfToken'

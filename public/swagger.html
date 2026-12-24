@@ -1,28 +1,131 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>IntelliFlow Hub Swagger</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.34.1/swagger-ui.css">
-  <script defer src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.34.1/swagger-ui-bundle.js"></script>
-  <script defer src="./assets/js/swagger.js"></script>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'">
+    <meta name="referrer" content="no-referrer">
+
+    <title>IntelliFlow Hub API Documentation</title>
+
+    <link rel="stylesheet"
+          href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.34.1/swagger-ui.css"
+          integrity="sha384-4c3vsE5f+trhFyHrFrLM1fFGUn531NIaC7dcqEWIJdoRQJ5CkJbSuSCwXLpaS1KF"
+          crossorigin="anonymous">
+
+    <script defer
+            src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.34.1/swagger-ui-bundle.js"
+            integrity="sha384-XFYN47VzPiDY6qPtxYKg0nqUeW/upo20xf1j2SUE7gT/i35FJB4cuS/71Iegzk8Z"
+            crossorigin="anonymous"></script>
+
+    <script defer src="./assets/js/swagger.js"></script>
+
+    <style>
+        body {
+            margin: 0;
+        }
+
+        .guide {
+            max-width: 1460px;
+            margin: 1rem auto;
+            padding: 0 1.25rem;
+            font: 14px/1.5 sans-serif;
+        }
+
+        .controls {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin: 16px 0;
+        }
+
+        select {
+            padding: 8px 12px;
+        }
+
+        #swagger-status {
+            color: #176344;
+        }
+    </style>
 </head>
+
 <body>
-  <main>
-    <header class="swagger-ui">
-      <div class="wrapper">
-        <h1>IntelliFlow Hub Swagger</h1>
+<main>
+    <header class="guide">
+        <h1>IntelliFlow Hub API Documentation</h1>
+
         <p>Development and testing only.</p>
-        <label for="swagger-specification">API specification</label>
-        <select id="swagger-specification" disabled></select>
-        <a id="swagger-source" hidden>OpenAPI source</a>
-        <a id="swagger-sign-in" href="./login/index.php" hidden>Sign in</a>
+
+        <p>
+            Sign in to IntelliFlow Hub in this browser before
+            trying authenticated operations.
+            API changes are sent only when you click
+            <strong>Execute</strong>.
+        </p>
+
+        <div class="controls">
+            <label for="swagger-specification">
+                API specification
+            </label>
+
+            <select id="swagger-specification" disabled></select>
+
+            <a id="swagger-source" hidden>OpenAPI source</a>
+
+            <a id="swagger-sign-in"
+               href="./login/index.php"
+               hidden>Sign in</a>
+        </div>
+
+        <details>
+            <summary>Manual smoke tests for a development environment</summary>
+
+            <ol>
+                <li>Sign in through the application.</li>
+
+                <li>
+                    Test vendor and GL account collection
+                    and detail GET operations.
+                </li>
+
+                <li>
+                    Create a disposable test vendor with a
+                    unique business identifier, then retrieve it.
+                </li>
+
+                <li>
+                    Test update or deactivate operations
+                    only if supported by the current API.
+                </li>
+
+                <li>
+                    Test dashboard and export-preview endpoints.
+                </li>
+
+                <li>
+                    Check duplicate identifiers, invalid
+                    payloads, and nonexistent IDs.
+                </li>
+            </ol>
+
+            <p>
+                Requests run against the configured application API.
+                Swagger UI itself does not verify Oracle connectivity.
+            </p>
+        </details>
+
         <p id="swagger-status" role="status"></p>
-      </div>
+
     </header>
-    <div id="swagger-ui" data-spec-prefix="./docs/index.php/spec/" hidden></div>
-    <noscript>Enable JavaScript to explore the API specifications.</noscript>
-  </main>
+
+    <div id="swagger-ui"
+         data-spec-prefix="./docs/index.php/spec/"
+         hidden></div>
+
+    <noscript>
+        Enable JavaScript to explore the API specifications.
+    </noscript>
+</main>
 </body>
 </html>

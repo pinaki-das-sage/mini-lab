@@ -107,7 +107,7 @@ payload:
 
 payloadFields:
   type: object
-  required: [vendor, isTaxInclusive, lines]
+  required: [vendor, lines]
   properties:
     billNumber: {type: string}
     referenceNumber: {type: string}
@@ -115,7 +115,6 @@ payloadFields:
     term: {$ref: '#/intacctId'}
     createdDate: {type: string, format: date}
     dueDate: {type: string, format: date}
-    isTaxInclusive: {const: false}
     currency:
       type: object
       required: [txnCurrency]
@@ -136,17 +135,6 @@ payloadFields:
             required: [project]
             properties:
               project: {$ref: '#/intacctId'}
-          taxEntries:
-            type: array
-            description: Proportional share of the recorded bill tax for a line with an Intacct tax detail ID.
-            minItems: 1
-            maxItems: 1
-            items:
-              type: object
-              required: [purchasingTaxDetail, txnTaxAmount]
-              properties:
-                purchasingTaxDetail: {$ref: '#/intacctId'}
-                txnTaxAmount: {type: string, pattern: '^[0-9]+\.[0-9]{2}$'}
 
 intacctId:
   type: object

@@ -27,7 +27,7 @@ def request(opener, base, path, method='GET', body=None, csrf=None):
     headers = {}
     data = None
     if body is not None:
-        data = json.dumps(body).encode()
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
         headers['Content-Type'] = 'application/json'
     if csrf is not None:
         headers['X-CSRF-Token'] = csrf
@@ -51,10 +51,18 @@ def main():
         shutil.copytree(ROOT / 'openapi', temp / 'openapi')
         shutil.copytree(ROOT / 'public', temp / 'public')
         shutil.copy2(ROOT / 'tests/support/sqlite_bootstrap.php', temp / 'app/bootstrap.php')
-        (temp / 'vendor').symlink_to(ROOT / 'vendor', target_is_directory=True)
+        shutil.copy2(ROOT / 'tests/support/intacct_http_stub.php', temp / 'app/master_data/api/IntacctClient.php')
+        shutil.copytree(ROOT / 'vendor', temp / 'vendor')
         (temp / 'storage').mkdir()
         (temp / 'public/mini').mkdir()
-        (temp / 'public/mini/public').symlink_to(temp / 'public', target_is_directory=True)
+        shutil.copytree(temp / 'app', temp / 'public/mini/app')
+        shutil.copytree(temp / 'openapi', temp / 'public/mini/openapi')
+        shutil.copytree(temp / 'vendor', temp / 'public/mini/vendor')
+        shutil.copytree(
+            temp / 'public',
+            temp / 'public/mini/public',
+            ignore=shutil.ignore_patterns('mini'),
+        )
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
@@ -79,6 +87,13 @@ def main():
             else:
                 raise RuntimeError('PHP server did not start.')
             assert status == 200 and '<h1>Sign in</h1>' in page and '/assets/css/app.css' in page
+            status, swagger_page = request(admin, base, '/swagger.html')
+            assert status == 200 and 'IntelliFlow Hub API Documentation' in swagger_page
+            assert './assets/js/swagger.js' in swagger_page and 'swagger-ui-bundle.js' in swagger_page
+            assert swagger_page.count('integrity="sha384-') == 2
+            assert "connect-src 'self'" in swagger_page
+            assert request(admin, base, '/openapi/index.php/openapi.yaml')[0] == 401
+            assert request(admin, base, '/openapi/index.php/master_data/master-data.yaml')[0] == 401
             status, mounted_page = request(mounted, base, '/mini/public/login/index.php')
             assert status == 200 and '/mini/public/assets/css/app.css' in mounted_page
             status, mounted_login = request(mounted, base, '/mini/public/api/index.php/session', 'POST', {'username': 'admin', 'password': 'admin'})
@@ -129,6 +144,13 @@ def main():
             assert status == 200 and data['user']['role'] == 'admin' and data['user']['permissions'] == {}
             csrf = data['csrf_token']
             assert request(admin, base, '/docs/index.php')[0] == 404
+            assert request(admin, base, '/openapi/index.php/openapi.yaml') == request(admin, base, specs + 'openapi.yaml')
+            assert request(admin, base, '/openapi/index.php/.env')[0] == 404
+            assert request(admin, base, '/openapi/index.php/openapi.yaml', 'POST')[0] == 405
+            status, master_spec = request(admin, base, specs + 'master_data/openapi.yaml')
+            assert status == 200 and all(path in master_spec for path in (
+                '/master_data/gl_accounts', '/master_data/vendors/payment_terms', '/master_data/vendors/{vendorId}/sync'
+            ))
             assert request(admin, base, catalog, 'POST')[0] == 405
             assert request(admin, base, specs + 'openapi.yaml', 'HEAD') == (200, '')
             assert request(admin, base, specs + 'openapi.yaml', 'POST')[0] == 405
@@ -136,20 +158,20 @@ def main():
                 assert request(admin, base, specs + path)[0] == 404
             with closing(sqlite3.connect(temp / 'test.sqlite')) as db, db:
                 db.executescript('''
-                    CREATE TABLE VENDORS (VENDOR_ID INTEGER PRIMARY KEY, VENDOR_NAME TEXT NOT NULL);
+                    INSERT INTO VENDORS (VENDOR_ID, VENDOR_CODE, VENDOR_NAME) VALUES
+                        (101, 'ZZ-TEST-101', 'Same name'), (102, 'ZZ-TEST-102', 'Same name'), (103, 'ZZ-TEST-103', 'No invoices');
                     CREATE TABLE INVOICES (VENDOR_ID INTEGER NOT NULL, CURRENCY_CODE TEXT NOT NULL, TOTAL_AMOUNT NUMERIC NOT NULL, STATUS TEXT NOT NULL);
-                    INSERT INTO VENDORS VALUES (1, 'Same name'), (2, 'Same name'), (3, 'No invoices');
                     INSERT INTO INVOICES VALUES
-                      (1, 'USD', 10.25, 'APPROVED'), (1, 'USD', 5.50, 'DRAFT'),
-                      (1, 'EUR', 1000, 'APPROVED'), (2, 'USD', 7, 'REJECTED');
+                      (101, 'USD', 10.25, 'APPROVED'), (101, 'USD', 5.50, 'DRAFT'),
+                      (101, 'EUR', 1000, 'APPROVED'), (102, 'USD', 7, 'REJECTED');
                 ''')
             status, data = request(admin, base, '/api/index.php/export/vendor-spend')
             assert status == 200 and data == {'currency': 'USD', 'vendors': [
-                {'vendorId': '1', 'vendor': 'Same name', 'amount': 15.75},
-                {'vendorId': '2', 'vendor': 'Same name', 'amount': 7},
+                {'vendorId': '101', 'vendor': 'Same name', 'amount': 15.75},
+                {'vendorId': '102', 'vendor': 'Same name', 'amount': 7},
             ]}, (status, data)
             status, data = request(admin, base, '/api/index.php/export/vendor-spend?status=APPROVED')
-            assert status == 200 and data['vendors'] == [{'vendorId': '1', 'vendor': 'Same name', 'amount': 10.25}]
+            assert status == 200 and data['vendors'] == [{'vendorId': '101', 'vendor': 'Same name', 'amount': 10.25}]
             status, data = request(admin, base, '/api/index.php/export/vendor-spend?status=PENDING_APPROVAL')
             assert status == 200 and data['vendors'] == []
             status, _ = request(admin, base, '/api/index.php/export/vendor-spend?status=INVALID')
@@ -176,16 +198,185 @@ def main():
             for query in ['view=unknown', 'view[]=echarts']:
                 status, _ = request(admin, base, '/export/index.php?' + query)
                 assert status == 404
+            status, session = request(admin, base, '/api/index.php/session')
+            assert status == 200 and session['csrf_token'] == csrf
+            status, master_data_page = request(admin, base, '/master_data/index.php')
+            assert status == 200
+            assert 'Manage vendor and GL-account master data used throughout IntelliFlow Hub.' in master_data_page
+            assert 'role="tab"' in master_data_page and 'Vendors' in master_data_page and 'GL Accounts' in master_data_page
+            assert 'Vendor Code' in master_data_page and 'Account ID' in master_data_page
+            script_path = re.search(r'src="([^"]+/master_data/master_data\.js\?v=[^"]+)"', master_data_page).group(1)
+            assert 'id="vendor-create"' in master_data_page
+            assert 'id="vendor-pagination"' in master_data_page and 'aria-label="Vendor pages"' in master_data_page
+            assert 'id="gl-pagination"' in master_data_page and 'aria-label="GL account pages"' in master_data_page
+            assert 'id="record-dialog" class="record-dialog" aria-labelledby="record-dialog-title"' in master_data_page
+            assert '<dialog id="vendor-editor"' in master_data_page
+            assert all(marker not in master_data_page for marker in ('gl-create', 'gl-editor', 'gl-form', 'tax_id'))
+            status, master_data_js = request(admin, base, script_path)
+            assert status == 200
+            assert "const app = document.getElementById('master-data-app')" in master_data_js
+            assert not re.search(r"'(vendor-edit|vendor-deactivate|gl-edit|gl-deactivate|gl-create)'", master_data_js)
+            status, data = request(admin, base, '/api/index.php/master_data/vendors')
+            assert status == 200 and data['success'] is True
+            assert data['data'][0]['code'] == 'VEND-001' and data['data'][0]['source'] == 'oracle'
+            assert data['data'][0]['email_address'] is None and data['data'][0]['phone_number'] is None
+            assert all('tax_id' not in vendor for vendor in data['data'])
+            status, data = request(admin, base, '/api/index.php/master_data/vendors/1')
+            assert status == 200 and data['data']['name'] == 'Seed Vendor 01'
+            assert data['data']['email_address'] is None and data['data']['phone_number'] is None
+            assert 'tax_id' not in data['data']
+            status, data = request(admin, base, '/api/index.php/master_data/vendors/999')
+            assert status == 404
+            status, data = request(admin, base, '/api/index.php/master_data/gl_accounts')
+            assert status == 200 and data['data'][0]['number'] == 'GL-0001'
+            status, data = request(admin, base, '/api/index.php/master_data/gl_accounts/1')
+            assert status == 200 and data['data']['active'] is True
+            existing_gl = data
+            status, data = request(admin, base, '/api/index.php/master_data/gl_accounts?search=expense&active=Y')
+            assert status == 200 and [account['number'] for account in data['data']] == ['GL-0001']
+            status, data = request(admin, base, '/api/index.php/master_data/gl_accounts?search=expense&active=N')
+            assert status == 200 and data['data'] == []
+            status, _ = request(admin, base, '/api/index.php/master_data/gl_accounts?active=INVALID')
+            assert status == 422
+            status, _ = request(admin, base, '/api/index.php/master_data/gl_accounts/999')
+            assert status == 404
+            for collection in ('vendors', 'gl_accounts'):
+                for term, expected in [('a' * 100, 200), ('a' * 101, 422), ('é' * 100, 200), ('é' * 101, 422)]:
+                    query = urllib.parse.urlencode({'search': term})
+                    status, _ = request(admin, base, f'/api/index.php/master_data/{collection}?{query}')
+                    assert status == expected, (collection, term, status)
+                for suffix in ('abc', '1/unknown'):
+                    status, _ = request(admin, base, f'/api/index.php/master_data/{collection}/{suffix}')
+                    assert status == (422 if collection == 'vendors' and suffix == 'abc' else 404)
+                for method, suffix in (('PUT', '1'), ('DELETE', '1'), ('PATCH', '1')):
+                    status, _ = request(admin, base, f'/api/index.php/master_data/{collection}/{suffix}', method, csrf=csrf)
+                    assert status == 405
+            status, _ = request(admin, base, '/api/index.php/master_data/vendors', 'POST',
+                                {'vendor_code': 'Z-UNICODE-V', 'vendor_name': 'Café Vendor'}, csrf)
+            assert status == 201
+            query = urllib.parse.urlencode({'search': 'Café', 'status': 'ACTIVE'})
+            status, data = request(admin, base, f'/api/index.php/master_data/vendors?{query}')
+            assert status == 200 and [record['name'] for record in data['data']] == ['Café Vendor']
+            vendor_input = {
+                'vendor_code': 'VEND-TEST-1',
+                'vendor_name': 'Test Vendor',
+                'legal_name': 'Test Vendor LLC',
+                'email_address': 'ap@example.test',
+                'phone_number': '555-0101',
+                'tax_id': 'SECRET-TAX-ID',
+                'payment_term_code': 'NET30',
+                'currency_code': 'usd',
+            }
+            status, data = request(admin, base, '/api/index.php/master_data/vendors', 'POST', vendor_input, csrf)
+            assert status == 201 and data['data']['code'] == 'VEND-TEST-1'
+            assert data['data']['email_address'] == 'ap@example.test'
+            assert data['data']['phone_number'] == '555-0101' and 'tax_id' not in data['data']
+            vendor_id = data['data']['id']
+            status, data = request(admin, base, '/api/index.php/master_data/vendors')
+            created_vendor = next(vendor for vendor in data['data'] if vendor['id'] == vendor_id)
+            assert created_vendor['email_address'] == 'ap@example.test' and 'tax_id' not in created_vendor
+            status, data = request(admin, base, f'/api/index.php/master_data/vendors/{vendor_id}')
+            assert data['data']['email_address'] == 'ap@example.test'
+            assert data['data']['phone_number'] == '555-0101' and 'tax_id' not in data['data']
+            status, _ = request(admin, base, '/api/index.php/master_data/vendors', 'POST', vendor_input, csrf)
+            assert status == 409
+            status, _ = request(admin, base, '/api/index.php/master_data/vendors', 'POST', {'vendor_code': 'BAD', 'vendor_name': 'Bad', 'currency_code': 'US'}, csrf)
+            assert status == 422
+            status, _ = request(admin, base, '/api/index.php/master_data/vendors', 'POST', {'vendor_code': 'MISSING-NAME'}, csrf)
+            assert status == 422
+            status, _ = request(admin, base, '/api/index.php/master_data/vendors', 'POST', {'vendor_code': 'UNKNOWN', 'vendor_name': 'Unknown', 'extra': 'no'}, csrf)
+            assert status == 422
+            status, _ = request(admin, base, '/api/index.php/master_data/vendors', 'POST', b'{"vendor_code":', csrf)
+            assert status == 400
+            status, _ = request(admin, base, '/api/index.php/master_data/vendors', 'POST', {'vendor_code': 'PROTECTED', 'vendor_name': 'Bad', 'vendor_id': 3}, csrf)
+            assert status == 422
+            removed_routes = {
+                f'/vendors/{vendor_id}/update': {'vendor_name': 'Must not change'},
+                f'/vendors/{vendor_id}/deactivate': {},
+                '/gl_accounts/1/update': {'account_name': 'Must not change'},
+                '/gl_accounts/1/deactivate': {},
+            }
+            for route, body in removed_routes.items():
+                status, data = request(admin, base, '/api/index.php/master_data' + route, 'POST', body, csrf)
+                assert (status, data) == (404, {'error': 'Endpoint not found.'}), route
+            gl_input = {'account_number': 'GL-0100', 'account_name': 'Must not be created',
+                        'account_type': 'EXPENSE', 'is_active': 'Y'}
+            status, data = request(admin, base, '/api/index.php/master_data/gl_accounts', 'POST', gl_input, csrf)
+            assert (status, data) == (405, {'error': 'Method not allowed.'})
+            status, data = request(admin, base, f'/api/index.php/master_data/vendors/{vendor_id}')
+            assert status == 200 and data['data']['code'] == created_vendor['code']
+            assert data['data']['name'] == created_vendor['name']
+            assert data['data']['email_address'] == created_vendor['email_address']
+            status, data = request(admin, base, '/api/index.php/master_data/gl_accounts/1')
+            assert (status, data) == (200, existing_gl)
+            status, data = request(admin, base, '/api/index.php/master_data/gl_accounts?search=GL-0100')
+            assert status == 200 and data['data'] == []
+            status, _ = request(admin, base, '/api/index.php/master_data/vendors', 'POST', {'vendor_code': 'NO-CSRF', 'vendor_name': 'No CSRF'})
+            assert status == 403
+            anonymous = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+            status, _ = request(anonymous, base, '/api/index.php/master_data/vendors', 'POST', {'vendor_code': 'NO-AUTH', 'vendor_name': 'No Auth'})
+            assert status == 401
+            for collection in ('vendors', 'gl_accounts'):
+                for suffix in ('', '/1'):
+                    status, data = request(anonymous, base, f'/api/index.php/master_data/{collection}{suffix}')
+                    assert (status, data) == (401, {'error': 'Sign in first.'})
             status, page = request(admin, base, '/users/index.php')
             assert status == 200 and 'Object permissions' in page and 'Users' in page
-            payload = {'username': 'learner', 'display_name': 'Learner', 'password': 'testpass', 'role': 'non-admin', 'active': True, 'permissions': {'vendors': {'read': True}}}
+            disabled = set(re.findall(r'data-object="([^"]+)" data-action="([^"]+)" disabled', page))
+            assert disabled == {
+                ('vendors', 'update'), ('vendors', 'delete'), ('gl_accounts', 'create'),
+                ('gl_accounts', 'update'), ('gl_accounts', 'delete'),
+            }
+            payload = {
+                'username': 'learner', 'display_name': 'Learner', 'password': 'testpass',
+                'role': 'non-admin', 'active': True,
+                'permissions': {
+                    'vendors': {'read': True, 'update': True, 'delete': True},
+                    'gl_accounts': {'read': True, 'create': True, 'update': True, 'delete': True},
+                },
+            }
             status, _ = request(admin, base, '/api/index.php/users', 'POST', payload)
             assert status == 403
             status, data = request(admin, base, '/api/index.php/users', 'POST', payload, csrf)
             assert status == 201 and data['user']['permissions']['vendors']['read'] is True and 'password' not in data['user']
-            user_id = data['user']['id']
+            created_user = data['user']
+            for object_key, action in disabled:
+                assert created_user['permissions'][object_key][action] is False
+            user_path = f"/api/index.php/users/{created_user['id']}"
+            status, data = request(admin, base, '/api/index.php/users')
+            assert status == 200 and created_user in data['users']
+            assert request(admin, base, user_path) == (200, {'user': created_user})
+            for path in ('/api/index.php/users', user_path, user_path + '/update', user_path + '/delete'):
+                for method in ('PUT', 'DELETE'):
+                    assert request(admin, base, path, method) == (405, {'error': 'Method not allowed.'})
+            assert request(admin, base, user_path, 'POST', payload, csrf) == (405, {'error': 'Method not allowed.'})
+            for action in ('update', 'delete'):
+                assert request(admin, base, user_path + '/' + action) == (405, {'error': 'Method not allowed.'})
             status, data = request(graduate, base, '/api/index.php/session', 'POST', {'username': 'learner', 'password': 'testpass'})
             assert status == 200 and data['user']['role'] == 'non-admin'
+            graduate_csrf = data['csrf_token']
+            status, data = request(graduate, base, '/api/index.php/master_data/vendors')
+            assert status == 200 and data['data'][0]['code'] == 'VEND-001'
+            status, data = request(graduate, base, '/api/index.php/master_data/vendors/1')
+            assert status == 200 and data['data']['code'] == 'VEND-001'
+            status, data = request(graduate, base, '/api/index.php/master_data/gl_accounts')
+            assert status == 200 and any(account['number'] == 'GL-0001' for account in data['data'])
+            status, data = request(graduate, base, '/api/index.php/master_data/gl_accounts/1')
+            assert status == 200 and data['data']['number'] == 'GL-0001'
+            status, data = request(graduate, base, '/api/index.php/master_data/vendors?status=INVALID')
+            assert status == 422
+            status, data = request(graduate, base, '/api/index.php/master_data/vendors', 'POST', {'vendor_code': 'FORBIDDEN', 'vendor_name': 'Forbidden'}, graduate_csrf)
+            assert (status, data) == (403, {'error': 'You do not have permission to create vendors.'})
+            for method_path, expected in (
+                ('gl_accounts', 405), ('vendors/1/update', 404), ('vendors/1/delete', 404),
+                ('gl_accounts/1/update', 404), ('gl_accounts/1/delete', 404),
+            ):
+                status, _ = request(graduate, base, '/api/index.php/master_data/' + method_path, 'POST', {}, graduate_csrf)
+                assert status == expected, method_path
+            status, read_page = request(graduate, base, '/master_data/index.php')
+            assert status == 200 and 'id="vendor-create"' not in read_page and 'id="vendor-editor"' not in read_page
+            assert 'id="vendor-rows"' in read_page and 'id="gl-rows"' in read_page
+            assert 'href="/master_data/index.php">Master Data</a>' in read_page
             status, _ = request(graduate, base, '/api/index.php/users')
             assert status == 403
             status, _ = request(graduate, base, '/api/index.php/export/vendor-spend')
@@ -202,7 +393,7 @@ def main():
             assert request(graduate, base, specs + 'openapi.yaml')[0] == 403
             payload['permissions'] = {'exports': {'read': True}}
             payload.pop('password')
-            status, _ = request(admin, base, f'/api/index.php/users/{user_id}', 'PUT', payload, csrf)
+            status, _ = request(admin, base, user_path + '/update', 'POST', payload, csrf)
             assert status == 200
             status, data = request(graduate, base, '/api/index.php/export/vendor-spend')
             assert status == 200 and len(data['vendors']) == 2
@@ -216,17 +407,73 @@ def main():
             assert request(graduate, base, specs + 'openapi.yaml')[0] == 403
             status, _ = request(graduate, base, '/users/index.php')
             assert status == 403
-            payload['permissions'] = {'invoices': {'read': True}}
-            status, data = request(admin, base, f'/api/index.php/users/{user_id}', 'PUT', payload, csrf)
-            assert status == 200 and data['user']['permissions']['invoices']['read'] is True and 'vendors' not in data['user']['permissions']
-            status, _ = request(graduate, base, '/api/index.php/export/vendor-spend')
+            payload['permissions'] = {'vendors': {'read': True, 'create': True}, 'gl_accounts': {'read': True}}
+            status, data = request(admin, base, user_path + '/update', 'POST', payload, csrf)
+            assert status == 200 and data['user']['permissions']['vendors']['create'] is True
+            for object_key, action in disabled:
+                assert data['user']['permissions'][object_key][action] is False
+            status, full_access_page = request(graduate, base, '/master_data/index.php')
+            assert status == 200 and 'id="vendor-create"' in full_access_page
+            assert 'id="vendor-rows"' in full_access_page and 'id="gl-rows"' in full_access_page
+            status, data = request(graduate, base, '/api/index.php/master_data/vendors', 'POST',
+                                   {'vendor_code': 'CREATE-AND-READ', 'vendor_name': 'Create and Read'}, graduate_csrf)
+            assert status == 201 and data['data']['code'] == 'CREATE-AND-READ'
+
+            payload['permissions'] = {'vendors': {'create': True}, 'gl_accounts': {'create': True}}
+            assert request(admin, base, user_path + '/update', 'POST', payload) == (403, {'error': 'Invalid CSRF token.'})
+            status, _ = request(graduate, base, user_path + '/update', 'POST', payload, graduate_csrf)
             assert status == 403
+            status, _ = request(admin, base, user_path + '/update', 'POST', payload, csrf)
+            assert status == 200
+            status, create_page = request(graduate, base, '/master_data/index.php')
+            assert status == 200 and 'id="vendor-create"' in create_page and 'id="gl-create"' not in create_page
+            assert 'id="vendor-editor"' in create_page and 'tax_id' not in create_page
+            assert 'id="vendor-rows"' not in create_page and 'id="gl-rows"' not in create_page
+            assert 'id="vendors-tab"' in create_page and 'id="gl-tab"' not in create_page
+            status, data = request(graduate, base, '/api/index.php/master_data/vendors/payment_terms')
+            assert status == 200 and data['data'] == [{'id': 'NET30', 'name': 'NET30'}]
+            status, data = request(graduate, base, '/api/index.php/master_data/vendors', 'POST',
+                                   {'vendor_code': 'CREATE-ONLY', 'vendor_name': 'Create Only', 'status': 'INACTIVE'}, graduate_csrf)
+            assert status == 201 and data == {'success': True, 'message': 'Vendor created.'}
+            for collection, label in (('vendors', 'vendors'), ('gl_accounts', 'GL accounts')):
+                for suffix in ('', '/1'):
+                    status, data = request(graduate, base, f'/api/index.php/master_data/{collection}{suffix}')
+                    assert (status, data) == (403, {'error': f'You do not have permission to read {label}.'})
+            status, _ = request(graduate, base, '/master_data/index.php?view=vendor&key=1')
+            assert status == 403
+
+            payload['permissions'] = {'gl_accounts': {'read': True}}
+            status, _ = request(admin, base, user_path + '/update', 'POST', payload, csrf)
+            assert status == 200
+            status, choices = request(graduate, base, catalog)
+            assert status == 200 and set(choices) == {'master-data'}
+            assert request(graduate, base, specs + 'master_data/openapi.yaml')[0] == 200
+            assert request(graduate, base, '/openapi/index.php/openapi.yaml')[0] == 403
+            status, gl_page = request(graduate, base, '/master_data/index.php')
+            assert status == 200 and 'id="vendors-tab"' not in gl_page and 'id="vendor-create"' not in gl_page
+            assert re.search(r'id="gl-tab"[^>]+aria-selected="true"', gl_page)
+            status, _ = request(graduate, base, '/api/index.php/master_data/gl_accounts/1')
+            assert status == 200
+            status, _ = request(graduate, base, '/api/index.php/master_data/vendors/1')
+            assert status == 403
+
+            payload['permissions'] = {'invoices': {'read': True}}
+            status, data = request(admin, base, user_path + '/update', 'POST', payload, csrf)
+            assert status == 200 and data['user']['permissions']['invoices']['read'] is True and 'vendors' not in data['user']['permissions']
+            assert request(admin, base, user_path) == (200, data)
+            assert request(graduate, base, '/api/index.php/export/vendor-spend')[0] == 403
             status, data = request(graduate, base, '/api/index.php/session')
             assert status == 200 and data['user']['permissions']['invoices']['read'] is True
-            status, _ = request(admin, base, '/api/index.php/users/1', 'DELETE', csrf=csrf)
+            status, home = request(graduate, base, '/index.php')
+            assert status == 200 and 'href="/master_data/index.php"' not in home
+            status, _ = request(graduate, base, '/master_data/index.php')
+            assert status == 403
+            status, _ = request(admin, base, '/api/index.php/users/1/delete', 'POST', csrf=csrf)
             assert status == 422
-            status, _ = request(admin, base, f'/api/index.php/users/{user_id}', 'DELETE', csrf=csrf)
-            assert status == 200
+            assert request(admin, base, user_path + '/delete', 'POST') == (403, {'error': 'Invalid CSRF token.'})
+            assert request(admin, base, user_path + '/delete', 'POST', csrf=csrf) == (200, {'message': 'User deleted.'})
+            status, _ = request(admin, base, user_path)
+            assert status == 404
             status, _ = request(graduate, base, '/api/index.php/session')
             assert status == 401
             status, _ = request(admin, base, '/api/index.php/session', 'DELETE', csrf=csrf)

@@ -128,9 +128,12 @@ final class UserService
         $permissions = [];
         if ($row['USER_ROLE'] === 'non-admin') {
             foreach ($this->db->select('SELECT OBJECT_KEY, CAN_CREATE, CAN_READ, CAN_UPDATE, CAN_DELETE FROM APP_USER_PERMISSIONS WHERE USER_ID = :id', ['id' => (int) $row['USER_ID']]) as $permission) {
-                if (!array_key_exists($permission['OBJECT_KEY'], intelliFlowObjects())) { continue; }
+                $object = $permission['OBJECT_KEY'];
+                if (!array_key_exists($object, intelliFlowObjects())) { continue; }
+                $supported = intelliFlowObjectActions($object);
                 foreach (intelliFlowActions() as $action) {
-                    $permissions[$permission['OBJECT_KEY']][$action] = $permission['CAN_' . strtoupper($action)] === 'Y';
+                    $permissions[$object][$action] = in_array($action, $supported, true)
+                        && $permission['CAN_' . strtoupper($action)] === 'Y';
                 }
             }
         }
@@ -171,8 +174,10 @@ final class UserService
         if (!is_array($permissions)) { throw new UserValidationException('Permissions must be an object keyed by registered object.'); }
         foreach ($permissions as $object => $actions) {
             if (!is_string($object) || !array_key_exists($object, intelliFlowObjects()) || !is_array($actions)) { throw new UserValidationException('Unknown permission object.'); }
+            $supported = intelliFlowObjectActions($object);
             foreach ($actions as $action => $allowed) {
                 if (!in_array($action, intelliFlowActions(), true) || !is_bool($allowed)) { throw new UserValidationException('Each permission must be a CRUD action with a boolean value.'); }
+                $permissions[$object][$action] = $allowed && in_array($action, $supported, true);
             }
         }
         return ['username' => $username, 'display_name' => $name, 'role' => $input['role'], 'active' => $active, 'password' => $password, 'permissions' => $permissions];

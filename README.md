@@ -216,7 +216,9 @@ The API uses the same users and session as the UI. URLs below are relative to th
 | `DELETE /api/index.php/session` | Sign out. |
 | `GET /api/index.php/objects` | List registered permission objects and CRUD actions (admin only). |
 | `GET` or `POST /api/index.php/users` | List or create users (admin only). |
-| `GET`, `PUT`, or `DELETE /api/index.php/users/{id}` | View, update, or delete a user (admin only). |
+| `GET /api/index.php/users/{id}` | View a user (admin only). |
+| `POST /api/index.php/users/{id}/update` | Update a user (admin only). |
+| `POST /api/index.php/users/{id}/delete` | Delete a user (admin only). |
 
 Keep the session cookie on later requests. For `POST`, `PUT`, and `DELETE` after sign-in, send the returned token in `X-CSRF-Token`. For example, sign in with `curl -c cookies.txt -H 'Content-Type: application/json' -d '{"username":"admin","password":"admin"}' http://localhost:8080/api/index.php/session`, then pass `-b cookies.txt` on later calls. Treat the cookie file as private.
 
@@ -244,12 +246,12 @@ Sign in to IntelliFlow Hub, then open **`/swagger.html`** directly for developme
 | Selection | OpenAPI entry point | Required read permission |
 | --- | --- | --- |
 | Complete API | `openapi/openapi.yaml` | Users (administrator) |
-| Master Data | `openapi/master_data/openapi.yaml` | Vendors |
+| Master Data | `openapi/master_data/openapi.yaml` | Vendors or GL accounts |
 | Ingestion | `openapi/ingestion/openapi.yaml` | Invoices |
 | Approvals | `openapi/approvals/openapi.yaml` | Approvals |
 | Export | `openapi/export/openapi.yaml` | Exports |
 
-The browser requests the selected entry point and the fragments it references. Successful requests are reused for the life of the page. Operations marked `x-status: planned` remain draft contracts. **Try it out** uses the current session cookie and follows each API's existing authorization and CSRF requirements.
+The browser requests the selected entry point and the fragments it references. Successful requests are reused for the life of the page. Operations marked `x-status: planned` remain draft contracts. **Try it out** uses the current session cookie and retrieves a fresh CSRF token for authenticated writes to the local API. The legacy `/openapi/index.php/…` URLs use the same permissions as `/docs/index.php/spec/…`.
 
 To add a contract, put its path item in the owning team's folder and reference it from that team's entry point and `openapi/openapi.yaml`. Add an exact route and its read permission to the allowlist in `app/common/view/openapi.php`. Register an entry in the page catalog when adding a dropdown choice. Keep the directory-relative references intact and test the new route with an authorized user and a user without that permission.
 

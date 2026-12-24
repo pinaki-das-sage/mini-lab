@@ -19,7 +19,7 @@
     <section aria-labelledby="ap-export-queue-title" data-queue>
       <h2 id="ap-export-queue-title">AP Bill requests</h2>
       <p class="ap-export-status" data-queue-status role="status">Loading bills…</p>
-      <p class="ap-export-status" data-queue-empty hidden>Ready bills need approval, Intacct vendor and GL mappings, bill and due dates, and matching totals. Taxed bills also need matching Intacct tax codes on their positive-amount lines.</p>
+      <p class="ap-export-status" data-queue-empty hidden>Ready bills need approval, Intacct vendor and GL mappings, bill and due dates, and line amounts that match the subtotal.</p>
       <ul class="ap-export-bills" data-queue-bills></ul>
       <div class="ap-actions ap-pagination" aria-label="AP Bill request pages" data-queue-pagination hidden>
         <button type="button" data-queue-previous disabled>Previous</button>

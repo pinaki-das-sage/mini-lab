@@ -57,7 +57,7 @@ parameters:
   flag:
     name: flag
     in: query
-    description: ready and intacct_ready select approved, undelivered bills with Intacct vendor and GL mappings, required bill fields, and reconciled totals. Taxed bills require the same Intacct tax detail ID on every positive-amount line. Exceptions combine the vendor setup, review, aging and retry queues.
+    description: ready and intacct_ready select approved, undelivered bills with Intacct vendor and GL mappings, required bill fields, and line amounts that match the subtotal. Exceptions combine the vendor setup, review, aging and retry queues.
     schema: {type: string, enum: [ready, exceptions, vendor_setup, review, aging, retry, intacct_ready]}
   readyOnly:
     name: ready_only
