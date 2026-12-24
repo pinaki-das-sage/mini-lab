@@ -35,8 +35,11 @@ Purpose: Bill approvals, All bills section: every bill, shared by all employees,
         <footer class="bill-card__footer">
           <a class="bill-card__link" href="{$base_path|escape}/approvals/index.php?view=detail&amp;id={$invoice.id|escape:'url'}">View details</a>
           <div class="bill-card__buttons">
-            {if $invoice.upload_id !== null && ($invoice.status === 'EXTRACTED' || $invoice.status === 'REJECTED') && $can_submit}
+            {if $invoice.upload_id !== null && ($invoice.status === 'EXTRACTED' || $invoice.status === 'REJECTED') && $can_submit && ($user.role === 'admin' || $invoice.upload_owner_id == $user.id)}
             <a class="button button--small button--secondary" href="{$base_path|escape}/ingestion/index.php?upload_id={$invoice.upload_id|escape:'url'}&amp;mode=edit">Edit</a>
+            {/if}
+            {if ($invoice.status === 'EXTRACTED' || $invoice.status === 'REJECTED') && $can_send_bill}
+            <form method="post" action="{$base_path|escape}/approvals/index.php"><input type="hidden" name="csrf" value="{$csrf|escape}"><input type="hidden" name="action" value="{if $invoice.status === 'REJECTED'}resubmit_bill{else}submit_bill{/if}"><input type="hidden" name="invoice_id" value="{$invoice.id|escape}"><button type="submit" class="button button--small">{if $invoice.status === 'REJECTED'}Resubmit{else}Submit{/if}</button></form>
             {/if}
           </div>
         </footer>
@@ -62,8 +65,11 @@ Purpose: Bill approvals, All bills section: every bill, shared by all employees,
             <td{if $invoice.gl_status} class="bill-card__gl--{$invoice.gl_status|lower|escape}"{/if}>{$invoice.gl_status|default:'—'|escape}</td>
             <td class="bill-table__actions">
               <a class="bill-card__link" href="{$base_path|escape}/approvals/index.php?view=detail&amp;id={$invoice.id|escape:'url'}">View details</a>
-              {if $invoice.upload_id !== null && ($invoice.status === 'EXTRACTED' || $invoice.status === 'REJECTED') && $can_submit}
+              {if $invoice.upload_id !== null && ($invoice.status === 'EXTRACTED' || $invoice.status === 'REJECTED') && $can_submit && ($user.role === 'admin' || $invoice.upload_owner_id == $user.id)}
               <a class="button button--small button--secondary" href="{$base_path|escape}/ingestion/index.php?upload_id={$invoice.upload_id|escape:'url'}&amp;mode=edit">Edit</a>
+              {/if}
+              {if ($invoice.status === 'EXTRACTED' || $invoice.status === 'REJECTED') && $can_send_bill}
+              <form method="post" action="{$base_path|escape}/approvals/index.php"><input type="hidden" name="csrf" value="{$csrf|escape}"><input type="hidden" name="action" value="{if $invoice.status === 'REJECTED'}resubmit_bill{else}submit_bill{/if}"><input type="hidden" name="invoice_id" value="{$invoice.id|escape}"><button type="submit" class="button button--small">{if $invoice.status === 'REJECTED'}Resubmit{else}Submit{/if}</button></form>
               {/if}
             </td>
           </tr>

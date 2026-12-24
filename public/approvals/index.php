@@ -11,6 +11,7 @@ require_once dirname(__DIR__, 2) . '/app/approvals/ApprovalAccess.php';
 require_once dirname(__DIR__, 2) . '/app/approvals/services/ApprovalInvoiceReader.php';
 require_once dirname(__DIR__, 2) . '/app/approvals/services/ApprovalQueueReader.php';
 require_once dirname(__DIR__, 2) . '/app/approvals/services/ApprovalDecisionService.php';
+require_once dirname(__DIR__, 2) . '/app/approvals/services/ApprovalSubmitService.php';
 
 function approvalsFail(array $user, int $status, string $message): void
 {
@@ -58,6 +59,18 @@ try {
 
         if ($action === 'open_detail') {
             approvalsOpenDetail($invoiceId);
+        }
+        if ($action === 'submit_bill' || $action === 'resubmit_bill') {
+            $submitter = new ApprovalSubmitService($db);
+            try {
+                $result = $action === 'resubmit_bill' ? $submitter->resubmit($user, $invoiceId) : $submitter->submit($user, $invoiceId);
+                $flash = ['ok' => $result['ok'], 'message' => $result['message']];
+            } catch (ApprovalConfigurationException $error) {
+                $flash = ['ok' => false, 'message' => $error->getMessage()];
+            }
+            $_SESSION['approvals_flash'] = $flash;
+            header('Location: ' . intelliFlowUrl('/approvals/index.php?view=all'));
+            exit;
         }
         if (preg_match('/^level([12])_(approve|reject)$/', $action, $match) === 1) {
             $level = (int) $match[1];
@@ -134,6 +147,7 @@ try {
             'status_options' => array_combine($statuses, array_map([ApprovalInvoiceReader::class, 'statusLabel'], $statuses)),
             'page_sizes' => ApprovalInvoiceReader::PAGE_SIZES,
             'can_submit' => intelliFlowCan($user, 'invoices', 'update'),
+            'can_send_bill' => intelliFlowCan($user, 'invoices', 'create'),
             'approval_levels' => $approvalLevels,
             'flash' => $flash,
         ]);
