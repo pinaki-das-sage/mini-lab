@@ -43,8 +43,6 @@ paths:
     $ref: './approvals/approvals.yaml#/decision'
   /export/dashboard:
     $ref: './export/ap.yaml#/dashboard'
-  /export/dashboard/vendors:
-    $ref: './export/ap.yaml#/intacctVendors'
   /export/dashboard/csv:
     $ref: './export/ap.yaml#/csv'
   /export/invoices/{invoiceId}:

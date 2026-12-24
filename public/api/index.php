@@ -65,10 +65,6 @@ try {
         require_once dirname(__DIR__, 2) . '/app/export/api/vendor_spend.php';
         intelliFlowExportVendorSpendApi($user, $method);
     }
-    if ($path === 'export/dashboard/vendors') {
-        require_once dirname(__DIR__, 2) . '/app/export/api/vendor_sources.php';
-        intelliFlowDashboardVendorApi($user, $method);
-    }
     if (in_array($path, ['export/dashboard', 'export/dashboard/csv'], true)) {
         require_once dirname(__DIR__, 2) . '/app/export/api/ap_dashboard.php';
         intelliFlowApDashboardApi($user, $method, $path === 'export/dashboard' ? 'dashboard' : 'csv');

@@ -8,7 +8,6 @@ import { addWorkflowQueues, applyReportChanges, describeFilterChange, filterKeys
   queryParams, quickRange, readFilter, syncFilters, updateOptions } from "./filters.js";
 import { button, renderInsights, renderInvoices, renderKpis, tableMessage } from "./tables.js";
 import { createToast } from "./toast.js";
-import { createVendorSource } from "./vendor-source.js";
 
 const dashboard = document.querySelector("#ap-dashboard");
 const get = id => dashboard.querySelector("#ap-" + id);
@@ -29,8 +28,6 @@ const notify = createToast(get("toast"), get("toast-text"), get("toast-announcem
 addWorkflowQueues(form.elements.status);
 addWorkflowQueues(billForm.elements.status);
 const feeder = createDataFeeder(config);
-const vendorSource = createVendorSource(get("vendor-source"), form.elements.vendor, get("vendor-source-status"),
-  () => state.vendor, async signal => (await feeder).loadIntacctVendors(signal));
 let result;
 let loadedKey;
 let downloadParams;
@@ -100,7 +97,6 @@ function showResults(data) {
   }
   vendor.replaceChildren(new Option("Use dashboard vendor", ""), ...vendorOptions);
   vendor.value = selectedVendor;
-  vendorSource.update();
   const currencyOptions = [new Option("Choose a currency", "all"), ...data.options.currencies.map(code => new Option(code, code))];
   if (state.currency !== "all" && !currencyOptions.some(option => option.value === state.currency)) currencyOptions.push(new Option(state.currency, state.currency));
   workflowCurrency.replaceChildren(...currencyOptions);
@@ -280,7 +276,6 @@ get("clear").addEventListener("click", () => {
 });
 get("refresh").addEventListener("click", () => {
   chartManager.retry();
-  vendorSource.refresh();
   applyReportChanges(state, { q: form.elements.q.value.trim() });
   syncMeasures(); syncFilters(form, chips, state, changeFilters); remember(); load();
 });

@@ -246,25 +246,12 @@ def check_browser(cdp, base, cookie):
         cdp.wait("document.querySelectorAll('[data-chart-engine=d3]').length === 4")
 
     reset()
-    assert cdp.evaluate("document.querySelector('#ap-vendor-source').value") == "local"
-    cdp.change("#ap-vendor-source", "intacct")
-    cdp.wait("document.querySelector('#ap-filters [name=vendor] option[value=\"1\"]')?.textContent.includes('APEX-REMOTE')")
+    assert cdp.evaluate("document.querySelector('#ap-vendor-source') === null")
     assert cdp.evaluate("""[...document.querySelectorAll('#ap-filters [name=vendor] option')]
-        .some(option => option.disabled && option.textContent.includes('REMOTE-ONLY'))""")
+        .some(option => option.value === '1' && option.textContent === 'Apex Office (APEX)')""")
     cdp.change("#ap-filters [name=vendor]", "1")
     count("3 bills")
     assert "vendor=1" in cdp.requests(base + "/api/index.php/export/dashboard?")[-1]
-    cdp.change("#ap-vendor-source", "both")
-    cdp.wait("document.querySelector('#ap-filters [name=vendor] optgroup[label=\"Sage Intacct\"]') !== null")
-    assert cdp.evaluate("""(() => {
-      const picker = document.querySelector('#ap-filters [name=vendor]');
-      return picker.value === '1' && picker.querySelectorAll('option[value="1"]').length === 1
-        && picker.querySelector('optgroup[label="IntelliFlow DB"] option[value="2"]') !== null;
-    })()""")
-    cdp.change("#ap-filters [name=vendor]", "2")
-    count("19 bills")
-    cdp.change("#ap-vendor-source", "local")
-    assert cdp.evaluate("document.querySelector('#ap-filters [name=vendor]').value") == "2"
     reset()
     assert not cdp.evaluate("document.querySelector('#ap-rows').innerText.includes('INV-007')")
     chart_requests = len(cdp.requests(base + "/api/index.php/export/dashboard?"))
@@ -619,7 +606,7 @@ def check_swagger(cdp, base):
     specs = docs + "/spec/"
     chart_requests = len(cdp.requests())
     cdp.call("Page.navigate", url=docs)
-    cdp.wait("document.querySelectorAll('#swagger-ui .opblock').length === 26")
+    cdp.wait("document.querySelectorAll('#swagger-ui .opblock').length === 25")
     assert cdp.evaluate("document.querySelector('#swagger-specification').selectedOptions[0].textContent") == "Complete API"
     initial = cdp.requests(specs)
     assert initial[0] == specs + "openapi.yaml"
@@ -632,7 +619,7 @@ def check_swagger(cdp, base):
                                       "/master_data/vendors/{vendorId}", "/master_data/vendors/{vendorId}/sync"]),
         ("ingestion/openapi.yaml", ["/ingestion/uploads", "/ingestion/uploads/{uploadId}/extraction"]),
         ("approvals/openapi.yaml", ["/approvals/invoices/{invoiceId}/decision"]),
-        ("export/openapi.yaml", ["/export/dashboard", "/export/dashboard/csv", "/export/dashboard/vendors",
+        ("export/openapi.yaml", ["/export/dashboard", "/export/dashboard/csv",
                                  "/export/invoices/{invoiceId}", "/export/invoices/{invoiceId}/intacct-preview",
                                  "/export/ready-bills", "/export/vendor-spend"]),
     ]:
@@ -646,7 +633,7 @@ def check_swagger(cdp, base):
     cdp.change("#swagger-specification", "/docs/index.php/spec/master_data/openapi.yaml")
     cdp.wait("document.querySelectorAll('#swagger-ui:not([hidden]) .opblock').length === 7")
     cdp.change("#swagger-specification", "/docs/index.php/spec/export/openapi.yaml")
-    cdp.wait("document.querySelectorAll('#swagger-ui:not([hidden]) .opblock').length === 7")
+    cdp.wait("document.querySelectorAll('#swagger-ui:not([hidden]) .opblock').length === 6")
     assert len(cdp.requests(specs)) == before
     cdp.evaluate("""[...document.querySelectorAll('.opblock')].find(block =>
       block.querySelector('.opblock-summary-path').textContent === '/export/dashboard')
@@ -662,7 +649,7 @@ def check_swagger(cdp, base):
 
     before = len(cdp.requests(specs))
     cdp.call("Page.navigate", url=docs + "?spec=export")
-    cdp.wait("location.search === '?spec=export' && document.querySelectorAll('#swagger-ui .opblock').length === 7")
+    cdp.wait("location.search === '?spec=export' && document.querySelectorAll('#swagger-ui .opblock').length === 6")
     direct_export = cdp.requests(specs)[before:]
     assert direct_export[0] == specs + "export/openapi.yaml"
     assert all(url.startswith((specs + "export/", specs + "common/")) for url in direct_export), direct_export
@@ -678,7 +665,9 @@ def main():
         shutil.copy2(ROOT / "tests/support/intacct_http_stub.php", temporary / "app/master_data/api/IntacctClient.php")
         (temporary / "storage").mkdir()
         (temporary / "app/bootstrap.php").write_text(
-            "<?php require_once __DIR__ . '/export/tests/ap_fixture.php';", encoding="utf8")
+            "<?php require_once __DIR__ . '/export/tests/ap_fixture.php';\n"
+            "intelliFlowDatabase()->execute(\"UPDATE INVOICE_ITEMS SET TAX_CODE = 'SALES_TAX' WHERE INVOICE_ID = 1\");",
+            encoding="utf8",)
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -703,10 +692,8 @@ def main():
         jar.set_cookie(cookie)
         admin = build_opener(HTTPCookieProcessor(jar))
         path = "/api/index.php/export/invoices/1/intacct-preview"
-        assert request(admin, base, path + "?format=intacct")[0] == 409
+        assert request(admin, base, "/api/index.php/export/invoices/2/intacct-preview?format=intacct")[0] == 409
         assert request(admin, base, path + "?format[]=intacct")[0] == 422
-        with (temporary / "app/bootstrap.php").open("a", encoding="utf8") as bootstrap:
-            bootstrap.write("\nintelliFlowDatabase()->execute(\"UPDATE INVOICE_ITEMS SET TAX_CODE = 'SALES_TAX' WHERE INVOICE_ID = 1\");")
         status, preview = request(admin, base, path)
         raw_status, bill = request(admin, base, path + "?format=intacct")
         assert status == raw_status == 200 and preview["ready"] and bill == preview["payload"]
