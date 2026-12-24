@@ -574,7 +574,7 @@
     }
 
     async function openUpload(id, mode = 'view', updateHistory = true) {
-        currentDetailMode = mode === 'edit' ? 'edit' : 'view';
+        currentDetailMode = mode === 'edit' && app.dataset.canEdit === '1' ? 'edit' : 'view';
         showDetailScreen();
         document.getElementById('edit-invoice-detail').hidden = true;
         document.getElementById('invoice-only-detail').hidden = true;
@@ -651,7 +651,7 @@
         currentDetailMode = mode;
         document.getElementById('detail-page-title').textContent = `Invoice / Upload #${upload.invoice_id || upload.id}`;
         const editButton = document.getElementById('edit-invoice-detail');
-        editButton.hidden = app.dataset.canUpload !== '1' || mode === 'edit' || !['UPLOADED', 'EXTRACTED'].includes(upload.status);
+        editButton.hidden = app.dataset.canEdit !== '1' || mode === 'edit' || !['UPLOADED', 'EXTRACTED'].includes(upload.status);
         editButton.onclick = () => openUpload(upload.id, 'edit');
         result.hidden = false;
         document.getElementById('result-title').textContent = `#${upload.id} · ${upload.original_filename}`;
@@ -660,10 +660,11 @@
         showPreview(upload, documentUrl);
         const serverText = SERVER_TEXT_TYPES.includes(upload.mime_type);
         // Only the uploader's page has the steps panel; non-uploaders cannot submit text anyway.
-        readButton.hidden = !(form && upload.status === 'UPLOADED' && !serverText);
+        const canProcessUpload = app.dataset.isAdmin === '1' || Number(upload.uploaded_by) === Number(app.dataset.userId);
+        readButton.hidden = !(form && canProcessUpload && upload.status === 'UPLOADED' && !serverText);
         readButton.onclick = () => retryRead(upload);
         const serverDone = upload.server_reading && !upload.server_reading.error;
-        serverButton.hidden = !(form && serverReadAvailable && !serverText && ['UPLOADED', 'EXTRACTED'].includes(upload.status) && !serverDone);
+        serverButton.hidden = !(form && canProcessUpload && serverReadAvailable && !serverText && ['UPLOADED', 'EXTRACTED'].includes(upload.status) && !serverDone);
         serverButton.onclick = () => manualServerRead(upload);
 
         const parent = document.getElementById('result-parent');
@@ -749,8 +750,8 @@
             window.IngestionReview.show(upload, {
                 api,
                 csrf: app.dataset.csrf,
-                canEdit: app.dataset.canUpload === '1' && mode === 'edit',
-                canSubmit: app.dataset.canUpload === '1',
+                canEdit: app.dataset.canEdit === '1' && mode === 'edit',
+                canSubmit: app.dataset.canSubmit === '1',
                 onChange: afterReviewChange,
                 onSubmit: afterSubmission,
             });
@@ -773,7 +774,7 @@
         const panel = document.getElementById('split-panel');
         const done = document.getElementById('split-done');
         const proposal = upload.bill_split;
-        panel.hidden = !(proposal && form);
+        panel.hidden = !(proposal && app.dataset.canEdit === '1');
         done.hidden = !(upload.split_into && upload.split_into.length);
         if (!done.hidden) {
             const list = document.getElementById('split-bills');
@@ -972,7 +973,7 @@
         const actions = cell(row, '', 'workspace-actions');
         if (item.upload_id != null) {
             actions.appendChild(button('View', () => openUpload(item.upload_id, 'view')));
-            if (app.dataset.canUpload === '1' && ['UPLOADED', 'EXTRACTED'].includes(item.upload_status)) {
+            if (app.dataset.canEdit === '1' && item.can_edit === true) {
                 actions.appendChild(button('Edit', () => openUpload(item.upload_id, 'edit'), false));
             }
         } else if (item.invoice_id != null) {
@@ -997,7 +998,7 @@
             checkbox.className = 'workspace-row-select';
             checkbox.setAttribute('aria-label', `Select upload ${item.upload_id}`);
             const invoiceId = item.invoice_id == null ? null : Number(item.invoice_id);
-            const eligible = app.dataset.canUpload === '1'
+            const eligible = app.dataset.canSubmit === '1'
                 && item.upload_status === 'CONFIRMED'
                 && item.can_submit === true
                 && Number.isSafeInteger(invoiceId)
@@ -1300,7 +1301,7 @@
                 state.className = 'batch__state' + (kind ? ' is-' + kind : '');
             },
             view(upload) {
-                const label = upload.status === 'EXTRACTED' ? 'Review' : 'View';
+                const label = app.dataset.canEdit === '1' && upload.status === 'EXTRACTED' ? 'Review' : 'View';
                 actions.replaceChildren(button(label, () => openUpload(upload.id, 'edit'), false));
             },
         };

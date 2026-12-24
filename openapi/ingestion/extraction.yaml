@@ -1,43 +1,105 @@
-extraction:
+submitText:
+  servers:
+    - url: /ingestion/index.php/api
   parameters:
-    - name: uploadId
-      in: path
-      required: true
-      schema: {type: string}
+    - {$ref: './upload.yaml#/parameters/uploadId'}
   post:
-    tags: [Ingestion]
-    operationId: extractInvoice
-    summary: Extract proposed fields for invoice review
-    description: Run extraction server-side and validate the result before persistence. A reviewer verifies the proposed fields.
-    x-status: planned
-    x-required-permission: invoices.update
+    tags: [Extraction]
+    operationId: submitBrowserExtractedText
+    summary: Submit browser-extracted text for extraction
+    description: |
+      Continues the caller's authorized upload workflow after browser PDF.js or
+      Tesseract.js reads the original. Requires invoices:create and the caller's own
+      upload (or Admin); upload status must be UPLOADED or EXTRACTED. Initial extraction
+      does not require invoices:update. The server stores the text and extraction JSON.
+    x-required-permission: invoices.create
     security:
       - sessionCookie: []
         csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [text, source]
+            properties:
+              text: {type: string, maxLength: 30000, description: UTF-8 document text; maximum is 30,000 bytes.}
+              source: {type: string, enum: [pdf_text, ocr]}
+              confidence: {type: [number, 'null'], minimum: 0, maximum: 100}
+              read_ms: {type: [integer, 'null'], minimum: 0, maximum: 600000}
+          example:
+            text: "Northwind Office Supply\nInvoice NW-1042\nTotal 108.00 USD"
+            source: pdf_text
+            confidence: null
+            read_ms: 86
     responses:
       '200':
-        description: Validated extraction result for reviewer verification.
+        description: Stored text and server-extracted fields, including raw text and extraction JSON.
         content:
           application/json:
             schema:
               type: object
-              required: [uploadId, fields]
+              required: [upload]
               properties:
-                uploadId: {type: string}
-                fields:
-                  description: Proposed invoice fields and line items. Confirm the shape with the ingestion team.
-                  type: object
-      '401':
-        $ref: '../common/errors.yaml#/Unauthorized'
-      '403':
-        $ref: '../common/errors.yaml#/ForbiddenOrCsrf'
-      '422':
-        $ref: '../common/errors.yaml#/InvalidRequest'
-      '500':
-        $ref: '../common/errors.yaml#/ServerError'
-      '404':
-        description: Staged upload not found.
+                upload: {$ref: './openapi.yaml#/components/schemas/Upload'}
+      '401': {$ref: './upload.yaml#/responses/Unauthorized'}
+      '403': {$ref: './upload.yaml#/responses/ForbiddenOrCsrf'}
+      '404': {$ref: './upload.yaml#/responses/NotFound'}
+      '405': {$ref: './upload.yaml#/responses/MethodNotAllowed'}
+      '422': {$ref: './upload.yaml#/responses/InvalidRequest'}
+      '500': {$ref: './upload.yaml#/responses/ServerError'}
+retryServerRead:
+  servers:
+    - url: /ingestion/index.php/api
+  parameters:
+    - {$ref: './upload.yaml#/parameters/uploadId'}
+  post:
+    tags: [Extraction]
+    operationId: retryServerOcr
+    summary: Retry OCR on the server
+    description: |
+      Requires invoices:create and the caller's own upload (or Admin); status must be
+      UPLOADED or EXTRACTED. Text and DOCX uploads are read exactly at upload and
+      cannot use this endpoint. A failed OCR attempt is returned as HTTP 200 with
+      server_reading.error. Identical previously read source files can reuse a saved
+      reading unless fresh=1 is requested.
+    x-required-permission: invoices.create
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    parameters:
+      - name: fresh
+        in: query
+        required: false
+        schema: {type: string, enum: ['0', '1'], default: '0'}
+        description: Set to 1 to request a new server read instead of reusing an existing one.
+        example: '1'
+    responses:
+      '200':
+        description: Updated detailed upload. OCR errors are reported in server_reading.error, not as an HTTP error.
         content:
           application/json:
             schema:
-              $ref: '../common/errors.yaml#/Error'
+              type: object
+              required: [upload]
+              properties:
+                upload: {$ref: './openapi.yaml#/components/schemas/Upload'}
+      '401': {$ref: './upload.yaml#/responses/Unauthorized'}
+      '403': {$ref: './upload.yaml#/responses/ForbiddenOrCsrf'}
+      '404': {$ref: './upload.yaml#/responses/NotFound'}
+      '405': {$ref: './upload.yaml#/responses/MethodNotAllowed'}
+      '422': {$ref: './upload.yaml#/responses/InvalidRequest'}
+      '503':
+        description: Reader is busy or unavailable.
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - {$ref: './openapi.yaml#/components/schemas/ServerReadUnavailable'}
+                - {$ref: './openapi.yaml#/components/schemas/ServerReadBusy'}
+        headers:
+          Retry-After:
+            schema: {type: string}
+            description: Present when the reader is busy.
+      '500': {$ref: './upload.yaml#/responses/ServerError'}

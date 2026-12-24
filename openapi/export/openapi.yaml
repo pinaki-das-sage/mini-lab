@@ -1,0 +1,27 @@
+openapi: 3.1.0
+info:
+  title: IntelliFlow Hub Export API
+  version: 0.1.0
+  description: |
+    Read-only billing reports for users with Export read permission.
+    Sign in to IntelliFlow Hub before using Try it out. The browser sends the existing session cookie.
+    The planned Intacct preview is a draft contract.
+servers:
+  - url: /api/index.php
+tags:
+  - name: Export
+paths:
+  /export/dashboard:
+    $ref: './ap.yaml#/dashboard'
+  /export/dashboard/csv:
+    $ref: './ap.yaml#/csv'
+  /export/invoices/{invoiceId}:
+    $ref: './ap.yaml#/invoice'
+  /export/vendor-spend:
+    $ref: './dashboards.yaml#/vendorSpend'
+  /export/invoices/{invoiceId}/intacct-preview:
+    $ref: './intacct-preview.yaml#/preview'
+components:
+  securitySchemes:
+    sessionCookie:
+      $ref: '../common/security.yaml#/sessionCookie'

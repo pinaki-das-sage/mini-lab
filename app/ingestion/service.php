@@ -177,19 +177,17 @@ final class InvoiceUploadService
             $this->reuseServerReading($id, $user, $sha256);
         }
 
-        return ['upload' => $this->get($id, $user, $plainText !== null), 'duplicate_of' => $duplicate];
+        return ['upload' => $this->get($id, $user, $plainText !== null, true), 'duplicate_of' => $duplicate];
     }
 
-    /** Latest uploads: all for admins, only the user's own otherwise. */
+    /** Latest uploads visible in the shared workspace. */
     public function listUploads(array $user): array
     {
         $this->requirePermission($user, 'read');
         $order = ' ORDER BY CREATED_AT DESC, UPLOAD_ID DESC FETCH FIRST ' . self::LIST_LIMIT . ' ROWS ONLY';
-        $rows = self::isAdmin($user)
-            ? $this->db->select('SELECT ' . self::COLUMNS . ' FROM INVOICE_UPLOADS' . $order)
-            : $this->db->select('SELECT ' . self::COLUMNS . ' FROM INVOICE_UPLOADS WHERE UPLOADED_BY = :user_id' . $order, ['user_id' => (int) $user['id']]);
+        $rows = $this->db->select('SELECT ' . self::COLUMNS . ' FROM INVOICE_UPLOADS' . $order);
 
-        return array_map(fn (array $row) => $this->mapRow($row, self::isAdmin($user)), $rows);
+        return array_map(fn (array $row) => $this->mapRow($row, self::isAdmin($user) || intelliFlowCan($user, 'invoices', 'read')), $rows);
     }
 
     /** Summary counts follow the same visibility scope as the upload list. */
@@ -206,12 +204,7 @@ FROM INVOICE_UPLOADS u
 LEFT JOIN INVOICES i ON i.INVOICE_ID = u.INVOICE_ID
 WHERE u.STATUS <> 'DISCARDED'
 SQL;
-        $params = [];
-        if (!self::isAdmin($user)) {
-            $sql .= ' AND u.UPLOADED_BY = :user_id';
-            $params['user_id'] = (int) $user['id'];
-        }
-        $row = $this->db->selectOne($sql, $params);
+        $row = $this->db->selectOne($sql);
 
         return [
             'total_invoices' => (int) $row['TOTAL_INVOICES'],
@@ -261,16 +254,16 @@ SQL;
         $filters = ['search' => $escapedSearch, 'status' => $status, 'uploaded_date' => $uploadedDate];
 
         $countParams = [];
-        $countSql = $this->workspaceCte($user, $countParams, 'count');
+        $countSql = $this->workspaceCte();
         $countSql .= ' SELECT COUNT(*) AS TOTAL FROM workspace_rows w' . $this->workspaceWhere($filters, $countParams, 'count');
         $total = (int) $this->db->selectOne($countSql, $countParams)['TOTAL'];
         $totalPages = max(1, (int) ceil($total / $pageSize));
         $page = min($page, $totalPages);
 
         $rowParams = [];
-        $rowsSql = $this->workspaceCte($user, $rowParams, 'rows');
+        $rowsSql = $this->workspaceCte();
         $rowsSql .= ' SELECT w.INVOICE_ID, w.UPLOAD_ID, w.FILE_NAME, w.VENDOR_NAME, w.UPLOADED_BY_NAME, '
-            . 'w.STATUS, w.STATUS_LABEL, w.CAN_SUBMIT, w.CAN_RESUBMIT, w.REVIEWED, w.UPLOADED_AT, w.INVOICE_NUMBER, w.UPLOAD_STATUS '
+            . 'w.STATUS, w.STATUS_LABEL, w.CAN_SUBMIT, w.CAN_RESUBMIT, w.CAN_EDIT, w.REVIEWED, w.UPLOADED_AT, w.INVOICE_NUMBER, w.UPLOAD_STATUS '
             . 'FROM workspace_rows w' . $this->workspaceWhere($filters, $rowParams, 'rows')
             . ' ORDER BY w.UPLOADED_AT DESC, w.SORT_ID DESC'
             . ' OFFSET ' . (($page - 1) * $pageSize) . ' ROWS FETCH NEXT ' . $pageSize . ' ROWS ONLY';
@@ -287,6 +280,7 @@ SQL;
                 'status_label' => $row['STATUS_LABEL'],
                 'can_submit' => intelliFlowCan($user, 'invoices', 'create') && (int) $row['CAN_SUBMIT'] === 1,
                 'can_resubmit' => intelliFlowCan($user, 'invoices', 'create') && (int) $row['CAN_RESUBMIT'] === 1,
+                'can_edit' => intelliFlowCan($user, 'invoices', 'update') && (int) $row['CAN_EDIT'] === 1,
                 'reviewed' => $row['REVIEWED'] === null ? null : (int) $row['REVIEWED'] === 1,
                 'uploaded_at' => $row['UPLOADED_AT'],
                 'invoice_number' => $row['INVOICE_NUMBER'],
@@ -337,14 +331,8 @@ SQL, ['id' => $id]);
     }
 
     /** Builds one Oracle CTE for visible upload records and both workspace queries. */
-    private function workspaceCte(array $user, array &$params, string $suffix): string
+    private function workspaceCte(): string
     {
-        $uploadScope = '';
-        if (!self::isAdmin($user)) {
-            $params['upload_owner_' . $suffix] = (int) $user['id'];
-            $uploadScope = ' AND u.UPLOADED_BY = :upload_owner_' . $suffix;
-        }
-
         return <<<'SQL'
 WITH workspace_rows AS (
     SELECT u.INVOICE_ID, u.UPLOAD_ID, u.ORIGINAL_FILENAME AS FILE_NAME,
@@ -377,6 +365,11 @@ WITH workspace_rows AS (
                 AND linked_invoice.STATUS = 'REJECTED' THEN 1
                ELSE 0
            END AS CAN_RESUBMIT,
+           CASE
+               WHEN u.STATUS IN ('UPLOADED', 'EXTRACTED')
+                 OR (u.STATUS = 'CONFIRMED' AND linked_invoice.STATUS IN ('EXTRACTED', 'REJECTED')) THEN 1
+               ELSE 0
+           END AS CAN_EDIT,
            CASE WHEN u.REVIEW_SAVED_AT IS NULL THEN 0 ELSE 1 END AS REVIEWED,
            TO_CHAR(u.CREATED_AT, 'YYYY-MM-DD HH24:MI:SS') AS UPLOADED_AT,
            COALESCE(JSON_VALUE(u.REVIEW_JSON, '$.invoice_number' RETURNING VARCHAR2(100) NULL ON ERROR),
@@ -388,7 +381,6 @@ WITH workspace_rows AS (
     LEFT JOIN VENDORS v ON v.VENDOR_ID = JSON_VALUE(u.REVIEW_JSON, '$.vendor_id' RETURNING NUMBER NULL ON ERROR)
     LEFT JOIN APP_USERS uploaded_user ON uploaded_user.USER_ID = u.UPLOADED_BY
     WHERE u.STATUS IN ('UPLOADED', 'EXTRACTED', 'CONFIRMED')
-SQL . $uploadScope . <<<'SQL'
 )
 SQL;
     }
@@ -425,14 +417,22 @@ SQL;
         return $conditions === [] ? '' : ' WHERE ' . implode(' AND ', $conditions);
     }
 
-    public function get(int $id, array $user, bool $withText = false): array
+    public function get(int $id, array $user, bool $withText = false, bool $uploadWorkflow = false): array
     {
-        $this->requirePermission($user, 'read');
+        if ($uploadWorkflow) {
+            $this->requirePermission($user, 'create');
+        } else {
+            $this->requirePermission($user, 'read');
+        }
         $columns = self::COLUMNS . ($withText ? ', RAW_TEXT, SERVER_TEXT' : '');
         $row = $this->db->selectOne('SELECT ' . $columns . ' FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id', ['id' => $id]);
-        $this->requireVisible($row, $user);
+        if ($uploadWorkflow) {
+            $this->requireUploader($row, $user);
+        } else {
+            $this->requireVisible($row);
+        }
 
-        return $this->mapRow($row, self::isAdmin($user));
+        return $this->mapRow($row, self::isAdmin($user) || intelliFlowCan($user, 'invoices', 'read'));
     }
 
     /**
@@ -470,7 +470,7 @@ SQL;
 
         $this->recordText($id, $user, $text, $source, $confidence, $readMs);
 
-        return $this->get($id, $user, true);
+        return $this->get($id, $user, true, true);
     }
 
     /**
@@ -485,7 +485,7 @@ SQL;
         try {
             $row = $this->db->selectOne('SELECT UPLOAD_ID, UPLOADED_BY, STATUS, MIME_TYPE, SERVER_EXTRACTION_JSON, SERVER_CONFIDENCE, SERVER_SOURCE '
                 . 'FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id FOR UPDATE', ['id' => $id]);
-            $this->requireVisible($row, $user);
+            $this->requireUploader($row, $user);
             if (!in_array($row['STATUS'], ['UPLOADED', 'EXTRACTED'], true)) {
                 throw new IngestionValidationException('This upload is ' . strtolower($row['STATUS']) . ' and can no longer change.');
             }
@@ -546,7 +546,7 @@ SQL, [
         $row = $this->db->selectOne('SELECT u.UPLOAD_ID, u.UPLOADED_BY, u.STATUS, u.MIME_TYPE, u.TEXT_SOURCE, u.FILE_SHA256, u.PAGE_FROM, u.PAGE_TO, '
             . 'u.PARENT_UPLOAD_ID, COALESCE(u.STORED_FILENAME, p.STORED_FILENAME) AS STORED_FILENAME '
             . 'FROM INVOICE_UPLOADS u LEFT JOIN INVOICE_UPLOADS p ON p.UPLOAD_ID = u.PARENT_UPLOAD_ID WHERE u.UPLOAD_ID = :id', ['id' => $id]);
-        $this->requireVisible($row, $user);
+        $this->requireUploader($row, $user);
         if (!in_array($row['STATUS'], ['UPLOADED', 'EXTRACTED'], true)) {
             throw new IngestionValidationException('This upload is ' . strtolower($row['STATUS']) . ' and can no longer change.');
         }
@@ -556,7 +556,7 @@ SQL, [
         // An earlier server reading of the identical file is reused unless a fresh reading is asked for. A bill split
         // from a PDF shares the PDF's hash but only some of its pages, so it is always read itself.
         if (!$fresh && $row['PARENT_UPLOAD_ID'] === null && $this->reuseServerReading($id, $user, trim((string) $row['FILE_SHA256']))) {
-            return $this->get($id, $user, true);
+            return $this->get($id, $user, true, true);
         }
         if ($this->serverReader === null) {
             throw new ServerReaderUnavailableException('Server reading is not set up on this server.');
@@ -594,7 +594,7 @@ SQL, [
 
         $this->saveServerReading($id, $user, $reading, $text, $extractionJson, $error, null);
 
-        return $this->get($id, $user, true);
+        return $this->get($id, $user, true, true);
     }
 
     /**
@@ -605,11 +605,17 @@ SQL, [
      */
     private function reuseServerReading(int $id, array $user, string $sha256): bool
     {
-        $earlier = $this->db->selectOne(
-            'SELECT UPLOAD_ID, SERVER_SOURCE, SERVER_TEXT, SERVER_CONFIDENCE, SERVER_READ_MS FROM INVOICE_UPLOADS '
+        $sql = 'SELECT UPLOAD_ID, SERVER_SOURCE, SERVER_TEXT, SERVER_CONFIDENCE, SERVER_READ_MS FROM INVOICE_UPLOADS '
             . 'WHERE FILE_SHA256 = :sha256 AND UPLOAD_ID <> :id AND PARENT_UPLOAD_ID IS NULL AND SERVER_READ_AT IS NOT NULL AND SERVER_ERROR IS NULL '
-            . 'AND SERVER_TEXT IS NOT NULL ORDER BY SERVER_READ_AT DESC, UPLOAD_ID DESC FETCH FIRST 1 ROWS ONLY',
-            ['sha256' => $sha256, 'id' => $id]
+            . 'AND SERVER_TEXT IS NOT NULL AND STATUS <> :discarded';
+        $params = ['sha256' => $sha256, 'id' => $id, 'discarded' => 'DISCARDED'];
+        if (!self::isAdmin($user) && !intelliFlowCan($user, 'invoices', 'read')) {
+            $sql .= ' AND UPLOADED_BY = :user_id';
+            $params['user_id'] = (int) $user['id'];
+        }
+        $earlier = $this->db->selectOne(
+            $sql . ' ORDER BY SERVER_READ_AT DESC, UPLOAD_ID DESC FETCH FIRST 1 ROWS ONLY',
+            $params
         );
         if ($earlier === null) {
             return false;
@@ -634,7 +640,7 @@ SQL, [
         try {
             $current = $this->db->selectOne('SELECT UPLOAD_ID, UPLOADED_BY, STATUS, EXTRACTION_JSON, OCR_CONFIDENCE, TEXT_SOURCE, ERROR_MESSAGE '
                 . 'FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id FOR UPDATE', ['id' => $id]);
-            $this->requireVisible($current, $user);
+            $this->requireUploader($current, $user);
             if (!in_array($current['STATUS'], ['UPLOADED', 'EXTRACTED'], true)) {
                 throw new IngestionValidationException('This upload changed while it was being read and can no longer change.');
             }
@@ -723,7 +729,8 @@ SQL, [
      */
     public function split(int $id, array $user, array $input = []): array
     {
-        $this->requirePermission($user, 'create');
+        $this->requirePermission($user, 'read');
+        $this->requirePermission($user, 'update');
         $this->db->beginTransaction();
         try {
             $row = $this->db->selectOne(
@@ -732,7 +739,7 @@ SQL, [
                 . 'FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id FOR UPDATE',
                 ['id' => $id]
             );
-            $this->requireVisible($row, $user);
+            $this->requireVisible($row);
             if ($row['MIME_TYPE'] !== 'application/pdf' || $row['PARENT_UPLOAD_ID'] !== null) {
                 throw new IngestionValidationException('Only an original PDF can be split into bills.');
             }
@@ -847,7 +854,7 @@ SQL, [
         $row = $this->db->selectOne('SELECT u.UPLOAD_ID, u.UPLOADED_BY, COALESCE(u.STORED_FILENAME, p.STORED_FILENAME) AS STORED_FILENAME, u.MIME_TYPE, '
             . 'COALESCE(p.ORIGINAL_FILENAME, u.ORIGINAL_FILENAME) AS ORIGINAL_FILENAME '
             . 'FROM INVOICE_UPLOADS u LEFT JOIN INVOICE_UPLOADS p ON p.UPLOAD_ID = u.PARENT_UPLOAD_ID WHERE u.UPLOAD_ID = :id', ['id' => $id]);
-        $this->requireVisible($row, $user);
+        $this->requireVisible($row);
         $path = $this->storagePath($row['STORED_FILENAME']);
         if (!is_file($path)) {
             throw new IngestionNotFoundException('The stored document is missing.');
@@ -881,8 +888,8 @@ SQL, [
     {
         $sql = 'SELECT UPLOAD_ID FROM INVOICE_UPLOADS WHERE FILE_SHA256 = :sha256 AND STATUS <> :discarded AND PARENT_UPLOAD_ID IS NULL';
         $binds = ['sha256' => $sha256, 'discarded' => 'DISCARDED'];
-        if (!self::isAdmin($user)) {
-            // Do not reveal other people's uploads to non-admins.
+        if (!self::isAdmin($user) && !intelliFlowCan($user, 'invoices', 'read')) {
+            // Without workspace read access, duplicate IDs are limited to the caller's own records.
             $sql .= ' AND UPLOADED_BY = :user_id';
             $binds['user_id'] = (int) $user['id'];
         }
@@ -896,7 +903,7 @@ SQL, [
         return $json === null || $json === '' ? null : json_decode((string) $json, true, 64, JSON_THROW_ON_ERROR);
     }
 
-    private function mapRow(array $row, bool $isAdmin = false): array
+    private function mapRow(array $row, bool $canSeeAllUploads = false): array
     {
         $browserExtraction = self::decodeJson($row['EXTRACTION_JSON']);
         $serverExtraction = self::decodeJson($row['SERVER_EXTRACTION_JSON']);
@@ -922,8 +929,8 @@ SQL, [
                 'used' => $useServer,
                 // Copied from an earlier upload of the identical file instead of reading it again.
                 'reused' => $row['SERVER_REUSED_FROM'] !== null,
-                // Upload IDs of other people are not revealed to non-admins.
-                'reused_from' => $isAdmin && $row['SERVER_REUSED_FROM'] !== null ? (int) $row['SERVER_REUSED_FROM'] : null,
+                // Reuse source IDs are shown only to users who can see the shared workspace.
+                'reused_from' => $canSeeAllUploads && $row['SERVER_REUSED_FROM'] !== null ? (int) $row['SERVER_REUSED_FROM'] : null,
             ],
             'extraction' => $useServer ? $serverExtraction : $browserExtraction,
             'error' => $row['ERROR_MESSAGE'],
@@ -967,8 +974,16 @@ SQL, [
         }
     }
 
-    /** Missing and not-yours look the same, so IDs of other people's uploads are not revealed. */
-    private function requireVisible(?array $row, array $user): void
+    /** A readable upload is shared across the single-company Ingestion workspace. */
+    private function requireVisible(?array $row): void
+    {
+        if ($row === null) {
+            throw new IngestionNotFoundException('Upload not found.');
+        }
+    }
+
+    /** OCR and reading updates are limited to the uploader's authorized upload workflow. */
+    private function requireUploader(?array $row, array $user): void
     {
         if ($row === null || (!self::isAdmin($user) && (int) $row['UPLOADED_BY'] !== (int) $user['id'])) {
             throw new IngestionNotFoundException('Upload not found.');

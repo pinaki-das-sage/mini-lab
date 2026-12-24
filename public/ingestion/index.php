@@ -32,7 +32,12 @@ $batchMaxBytes = 26214400; // 25 MB per batch of files.
 intelliFlowRender('ingestion.tpl', [
     'title' => 'Ingestion',
     'user' => $user,
+    'can_view' => intelliFlowCan($user, 'invoices', 'read'),
     'can_upload' => intelliFlowCan($user, 'invoices', 'create'),
+    'can_edit' => intelliFlowCan($user, 'invoices', 'update'),
+    'can_submit' => intelliFlowCan($user, 'invoices', 'create'),
+    'user_id' => (int) $user['id'],
+    'is_admin' => ($user['role'] ?? '') === 'admin',
     'max_bytes' => intelliFlowUploadMaxBytes(),
     'max_size_label' => InvoiceUploadService::formatBytes(intelliFlowUploadMaxBytes()),
     'batch_max_files' => 20,

@@ -1,9 +1,109 @@
-upload:
+parameters:
+  uploadId:
+    name: uploadId
+    in: path
+    required: true
+    schema: {type: integer, minimum: 1, maximum: 999999999999}
+    example: 12
+  invoiceId:
+    name: invoice_id
+    in: path
+    required: true
+    schema: {type: integer, minimum: 1, maximum: 999999999999}
+    example: 501
+  workspaceInvoiceId:
+    name: invoiceId
+    in: path
+    required: true
+    schema: {type: integer, minimum: 1, maximum: 999999999999}
+    example: 501
+responses:
+  Unauthorized:
+    $ref: '../common/errors.yaml#/Unauthorized'
+  Forbidden:
+    $ref: '../common/errors.yaml#/Forbidden'
+  ForbiddenOrCsrf:
+    $ref: '../common/errors.yaml#/ForbiddenOrCsrf'
+  NotFound:
+    $ref: '../common/errors.yaml#/NotFound'
+  InvalidRequest:
+    $ref: '../common/errors.yaml#/InvalidRequest'
+  ServerError:
+    $ref: '../common/errors.yaml#/ServerError'
+  MethodNotAllowed:
+    description: The requested method is not supported for this path.
+    content:
+      application/json:
+        schema: {$ref: '../common/errors.yaml#/Error'}
+        example: {error: "Method not allowed."}
+  Conflict:
+    description: The invoice is no longer eligible for the requested submission.
+    content:
+      application/json:
+        schema: {$ref: '../common/errors.yaml#/Error'}
+        example: {error: "This invoice is no longer eligible for submission."}
+  ReviewInvalid:
+    description: Draft fields are malformed or the invoice is incomplete or inconsistent.
+    content:
+      application/json:
+        schema: {$ref: './openapi.yaml#/components/schemas/ReviewValidationError'}
+        example:
+          error: "The invoice cannot be confirmed yet."
+          problems: [{field: 'lines[1].gl_account_id', message: "Line 1 needs an active GL account."}]
+  ServerReadUnavailable:
+    description: Server-side reading is not configured.
+    content:
+      application/json:
+        schema: {$ref: './openapi.yaml#/components/schemas/ServerReadUnavailable'}
+    headers:
+      Retry-After:
+        schema: {type: string}
+        description: Present when the reader is busy.
+  ServerReadBusy:
+    description: Another server reading is in progress; retry after the indicated delay.
+    content:
+      application/json:
+        schema: {$ref: './openapi.yaml#/components/schemas/ServerReadBusy'}
+    headers:
+      Retry-After:
+        schema: {type: string, example: '5'}
+        description: Retry delay in seconds.
+uploads:
+  servers:
+    - url: /ingestion/index.php/api
+  get:
+    tags: [Uploads]
+    operationId: listInvoiceUploads
+    summary: List recent uploads
+    description: Returns at most the latest 50 upload records in the shared workspace. Requires invoices:read; Admin retains the existing permission bypass.
+    x-required-permission: invoices.read
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: Recent shared-workspace uploads.
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/UploadList'}
+            example:
+              uploads:
+                - {id: 12, original_filename: northwind-1042.pdf, mime_type: application/pdf, size_bytes: 48211, sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, status: EXTRACTED, text_source: pdf_text, ocr_confidence: null, read_ms: 86, reading_choice: browser, server_reading: null, extraction: null, error: null, invoice_id: null, uploaded_by: 3, created_at: '2026-12-24 09:10:00', parent_upload_id: null, page_from: null, page_to: null}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/Forbidden'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '500': {$ref: '#/responses/ServerError'}
   post:
-    tags: [Ingestion]
+    tags: [Uploads]
     operationId: uploadInvoice
-    summary: Upload an invoice source file
-    x-status: planned
+    summary: Upload one invoice source file
+    description: |
+      Uploads exactly one PDF, PNG, JPEG, DOCX, or TXT file in multipart field `file`.
+      Browser-readable files are returned for the authorized automatic OCR/extraction
+      workflow, which continues with POST /uploads/{uploadId}/text. TXT and DOCX are
+      read server-side during upload. The UI's bulk upload sends one request per file,
+      sequentially (up to 20 files and 25 MiB total); this API has no batch request.
+      The configured per-file maximum is INTELLIFLOW_UPLOAD_MAX_BYTES (default 10 MiB),
+      limited further by PHP's upload settings.
     x-required-permission: invoices.create
     security:
       - sessionCookie: []
@@ -17,39 +117,517 @@ upload:
             required: [file]
             properties:
               file:
-                description: PDF, JPEG, or PNG source file.
                 type: string
                 format: binary
+                description: One supported source file; its actual content type is checked by the server.
           encoding:
             file:
-              contentType: 'application/pdf, image/jpeg, image/png'
+              contentType: application/pdf, image/png, image/jpeg, application/vnd.openxmlformats-officedocument.wordprocessingml.document, text/plain
     responses:
       '201':
-        description: Source staged for extraction and review.
+        description: Upload stored. Plain text and DOCX files can already be EXTRACTED.
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/UploadCreated'}
+            example:
+              upload: {id: 12, original_filename: northwind-1042.pdf, mime_type: application/pdf, size_bytes: 48211, sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, status: UPLOADED, text_source: null, ocr_confidence: null, read_ms: null, reading_choice: browser, server_reading: null, extraction: null, error: null, invoice_id: null, uploaded_by: 3, created_at: '2026-12-24 09:10:00', parent_upload_id: null, page_from: null, page_to: null}
+              duplicate_of: null
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/ForbiddenOrCsrf'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '413':
+        description: PHP rejected the request because it exceeded its configured POST/upload limit.
+        content:
+          application/json:
+            schema: {$ref: '../common/errors.yaml#/Error'}
+      '422': {$ref: '#/responses/InvalidRequest'}
+      '500': {$ref: '#/responses/ServerError'}
+uploadDetail:
+  servers:
+    - url: /ingestion/index.php/api
+  parameters:
+    - {$ref: '#/parameters/uploadId'}
+  get:
+    tags: [Uploads]
+    operationId: getInvoiceUpload
+    summary: Get upload details and extraction JSON
+    description: Returns the upload, selected extraction JSON, raw text, browser/server reading details, and any split proposal. Requires invoices:read and shared-workspace visibility.
+    x-required-permission: invoices.read
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: Detailed upload and extraction data.
         content:
           application/json:
             schema:
               type: object
-              required: [uploadId]
+              required: [upload]
               properties:
-                uploadId: {type: string}
-      '401':
-        $ref: '../common/errors.yaml#/Unauthorized'
-      '403':
-        $ref: '../common/errors.yaml#/ForbiddenOrCsrf'
-      '422':
-        $ref: '../common/errors.yaml#/InvalidRequest'
-      '500':
-        $ref: '../common/errors.yaml#/ServerError'
-      '413':
-        description: Upload exceeds the configured size limit.
+                upload: {$ref: './openapi.yaml#/components/schemas/Upload'}
+            example:
+              upload:
+                id: 12
+                original_filename: northwind-1042.pdf
+                mime_type: application/pdf
+                size_bytes: 48211
+                sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+                status: EXTRACTED
+                text_source: pdf_text
+                ocr_confidence: null
+                read_ms: 86
+                reading_choice: browser
+                server_reading: null
+                extraction: {contract_version: '1', extractor: rules-v1, vendor: {name: "Northwind Office Supply", tax_id: TAX-1042, location: "20 Market Street"}, invoice_number: NW-1042, invoice_date: '2026-12-01', due_date: '2026-12-31', currency: USD, subtotal: "100.00", tax: "8.00", total: "108.00", lines: [], confidence: 92.5, issues: []}
+                error: null
+                invoice_id: null
+                uploaded_by: 3
+                created_at: '2026-12-24 09:10:00'
+                parent_upload_id: null
+                page_from: null
+                page_to: null
+                browser_text: "Northwind Office Supply\nInvoice NW-1042"
+                server_text: null
+                raw_text: "Northwind Office Supply\nInvoice NW-1042"
+                browser_extraction: null
+                server_extraction: null
+                unclear_reasons: []
+                needs_server_read: false
+                bill_split: null
+                split_into: []
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/Forbidden'}
+      '404': {$ref: '#/responses/NotFound'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '500': {$ref: '#/responses/ServerError'}
+uploadDocument:
+  servers:
+    - url: /ingestion/index.php/api
+  parameters:
+    - {$ref: '#/parameters/uploadId'}
+  get:
+    tags: [Uploads]
+    operationId: getOriginalUploadDocument
+    summary: Retrieve the original uploaded document
+    description: Returns the original file inline, including the original PDF for a split bill. Requires invoices:read and shared-workspace visibility.
+    x-required-permission: invoices.read
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: Original document bytes.
+        content:
+          application/pdf: {schema: {type: string, format: binary}}
+          image/png: {schema: {type: string, format: binary}}
+          image/jpeg: {schema: {type: string, format: binary}}
+          text/plain: {schema: {type: string}}
+          application/vnd.openxmlformats-officedocument.wordprocessingml.document: {schema: {type: string, format: binary}}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/Forbidden'}
+      '404': {$ref: '#/responses/NotFound'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '500': {$ref: '#/responses/ServerError'}
+uploadReview:
+  servers:
+    - url: /ingestion/index.php/api
+  parameters:
+    - {$ref: '#/parameters/uploadId'}
+  get:
+    tags: [Review]
+    operationId: getInvoiceReview
+    summary: Get the review draft
+    description: Returns the saved draft or a draft initialized from extraction. Requires invoices:read.
+    x-required-permission: invoices.read
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: Review state, including field problems and available actions.
         content:
           application/json:
-            schema:
-              $ref: '../common/errors.yaml#/Error'
-      '415':
-        description: The supplied file type is unsupported.
+            schema: {$ref: './openapi.yaml#/components/schemas/Review'}
+            example:
+              upload: {id: 12, original_filename: northwind-1042.pdf, mime_type: application/pdf, size_bytes: 48211, sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, status: EXTRACTED, text_source: pdf_text, ocr_confidence: null, read_ms: 86, reading_choice: browser, server_reading: null, extraction: null, error: null, invoice_id: null, uploaded_by: 3, created_at: '2026-12-24 09:10:00', parent_upload_id: null, page_from: null, page_to: null}
+              review: {vendor_id: 1001, vendor_name: "Northwind Office Supply", location: "20 Market Street", invoice_number: NW-1042, invoice_date: '2026-12-01', due_date: '2026-12-31', currency: USD, base_currency: USD, conversion: {from_currency: USD, to_currency: USD, exchange_rate: '1', converted_total: "108.00", status: available}, subtotal: "100.00", tax: "8.00", total: "108.00", lines: [{description: "Office chairs", quantity: "2.0000", unit_price: "50.0000", amount: "100.00", gl_account_id: 2001, project_code: null}]}
+              source: saved
+              saved_at: '2026-12-24 09:15:00'
+              vendor_suggestion: {id: 1001, name: "Northwind Office Supply", matched_by: name}
+              problems: []
+              can_confirm: true
+              invoice_id: null
+              invoice_status: null
+              invoice_status_label: null
+              can_submit: false
+              can_resubmit: false
+              can_revise: false
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/Forbidden'}
+      '404': {$ref: '#/responses/NotFound'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '500': {$ref: '#/responses/ServerError'}
+  put:
+    tags: [Review]
+    operationId: saveInvoiceReview
+    summary: Save the review draft
+    description: Saves an incomplete or complete draft without confirming the invoice. Requires invoices:read and invoices:update. Both PUT and POST are accepted.
+    x-required-permission: [invoices.read, invoices.update]
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: './openapi.yaml#/components/schemas/Draft'}
+          example:
+            vendor_id: 1001
+            vendor_name: "Northwind Office Supply"
+            location: "20 Market Street"
+            invoice_number: NW-1042
+            invoice_date: '2026-12-01'
+            due_date: '2026-12-31'
+            currency: USD
+            base_currency: USD
+            subtotal: "100.00"
+            tax: "8.00"
+            total: "108.00"
+            lines: [{description: "Office chairs", quantity: "2.0000", unit_price: "50.0000", amount: "100.00", gl_account_id: 2001, project_code: null}]
+    responses:
+      '200':
+        description: Saved review draft.
         content:
           application/json:
-            schema:
-              $ref: '../common/errors.yaml#/Error'
+            schema: {$ref: './openapi.yaml#/components/schemas/Review'}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/ForbiddenOrCsrf'}
+      '404': {$ref: '#/responses/NotFound'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '422': {$ref: '#/responses/ReviewInvalid'}
+      '500': {$ref: '#/responses/ServerError'}
+  post:
+    tags: [Review]
+    operationId: saveInvoiceReviewPost
+    summary: Save the review draft (POST compatibility method)
+    description: Same behavior and request as PUT /uploads/{uploadId}/review; both methods are implemented.
+    x-required-permission: [invoices.read, invoices.update]
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: './openapi.yaml#/components/schemas/Draft'}
+          example: {currency: USD, base_currency: USD, subtotal: "100.00", tax: "8.00", total: "108.00", lines: []}
+    responses:
+      '200':
+        description: Saved review draft.
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/Review'}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/ForbiddenOrCsrf'}
+      '404': {$ref: '#/responses/NotFound'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '422': {$ref: '#/responses/ReviewInvalid'}
+      '500': {$ref: '#/responses/ServerError'}
+confirmUpload:
+  servers:
+    - url: /ingestion/index.php/api
+  parameters:
+    - {$ref: '#/parameters/uploadId'}
+  post:
+    tags: [Review]
+    operationId: confirmInvoiceUpload
+    summary: Confirm a reviewed invoice
+    description: Creates the invoice and its line items and marks the upload CONFIRMED. Requires invoices:read and invoices:update; the upload must be UPLOADED or EXTRACTED and the draft complete.
+    x-required-permission: [invoices.read, invoices.update]
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: './openapi.yaml#/components/schemas/Draft'}
+          example: {vendor_id: 1001, invoice_number: NW-1042, invoice_date: '2026-12-01', due_date: '2026-12-31', currency: USD, subtotal: "100.00", tax: "8.00", total: "108.00", lines: [{description: "Office chairs", quantity: "2.0000", unit_price: "50.0000", amount: "100.00", gl_account_id: 2001, project_code: null}]}
+    responses:
+      '201':
+        description: Invoice confirmed; submission for approval is a separate operation.
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/ConfirmResult'}
+            example: {invoice_id: 501, upload: {id: 12, status: CONFIRMED, invoice_id: 501}}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/ForbiddenOrCsrf'}
+      '404': {$ref: '#/responses/NotFound'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '422': {$ref: '#/responses/ReviewInvalid'}
+      '500': {$ref: '#/responses/ServerError'}
+reviseInvoice:
+  servers:
+    - url: /ingestion/index.php/api
+  parameters:
+    - {$ref: '#/parameters/uploadId'}
+  post:
+    tags: [Review]
+    operationId: reviseConfirmedInvoice
+    summary: Revise an eligible confirmed invoice
+    description: Saves edits to a confirmed invoice while its linked status is EXTRACTED or REJECTED. Requires invoices:read and invoices:update. Other statuses remain protected by the workflow rules. Both POST and PUT are accepted.
+    x-required-permission: [invoices.read, invoices.update]
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: './openapi.yaml#/components/schemas/Draft'}
+          example: {vendor_id: 1001, invoice_number: NW-1042, invoice_date: '2026-12-01', due_date: '2026-12-31', currency: USD, subtotal: "100.00", tax: "8.00", total: "108.00", lines: [{description: "Office chairs", quantity: "2.0000", unit_price: "50.0000", amount: "100.00", gl_account_id: 2001, project_code: null}]}
+    responses:
+      '200':
+        description: Revised review state.
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/Review'}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/ForbiddenOrCsrf'}
+      '404': {$ref: '#/responses/NotFound'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '422': {$ref: '#/responses/ReviewInvalid'}
+      '500': {$ref: '#/responses/ServerError'}
+  put:
+    tags: [Review]
+    operationId: reviseConfirmedInvoicePut
+    summary: Revise an eligible confirmed invoice (PUT compatibility method)
+    description: Same behavior and request as POST /uploads/{uploadId}/invoice; both methods are implemented.
+    x-required-permission: [invoices.read, invoices.update]
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: './openapi.yaml#/components/schemas/Draft'}
+    responses:
+      '200':
+        description: Revised review state.
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/Review'}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/ForbiddenOrCsrf'}
+      '404': {$ref: '#/responses/NotFound'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '422': {$ref: '#/responses/ReviewInvalid'}
+      '500': {$ref: '#/responses/ServerError'}
+splitUpload:
+  servers:
+    - url: /ingestion/index.php/api
+  parameters:
+    - {$ref: '#/parameters/uploadId'}
+  post:
+    tags: [Review]
+    operationId: splitInvoiceUpload
+    summary: Split a multi-bill PDF upload
+    description: Requires invoices:read and invoices:update. The original must be a readable PDF in UPLOADED or EXTRACTED status with at least two pages of text. Omit the body or send an empty object to use the server proposal.
+    x-required-permission: [invoices.read, invoices.update]
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              bills:
+                type: array
+                minItems: 2
+                maxItems: 50
+                items:
+                  type: object
+                  required: [page_from, page_to]
+                  properties:
+                    page_from: {type: integer, minimum: 1}
+                    page_to: {type: integer, minimum: 1}
+          example:
+            bills: [{page_from: 1, page_to: 2}, {page_from: 3, page_to: 4}]
+    responses:
+      '201':
+        description: Original upload marked SPLIT and child uploads returned in page order.
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/SplitResult'}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/ForbiddenOrCsrf'}
+      '404': {$ref: '#/responses/NotFound'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '422': {$ref: '#/responses/InvalidRequest'}
+      '500': {$ref: '#/responses/ServerError'}
+invoiceSubmission:
+  servers:
+    - url: /ingestion/index.php/api
+  parameters:
+    - {$ref: '#/parameters/invoiceId'}
+  post:
+    tags: [Submission]
+    operationId: submitIngestionInvoiceForApproval
+    summary: Submit an invoice for approval
+    description: Requires invoices:read and invoices:create. The invoice must be linked to a CONFIRMED upload and have status EXTRACTED. The UI bulk action calls this endpoint sequentially, at most five invoices per batch; there is no batch submission endpoint.
+    x-required-permission: [invoices.read, invoices.create]
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    responses:
+      '200':
+        description: Invoice submitted to the existing approvals workflow.
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/SubmissionResult'}
+            example: {invoice_id: 501, upload_id: 12, status: PENDING_APPROVAL, status_label: Submitted}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/ForbiddenOrCsrf'}
+      '404': {$ref: '#/responses/NotFound'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '409': {$ref: '#/responses/Conflict'}
+      '500': {$ref: '#/responses/ServerError'}
+invoiceResubmission:
+  servers:
+    - url: /ingestion/index.php/api
+  parameters:
+    - {$ref: '#/parameters/invoiceId'}
+  post:
+    tags: [Submission]
+    operationId: resubmitInvoiceForApproval
+    summary: Resubmit an eligible rejected invoice
+    description: Implemented resubmission path. Requires invoices:read and invoices:create; the linked upload must be CONFIRMED and the invoice REJECTED. This submits to the existing approvals workflow without editing invoice fields.
+    x-required-permission: [invoices.read, invoices.create]
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    responses:
+      '200':
+        description: Invoice resubmitted to the existing approvals workflow.
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/SubmissionResult'}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/ForbiddenOrCsrf'}
+      '404': {$ref: '#/responses/NotFound'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '409': {$ref: '#/responses/Conflict'}
+      '500': {$ref: '#/responses/ServerError'}
+lookups:
+  servers:
+    - url: /ingestion/index.php/api
+  get:
+    tags: [Review]
+    operationId: getInvoiceReviewLookups
+    summary: Get active vendors and GL accounts
+    description: Requires invoices:read. Returns at most 1,000 active vendors and 1,000 active GL accounts.
+    x-required-permission: invoices.read
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: Review form lookup values.
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/Lookups'}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/Forbidden'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '500': {$ref: '#/responses/ServerError'}
+summary:
+  servers:
+    - url: /ingestion/index.php/api
+  get:
+    tags: [Workspace]
+    operationId: getIngestionSummary
+    summary: Get shared workspace counters
+    description: Requires invoices:read. Counters cover the shared workspace, excluding discarded uploads from total.
+    x-required-permission: invoices.read
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: Shared workspace summary counters.
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/Summary'}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/Forbidden'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '500': {$ref: '#/responses/ServerError'}
+workspace:
+  servers:
+    - url: /ingestion/index.php/api
+  get:
+    tags: [Workspace]
+    operationId: listIngestionWorkspace
+    summary: List and filter the shared workspace
+    description: Requires invoices:read. Lists eligible uploads in the shared workspace with server-computed action flags and pagination.
+    x-required-permission: invoices.read
+    security:
+      - sessionCookie: []
+    parameters:
+      - name: search
+        in: query
+        required: false
+        schema: {type: string, maxLength: 200}
+        example: NW-1042
+      - name: status
+        in: query
+        required: false
+        schema: {type: string, enum: [UPLOADED, EXTRACTED, CONFIRMED, SUBMITTED, APPROVED, REJECTED, EXPORTED]}
+      - name: uploaded_date
+        in: query
+        required: false
+        schema: {type: string, format: date}
+        example: '2026-12-24'
+      - name: page
+        in: query
+        required: false
+        schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}
+      - name: page_size
+        in: query
+        required: false
+        schema: {type: integer, enum: [10, 25, 50], default: 10}
+    responses:
+      '200':
+        description: Filtered page of shared-workspace rows.
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/Workspace'}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/Forbidden'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '422': {$ref: '#/responses/InvalidRequest'}
+      '500': {$ref: '#/responses/ServerError'}
+workspaceInvoice:
+  servers:
+    - url: /ingestion/index.php/api
+  parameters:
+    - {$ref: '#/parameters/workspaceInvoiceId'}
+  get:
+    tags: [Workspace]
+    operationId: getWorkspaceInvoice
+    summary: Get an invoice record without an upload row
+    description: Requires invoices:read. Non-admin users can retrieve only invoices they created or that link to one of their uploads; Admin retains full access.
+    x-required-permission: invoices.read
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: Invoice header and line items.
+        content:
+          application/json:
+            schema: {$ref: './openapi.yaml#/components/schemas/InvoiceRecordResult'}
+      '401': {$ref: '#/responses/Unauthorized'}
+      '403': {$ref: '#/responses/Forbidden'}
+      '404': {$ref: '#/responses/NotFound'}
+      '405': {$ref: '#/responses/MethodNotAllowed'}
+      '500': {$ref: '#/responses/ServerError'}

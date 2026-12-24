@@ -34,6 +34,29 @@ function intelliFlowUrl(string $path): string
     return intelliFlowBasePath() . '/' . ltrim($path, '/');
 }
 
+function intelliFlowSwaggerReturnUrl($candidate): ?string
+{
+    if (!is_string($candidate)) {
+        return null;
+    }
+
+    $target = intelliFlowUrl('/swagger.html');
+    if ($candidate === $target) {
+        return $target;
+    }
+
+    $prefix = $target . '?spec=';
+    if (!str_starts_with($candidate, $prefix)) {
+        return null;
+    }
+    $spec = substr($candidate, strlen($prefix));
+    if (!in_array($spec, ['complete', 'master-data', 'ingestion', 'approvals', 'export'], true)) {
+        return null;
+    }
+
+    return $prefix . $spec;
+}
+
 function intelliFlowStartSession(): void
 {
     if (session_status() === PHP_SESSION_ACTIVE) { return; }

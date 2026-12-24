@@ -13,7 +13,12 @@ PDFs holding several bills, and lets a reviewer correct the values and confirm t
   data-max-bytes="{$max_bytes|escape}"
   data-batch-max-files="{$batch_max_files|escape}"
   data-batch-max-bytes="{$batch_max_bytes|escape}"
+  data-can-view="{if $can_view}1{else}0{/if}"
   data-can-upload="{if $can_upload}1{else}0{/if}"
+  data-can-edit="{if $can_edit}1{else}0{/if}"
+  data-can-submit="{if $can_submit}1{else}0{/if}"
+  data-user-id="{$user_id|escape}"
+  data-is-admin="{if $is_admin}1{else}0{/if}"
   data-server-read="{if $server_read_available}1{else}0{/if}"
   data-pdfjs="{$base_path|escape}/assets/vendor/pdfjs/pdf.min.js"
   data-pdfjs-worker="{$base_path|escape}/assets/vendor/pdfjs/pdf.worker.min.js"
@@ -131,7 +136,7 @@ PDFs holding several bills, and lets a reviewer correct the values and confirm t
     </form>
   </dialog>
   {else}
-  <p class="hint upload-permission-note">You can view invoices, but uploading and editing require the invoices create permission.</p>
+  <p class="hint upload-permission-note">You can view invoices. Uploading and submission require invoices create; editing and confirming require invoices update.</p>
   {/if}
 
   <section id="invoice-detail-screen" class="invoice-detail-screen" hidden>
@@ -212,13 +217,25 @@ PDFs holding several bills, and lets a reviewer correct the values and confirm t
         <label><span class="label-text">Bill number <span class="required">Required</span></span><input name="invoice_number" data-field="invoice_number" maxlength="100"><span class="hint">Intacct: billNumber</span></label>
         <label><span class="label-text">Bill date <span class="required">Required</span></span><input name="invoice_date" data-field="invoice_date" type="date"><span class="hint">Intacct: createdDate</span></label>
         <label><span class="label-text">Due date <span class="required">Required</span></span><input name="due_date" data-field="due_date" type="date"><span class="hint">Intacct: dueDate</span></label>
-        <label><span class="label-text">Currency <span class="required">Required</span></span><input name="currency" data-field="currency" maxlength="3" list="currency-list" autocomplete="off"><span class="hint">Intacct: currency.txnCurrency</span></label>
+        <label><span class="label-text">Transaction Currency <span class="required">Required</span></span><input name="currency" data-field="currency" maxlength="3" list="currency-list" autocomplete="off"><span class="hint">Intacct: currency.txnCurrency</span></label>
         <label><span class="label-text">Subtotal <span class="required">Required</span></span><input name="subtotal" data-field="subtotal" inputmode="decimal"></label>
         <label><span class="label-text">Tax <span class="required">Required</span></span><input name="tax" data-field="tax" inputmode="decimal"></label>
         <label><span class="label-text">Total <span class="required">Required</span></span><input name="total" data-field="total" inputmode="decimal"><span class="hint">Must equal subtotal plus tax</span></label>
       </div>
       <datalist id="currency-list"><option value="INR"><option value="USD"><option value="EUR"><option value="GBP"><option value="AUD"><option value="CAD"><option value="SGD"></datalist>
       <h3>Lines <span class="hint" id="review-line-sum"></span></h3>
+      <div class="notice review-currency-conversion" aria-live="polite">
+        <label><span class="label-text">Base Currency</span>
+          <select name="base_currency" data-field="base_currency">
+            <option value="">Choose a base currency…</option>
+            <option value="USD">USD</option><option value="EUR">EUR</option><option value="GBP">GBP</option>
+            <option value="INR">INR</option><option value="CAD">CAD</option>
+          </select>
+        </label>
+        <p>Conversion direction: <span id="review-conversion-direction">— → —</span></p>
+        <p>Exchange rate: <span id="review-exchange-rate">—</span></p>
+        <p>Converted total: <span id="review-converted-total">—</span></p>
+      </div>
       <div class="table-wrap"><table class="review-lines"><thead><tr><th>#</th><th>Description <span class="hint">lines[].memo</span></th><th>Qty</th><th>Unit price</th><th>Amount <span class="hint">lines[].txnAmount</span></th><th>GL account <span class="hint">lines[].glAccount.id</span></th><th>Project <span class="hint">optional</span></th><th></th></tr></thead><tbody id="review-lines"></tbody></table></div>
       <div class="form-actions review-actions">
         <button id="review-add-line" class="button button--secondary button--small" type="button">Add line</button>

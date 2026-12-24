@@ -129,9 +129,10 @@ $db->execute("INSERT INTO GL_ACCOUNTS (GL_ACCOUNT_ID, ACCOUNT_NUMBER, ACCOUNT_NA
     (2002, '6200', 'Marketing and advertising', 'EXPENSE', 'Y'),
     (2003, '6900', 'Retired account', 'EXPENSE', 'N')");
 
-$uploader = ['id' => 7, 'username' => 'uploader', 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['create' => true, 'read' => true]]];
-$other = ['id' => 9, 'username' => 'other', 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['create' => true, 'read' => true]]];
+$uploader = ['id' => 7, 'username' => 'uploader', 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['create' => true, 'read' => true, 'update' => true]]];
+$other = ['id' => 9, 'username' => 'other', 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['read' => true, 'update' => true]]];
 $readOnly = ['id' => 8, 'username' => 'reader', 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['read' => true]]];
+$readCreate = ['id' => 10, 'username' => 'readcreate', 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['create' => true, 'read' => true]]];
 $admin = ['id' => 1, 'username' => 'admin', 'role' => 'admin', 'active' => true, 'permissions' => []];
 $uploads = new InvoiceUploadService($db, $work . '/uploads', 1048576, new RuleBasedInvoiceExtractor('DMY'));
 $review = new InvoiceReviewService($db, $uploads);
@@ -154,7 +155,7 @@ check(failure(fn () => $review->lookups(['id' => 5, 'role' => 'non-admin', 'perm
 $upload = $newText('blue-river.txt', $gst);
 $initialSummary = $uploads->summary($uploader);
 check($initialSummary === ['total_invoices' => 1, 'needs_review' => 1, 'submitted' => 0], 'An extracted upload counts once in Total and Needs Review.');
-check($uploads->summary($other) === ['total_invoices' => 0, 'needs_review' => 0, 'submitted' => 0], 'Non-admin summary counts are limited to that user’s uploads.');
+check($uploads->summary($other) === $initialSummary, 'Read-authorized users see shared workspace summary counts.');
 $first = $review->get($upload['id'], $uploader);
 $draft = $first['review'];
 check($first['source'] === 'extraction' && $first['saved_at'] === null, 'Without a saved draft, the review starts from the extraction.');
@@ -163,6 +164,7 @@ check($draft['vendor_id'] === 1001 && $draft['vendor_name'] === 'Blue River Hard
 check($draft['location'] === '12 River Road, Springfield, IL 62704', 'The extracted vendor location starts the review draft.');
 check($draft['invoice_number'] === 'BRH-1' && $draft['invoice_date'] === '2026-11-14' && $draft['due_date'] === '2026-12-14', 'Header values come from the extraction.');
 check($draft['currency'] === 'INR' && $draft['subtotal'] === '100.00' && $draft['tax'] === '18.00' && $draft['total'] === '118.00', 'Amounts come from the extraction as text.');
+check($draft['base_currency'] === null && $draft['conversion']['status'] === 'unselected', 'Base currency starts unselected without assuming a company currency.');
 check(count($draft['lines']) === 1 && $draft['lines'][0]['amount'] === '100.00' && $draft['lines'][0]['gl_account_id'] === null, 'Lines come from the extraction, without GL coding.');
 check(hasProblem($first['problems'], 'lines[1].gl_account_id') && $first['can_confirm'] === false, 'A line without a GL account blocks confirmation.');
 
@@ -185,17 +187,31 @@ $draft['lines'][0]['gl_account_id'] = 2001;
 $draft['lines'][0]['project_code'] = 'PRJ-104';
 $draft['location'] = 'Corrected location, Suite 2, Portland, OR 97201';
 $draft['due_date'] = '';
+$draft['base_currency'] = 'INR';
 $saved = $review->save($upload['id'], $uploader, $draft);
 check($saved['source'] === 'saved' && $saved['saved_at'] !== null && $saved['review']['due_date'] === null, 'A draft is saved even when incomplete (empty text becomes null).');
 check($saved['review']['lines'][0]['project_code'] === 'PRJ-104' && hasProblem($saved['problems'], 'due_date') && !$saved['can_confirm'], 'The saved draft is returned with what still blocks confirmation.');
-check($review->get($upload['id'], $uploader)['review'] === $saved['review'], 'The saved draft is what the review shows next time.');
+check($saved['review']['currency'] === 'INR' && $saved['review']['subtotal'] === '100.00' && $saved['review']['total'] === '118.00', 'Base-currency selection leaves transaction currency and invoice amounts unchanged.');
+check($saved['review']['conversion']['exchange_rate'] === '1' && $saved['review']['conversion']['converted_total'] === '118.00', 'Matching currencies produce a 1:1 rate and unchanged converted total.');
+$savedJson = json_decode($db->selectOne('SELECT REVIEW_JSON FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id', ['id' => $upload['id']])['REVIEW_JSON'], true, 64, JSON_THROW_ON_ERROR);
+check($savedJson['base_currency'] === 'INR' && $savedJson['conversion']['exchange_rate'] === '1', 'Base currency and conversion metadata are persisted in REVIEW_JSON.');
+check($review->get($upload['id'], $uploader)['review'] === $saved['review'], 'The saved draft, including base currency, is what the review shows next time.');
+$draft['base_currency'] = 'USD';
+$unavailable = $review->save($upload['id'], $uploader, $draft);
+check($unavailable['review']['conversion']['status'] === 'rate_unavailable'
+    && $unavailable['review']['conversion']['exchange_rate'] === null
+    && $unavailable['review']['conversion']['converted_total'] === null, 'Different currencies without an approved rate remain unavailable.');
+check($review->get($upload['id'], $uploader)['review']['base_currency'] === 'USD', 'A different base-currency selection survives draft reload.');
 check($uploads->get($upload['id'], $uploader)['status'] === 'EXTRACTED', 'Saving a draft does not change the upload status.');
+[$class, $problems] = failure(fn () => $review->save($upload['id'], $uploader, ['base_currency' => 'JPY']));
+check($class === ReviewFormatException::class && hasProblem($problems, 'base_currency'), 'Base currency is limited to the supported dropdown values.');
 [$class, $problems] = failure(fn () => $review->save($upload['id'], $uploader, ['invoice_date' => '14/11/2026', 'subtotal' => 12.5, 'currency' => 'Rupees', 'lines' => [['quantity' => '-1']]]));
 check($class === ReviewFormatException::class && hasProblem($problems, 'invoice_date') && hasProblem($problems, 'subtotal') && hasProblem($problems, 'currency') && hasProblem($problems, 'lines[1].quantity'), 'Malformed values are rejected with a problem per field (dates, numbers as text, currency, negative quantity).');
 check(failure(fn () => $review->save($upload['id'], $uploader, ['lines' => array_fill(0, 201, [])]))[0] === ReviewFormatException::class, 'More than 200 lines are refused.');
 check(failure(fn () => $review->save($upload['id'], $uploader, ['invoice_number' => str_repeat('x', 101)]))[0] === ReviewFormatException::class, 'Over-long text is refused.');
-check(failure(fn () => $review->save($upload['id'], $readOnly, $draft))[0] === IngestionForbiddenException::class, 'Saving needs invoices create.');
-check(failure(fn () => $review->save($upload['id'], $other, $draft))[0] === IngestionNotFoundException::class, 'Other users cannot save drafts on someone else\'s upload.');
+check(failure(fn () => $review->save($upload['id'], $readOnly, $draft))[0] === IngestionForbiddenException::class, 'Saving needs invoices update.');
+check(failure(fn () => $review->save($upload['id'], $readCreate, $draft))[0] === IngestionForbiddenException::class, 'Read/create users cannot save drafts without invoices update.');
+check($review->save($upload['id'], $other, $draft)['source'] === 'saved', 'A read/update user can save a draft on another uploader\'s shared upload.');
 check($review->save($upload['id'], $admin, $saved['review'])['source'] === 'saved', 'Admins can review any upload.');
 check(!$db->pdo->inTransaction(), 'No transaction is left open after saving.');
 
@@ -221,6 +237,9 @@ $noVendor['vendor_id'] = 999;
 check(hasProblem(failure(fn () => $review->confirm($upload['id'], $uploader, $noVendor))[1], 'vendor_id'), 'An unknown vendor is refused.');
 
 $confirmed = $review->confirm($upload['id'], $uploader, $complete);
+$sharedWorkspace = $uploads->workspace($other, [])['uploads'];
+$sharedConfirmed = array_values(array_filter($sharedWorkspace, static fn (array $row): bool => $row['upload_id'] === $upload['id']))[0];
+check($sharedConfirmed['can_edit'] === true && $sharedConfirmed['can_submit'] === false, 'Workspace actions distinguish invoices update from create.');
 $confirmedSummary = $uploads->summary($uploader);
 check($confirmedSummary === ['total_invoices' => 4, 'needs_review' => 3, 'submitted' => 0], 'Total counts upload records; confirmation keeps the upload in Total and removes it from Needs Review.');
 $invoice = $db->selectOne('SELECT * FROM INVOICES WHERE INVOICE_ID = :id', ['id' => $confirmed['invoice_id']]);
@@ -238,8 +257,8 @@ check($uploads->get($upload['id'], $uploader)['status'] === 'CONFIRMED', 'Submis
 check($uploads->summary($uploader) === ['total_invoices' => 4, 'needs_review' => 3, 'submitted' => 1], 'Only a linked invoice in PENDING_APPROVAL counts as submitted.');
 check($review->get($upload['id'], $uploader)['can_submit'] === false, 'A submitted invoice is no longer eligible for submission.');
 check(failure(fn () => $review->submit($confirmed['invoice_id'], $uploader))[0] === InvoiceSubmissionConflictException::class, 'Duplicate submission does not overwrite the current invoice status.');
-check(failure(fn () => $review->submit($confirmed['invoice_id'], $readOnly))[0] === IngestionForbiddenException::class, 'Submission requires the same invoices create permission as editing.');
-check(failure(fn () => $review->submit($confirmed['invoice_id'], $other))[0] === IngestionNotFoundException::class, 'A user cannot submit another user’s upload.');
+check(failure(fn () => $review->submit($confirmed['invoice_id'], $readOnly))[0] === IngestionForbiddenException::class, 'Submission requires invoices create.');
+check(failure(fn () => $review->submit($confirmed['invoice_id'], $other))[0] === IngestionForbiddenException::class, 'Submission still requires invoices create.');
 check((int) $invoice['VENDOR_ID'] === 1001 && $invoice['INVOICE_NUMBER'] === 'BRH-1' && $invoice['INVOICE_DATE'] === '2026-11-14' && $invoice['DUE_DATE'] === '2026-12-14', 'The invoice header holds the reviewed values.');
 check($invoice['VENDOR_LOCATION'] === 'Corrected location, Suite 2, Portland, OR 97201', 'The confirmed invoice stores the reviewer-corrected location.');
 check((float) $invoice['TOTAL_AMOUNT'] === 118.0 && (float) $invoice['TAX_AMOUNT'] === 18.0 && $invoice['CURRENCY_CODE'] === 'INR', 'Amounts and currency are stored.');
@@ -320,7 +339,7 @@ $review->submit($big['invoice_id'], $uploader);
 check((int) $stateOf($big['invoice_id'])['REQUIRED_APPROVAL_LEVELS'] === 2 && (int) $logsFor($big['invoice_id'])[0]['APPROVAL_LEVEL'] === 1, 'A bill over the 500 threshold requires two levels; its SUBMITTED row is still level 1.');
 
 $guarded = $billFor('guarded.txt', 'GRD-1', '30.00');
-check(failure(fn () => $review->submit($guarded['invoice_id'], $other))[0] === IngestionNotFoundException::class && $stateOf($guarded['invoice_id'])['STATUS'] === 'EXTRACTED' && $logsFor($guarded['invoice_id']) === [], 'Another user cannot submit the bill: not found, nothing changes, no log row.');
+check(failure(fn () => $review->submit($guarded['invoice_id'], $other))[0] === IngestionForbiddenException::class && $stateOf($guarded['invoice_id'])['STATUS'] === 'EXTRACTED' && $logsFor($guarded['invoice_id']) === [], 'A read/update user cannot submit without invoices create.');
 check(failure(fn () => $review->submit($guarded['invoice_id'], $readOnly))[0] === IngestionForbiddenException::class && $stateOf($guarded['invoice_id'])['STATUS'] === 'EXTRACTED', 'Submitting needs invoices create; a read-only user changes nothing.');
 $adminSubmit = $review->submit($guarded['invoice_id'], $admin);
 check($adminSubmit['status'] === 'PENDING_APPROVAL' && $logsFor($guarded['invoice_id'])[0]['MODIFIED_BY'] === 'admin', 'An admin can submit any bill, and the log names the admin.');
@@ -339,5 +358,16 @@ check($state['STATUS'] === 'PENDING_APPROVAL' && (int) $state['REQUIRED_APPROVAL
 $logs = $logsFor($rejected['invoice_id']);
 check(count($logs) === 2 && $logs[1]['ACTION_TYPE'] === 'SUBMITTED' && (int) $logs[1]['APPROVAL_LEVEL'] === 1, 'Resubmission adds a second SUBMITTED row at level 1.');
 check(failure(fn () => $review->resubmit($rejected['invoice_id'], $uploader))[0] === InvoiceSubmissionConflictException::class && $review->get($rejected['upload']['id'], $uploader)['can_resubmit'] === false, 'A pending bill cannot be resubmitted again.');
+
+$sharedUpload = $newText('shared-confirm.txt', "Acme Office Supplies Ltd\nInvoice No: SHARED-1\nInvoice Date: 01/12/2026\nDue Date: 31/12/2026\nSubtotal 30.00\nTax 0.00\nTotal 30.00 USD\n");
+$sharedDraft = $review->get($sharedUpload['id'], $uploader)['review'];
+$sharedDraft['lines'][0]['gl_account_id'] = 2001;
+$confirmedByUpdater = $review->confirm($sharedUpload['id'], $other, $sharedDraft);
+check($confirmedByUpdater['upload']['status'] === 'CONFIRMED', 'A read/update user can confirm another uploader\'s shared upload.');
+$sharedDraft['location'] = 'Updated shared location';
+check($review->revise($sharedUpload['id'], $other, $sharedDraft)['review']['location'] === 'Updated shared location', 'A read/update user can revise an eligible shared invoice.');
+check(failure(fn () => $review->revise($sharedUpload['id'], $readCreate, $sharedDraft))[0] === IngestionForbiddenException::class, 'Read/create users cannot revise without invoices update.');
+check(failure(fn () => $review->submit($confirmedByUpdater['invoice_id'], $other))[0] === IngestionForbiddenException::class, 'A read/update user cannot submit without create.');
+check($review->submit($confirmedByUpdater['invoice_id'], $readCreate)['status'] === 'PENDING_APPROVAL', 'A read/create user can submit a shared confirmed invoice.');
 
 echo "Review step: {$checks} checks passed (SQLite stand-in; Oracle not exercised).\n";

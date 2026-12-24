@@ -21,7 +21,7 @@ window.IngestionReview = (() => {
     const submitButton = document.getElementById('review-submit');
     const submitMessage = document.getElementById('review-submit-message');
     const addLineButton = document.getElementById('review-add-line');
-    const HEADER = ['vendor_id', 'location', 'invoice_number', 'invoice_date', 'due_date', 'currency', 'subtotal', 'tax', 'total'];
+    const HEADER = ['vendor_id', 'location', 'invoice_number', 'invoice_date', 'due_date', 'currency', 'base_currency', 'subtotal', 'tax', 'total'];
     const REVIEWABLE = ['UPLOADED', 'EXTRACTED', 'CONFIRMED'];
 
     let context = null;      // { api, csrf, canEdit, onChange }
@@ -166,6 +166,34 @@ window.IngestionReview = (() => {
         note.classList.toggle('is-mismatch', subtotal !== null && sum !== subtotal);
     }
 
+    function formattedMoney(value) {
+        const match = /^(\d{1,14})(?:\.(\d{1,2}))?$/.exec(String(value == null ? '' : value).trim());
+        if (!match) return null;
+        const whole = match[1].replace(/^0+(?=\d)/, '');
+        return `${whole}.${(match[2] || '').padEnd(2, '0')}`;
+    }
+
+    function updateCurrencyConversion() {
+        const transactionCurrency = formElement.elements.currency.value.trim().toUpperCase();
+        const baseCurrency = formElement.elements.base_currency.value;
+        document.getElementById('review-conversion-direction').textContent =
+            `${transactionCurrency || '—'} → ${baseCurrency || '—'}`;
+
+        const exchangeRate = document.getElementById('review-exchange-rate');
+        const convertedTotal = document.getElementById('review-converted-total');
+        if (!transactionCurrency || !baseCurrency) {
+            exchangeRate.textContent = '—';
+            convertedTotal.textContent = 'Choose both currencies to view a conversion.';
+        } else if (transactionCurrency === baseCurrency) {
+            exchangeRate.textContent = '1';
+            const amount = formattedMoney(formElement.elements.total.value);
+            convertedTotal.textContent = amount === null ? '—' : `${baseCurrency} ${amount}`;
+        } else {
+            exchangeRate.textContent = 'Rate unavailable';
+            convertedTotal.textContent = 'Rate unavailable';
+        }
+    }
+
     function fill(response) {
         review = response;
         const draft = response.review;
@@ -176,6 +204,7 @@ window.IngestionReview = (() => {
         HEADER.forEach((name) => {
             formElement.elements[name].value = draft[name] == null ? '' : String(draft[name]);
         });
+        updateCurrencyConversion();
         const hint = document.getElementById('review-vendor-hint');
         const suggestion = response.vendor_suggestion;
         hint.textContent = draft.vendor_name
@@ -211,7 +240,7 @@ window.IngestionReview = (() => {
                         ? `Invoice #${response.invoice_id} is confirmed and ready to ${canResubmit ? 'resubmit' : 'submit'} for approval.`
                         : `Invoice #${response.invoice_id} is read-only.`)))
             : (editable ? 'Compare with the document, correct any value, choose the vendor and a GL account for every line, then confirm. Saving keeps a draft.'
-                : 'You can view this review; changing it needs the invoices create permission.');
+                : 'You can view this review; changing it needs the invoices update permission.');
         savedNote.textContent = response.source === 'saved' && response.saved_at ? `Draft saved ${response.saved_at}` : (confirmed ? '' : 'Not saved yet: values from the extraction');
         confirmButton.disabled = false;
         dirty = false;
@@ -252,6 +281,7 @@ window.IngestionReview = (() => {
         dirty = true;
         savedNote.textContent = 'Unsaved changes';
         updateLineSum();
+        updateCurrencyConversion();
     }
 
     async function save() {
@@ -331,6 +361,9 @@ window.IngestionReview = (() => {
     }
 
     formElement.addEventListener('input', changed);
+    formElement.addEventListener('change', (event) => {
+        if (event.target.name === 'base_currency') changed();
+    });
     formElement.addEventListener('submit', (event) => event.preventDefault());
     addLineButton.addEventListener('click', () => {
         const lines = readDraft().lines;

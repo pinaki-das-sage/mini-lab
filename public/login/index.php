@@ -10,9 +10,11 @@ require_once dirname(__DIR__, 2) . '/app/common/view/web.php';
 intelliFlowStartSession();
 $error = '';
 $username = '';
+$returnTo = intelliFlowSwaggerReturnUrl($_GET['return_to'] ?? null);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username = is_string($_POST['username'] ?? null) ? trim($_POST['username']) : '';
     $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
+    $returnTo = intelliFlowSwaggerReturnUrl($_POST['return_to'] ?? null);
     if (!intelliFlowValidCsrf($_POST['csrf'] ?? null)) {
         $error = 'The form expired. Please try again.';
     } else {
@@ -20,7 +22,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $user = intelliFlowUserService()->authenticate($username, $password);
             if ($user !== null) {
                 intelliFlowSignIn($user);
-                header('Location: ' . intelliFlowUrl('/index.php'));
+                header('Location: ' . ($returnTo ?? intelliFlowUrl('/index.php')));
                 exit;
             }
             $error = 'Invalid username or password.';
@@ -30,4 +32,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 }
-intelliFlowRender('login.tpl', ['title' => 'Sign in', 'user' => null, 'username' => $username, 'error' => $error]);
+intelliFlowRender('login.tpl', [
+    'title' => 'Sign in',
+    'user' => null,
+    'username' => $username,
+    'error' => $error,
+    'return_to' => $returnTo ?? '',
+]);

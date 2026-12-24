@@ -41,6 +41,7 @@ final class InvoiceReviewService
 {
     public const MAX_LINES = 200;
     public const LOOKUP_LIMIT = 1000;
+    private const BASE_CURRENCIES = ['USD', 'EUR', 'GBP', 'INR', 'CAD'];
     private const INVOICE_STATUS_LABELS = [
         'EXTRACTED' => 'Confirmed',
         'PENDING_APPROVAL' => 'Submitted',
@@ -49,7 +50,7 @@ final class InvoiceReviewService
         'EXPORTED' => 'Exported',
     ];
     /** Header fields of a draft, in form order. Lines are listed under "lines". */
-    public const HEADER_FIELDS = ['vendor_id', 'vendor_name', 'location', 'invoice_number', 'invoice_date', 'due_date', 'currency', 'subtotal', 'tax', 'total'];
+    public const HEADER_FIELDS = ['vendor_id', 'vendor_name', 'location', 'invoice_number', 'invoice_date', 'due_date', 'currency', 'base_currency', 'subtotal', 'tax', 'total'];
     public const LINE_FIELDS = ['description', 'quantity', 'unit_price', 'amount', 'gl_account_id', 'project_code'];
 
     private $db;
@@ -122,14 +123,15 @@ final class InvoiceReviewService
             $row['REVIEW_SAVED_AT'],
             $suggestion,
             $invoiceStatus,
-            intelliFlowCan($user, 'invoices', 'create')
+            intelliFlowCan($user, 'invoices', 'create'),
+            intelliFlowCan($user, 'invoices', 'update')
         );
     }
 
     /** Saves the reviewer's draft (any completeness; the format must be valid). Only before confirmation. */
     public function save(int $id, array $user, $input): array
     {
-        $this->requirePermission($user, 'create');
+        $this->requireReadAndUpdate($user);
         $draft = $this->normalize($input);
         $this->db->beginTransaction();
         try {
@@ -159,7 +161,7 @@ SQL, ['review' => self::encode($draft), 'user_id' => (int) $user['id'], 'id' => 
      */
     public function confirm(int $id, array $user, $input): array
     {
-        $this->requirePermission($user, 'create');
+        $this->requireReadAndUpdate($user);
         $draft = $this->normalize($input);
 
         $this->db->beginTransaction();
@@ -219,7 +221,7 @@ SQL, ['invoice_id' => $invoiceId, 'review' => self::encode($draft), 'user_id' =>
      */
     public function revise(int $id, array $user, $input): array
     {
-        $this->requirePermission($user, 'create');
+        $this->requireReadAndUpdate($user);
         $draft = $this->normalize($input);
 
         $this->db->beginTransaction();
@@ -287,19 +289,14 @@ SQL, ['review' => self::encode($draft), 'user_id' => (int) $user['id'], 'id' => 
     private function handOff(int $invoiceId, array $user, bool $resubmit): array
     {
         $this->requirePermission($user, 'create');
+        $this->requirePermission($user, 'read');
         if ($invoiceId < 1) {
             throw new IngestionValidationException('Invoice ID must be a positive integer.');
         }
 
-        $uploadScope = '';
-        $params = ['invoice_id' => $invoiceId];
-        if (($user['role'] ?? '') !== 'admin') {
-            $uploadScope = ' AND UPLOADED_BY = :uploaded_by';
-            $params['uploaded_by'] = (int) $user['id'];
-        }
         $linkedUploads = $this->db->select(
-            'SELECT UPLOAD_ID, STATUS FROM INVOICE_UPLOADS WHERE INVOICE_ID = :invoice_id' . $uploadScope,
-            $params
+            'SELECT UPLOAD_ID, STATUS FROM INVOICE_UPLOADS WHERE INVOICE_ID = :invoice_id',
+            ['invoice_id' => $invoiceId]
         );
         if ($linkedUploads === []) {
             throw new IngestionNotFoundException('Invoice not found.');
@@ -469,6 +466,17 @@ SQL, ['review' => self::encode($draft), 'user_id' => (int) $user['id'], 'id' => 
             $problems[] = ['field' => 'currency', 'message' => 'currency must be a 3-letter code such as USD.'];
             $currency = null;
         }
+        $baseCurrency = $input['base_currency'] ?? null;
+        if ($baseCurrency === '') {
+            $baseCurrency = null;
+        } elseif ($baseCurrency !== null) {
+            if (!is_string($baseCurrency) || !in_array(strtoupper(trim($baseCurrency)), self::BASE_CURRENCIES, true)) {
+                $problems[] = ['field' => 'base_currency', 'message' => 'Choose a supported base currency.'];
+                $baseCurrency = null;
+            } else {
+                $baseCurrency = strtoupper(trim($baseCurrency));
+            }
+        }
         $draft = [
             'vendor_id' => $id($input['vendor_id'] ?? null, 'vendor_id'),
             'vendor_name' => $text($input['vendor_name'] ?? null, 'vendor_name', 200),
@@ -477,10 +485,20 @@ SQL, ['review' => self::encode($draft), 'user_id' => (int) $user['id'], 'id' => 
             'invoice_date' => $date($input['invoice_date'] ?? null, 'invoice_date'),
             'due_date' => $date($input['due_date'] ?? null, 'due_date'),
             'currency' => is_string($currency) && $currency !== '' ? strtoupper(trim($currency)) : null,
+            'base_currency' => $baseCurrency,
             'subtotal' => $decimal($input['subtotal'] ?? null, 'subtotal', 2),
             'tax' => $decimal($input['tax'] ?? null, 'tax', 2),
             'total' => $decimal($input['total'] ?? null, 'total', 2),
             'lines' => [],
+        ];
+        $currenciesSelected = $draft['currency'] !== null && $draft['base_currency'] !== null;
+        $sameCurrency = $currenciesSelected && $draft['currency'] === $draft['base_currency'];
+        $draft['conversion'] = [
+            'from_currency' => $draft['currency'],
+            'to_currency' => $draft['base_currency'],
+            'exchange_rate' => $sameCurrency ? '1' : null,
+            'converted_total' => $sameCurrency ? $draft['total'] : null,
+            'status' => !$currenciesSelected ? 'unselected' : ($sameCurrency ? 'available' : 'rate_unavailable'),
         ];
         $lines = $input['lines'] ?? [];
         if (!is_array($lines) || !array_is_list($lines)) {
@@ -611,7 +629,8 @@ SQL, ['review' => self::encode($draft), 'user_id' => (int) $user['id'], 'id' => 
         ?string $savedAt,
         ?array $suggestion,
         ?string $invoiceStatus,
-        bool $canSubmitPermission
+        bool $canSubmitPermission,
+        bool $canUpdatePermission
     ): array
     {
         $confirmed = $upload['status'] === 'CONFIRMED';
@@ -623,13 +642,13 @@ SQL, ['review' => self::encode($draft), 'user_id' => (int) $user['id'], 'id' => 
             'saved_at' => $savedAt,
             'vendor_suggestion' => $suggestion === null ? null : ['id' => $suggestion['id'], 'name' => $suggestion['name'], 'matched_by' => $suggestion['matched_by']],
             'problems' => $problems,
-            'can_confirm' => !$confirmed && $problems === [] && in_array($upload['status'], ['UPLOADED', 'EXTRACTED'], true),
+            'can_confirm' => $canUpdatePermission && !$confirmed && $problems === [] && in_array($upload['status'], ['UPLOADED', 'EXTRACTED'], true),
             'invoice_id' => $upload['invoice_id'],
             'invoice_status' => $invoiceStatus,
             'invoice_status_label' => $invoiceStatus === null ? null : (self::INVOICE_STATUS_LABELS[$invoiceStatus] ?? 'Status unavailable'),
             'can_submit' => $confirmed && $invoiceStatus === 'EXTRACTED' && $canSubmitPermission,
             'can_resubmit' => $confirmed && $invoiceStatus === 'REJECTED' && $canSubmitPermission,
-            'can_revise' => $confirmed && in_array($invoiceStatus, ['EXTRACTED', 'REJECTED'], true) && $canSubmitPermission,
+            'can_revise' => $confirmed && in_array($invoiceStatus, ['EXTRACTED', 'REJECTED'], true) && $canUpdatePermission,
         ];
     }
 
@@ -640,7 +659,7 @@ SQL, ['review' => self::encode($draft), 'user_id' => (int) $user['id'], 'id' => 
             'SELECT UPLOAD_ID, UPLOADED_BY, STATUS, INVOICE_ID FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id FOR UPDATE',
             ['id' => $id]
         );
-        if ($row === null || (($user['role'] ?? '') !== 'admin' && (int) $row['UPLOADED_BY'] !== (int) $user['id'])) {
+        if ($row === null) {
             throw new IngestionNotFoundException('Upload not found.');
         }
         if ($row['STATUS'] !== 'CONFIRMED' || $row['INVOICE_ID'] === null) {
@@ -702,7 +721,7 @@ SQL, ['review' => self::encode($draft), 'user_id' => (int) $user['id'], 'id' => 
             . 'FROM INVOICE_UPLOADS WHERE UPLOAD_ID = :id FOR UPDATE',
             ['id' => $id]
         );
-        if ($row === null || (($user['role'] ?? '') !== 'admin' && (int) $row['UPLOADED_BY'] !== (int) $user['id'])) {
+        if ($row === null) {
             throw new IngestionNotFoundException('Upload not found.');
         }
         if (!in_array($row['STATUS'], ['UPLOADED', 'EXTRACTED'], true)) {
@@ -718,6 +737,12 @@ SQL, ['review' => self::encode($draft), 'user_id' => (int) $user['id'], 'id' => 
         if (!intelliFlowCan($user, 'invoices', $action)) {
             throw new IngestionForbiddenException('You need the invoices ' . $action . ' permission.');
         }
+    }
+
+    private function requireReadAndUpdate(array $user): void
+    {
+        $this->requirePermission($user, 'read');
+        $this->requirePermission($user, 'update');
     }
 
     private static function encode(array $draft): string

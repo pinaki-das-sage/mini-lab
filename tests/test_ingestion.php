@@ -198,8 +198,10 @@ file_put_contents($big, "%PDF-1.4\n" . str_repeat('x', 3000));
 
 $db = new IngestionTestDatabase();
 $service = new InvoiceUploadService($db, $storage, 2048, new MockInvoiceExtractor());
-$uploader = ['id' => 7, 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['create' => true, 'read' => true]]];
+$uploader = ['id' => 7, 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['create' => true, 'read' => true, 'update' => true]]];
 $reader = ['id' => 8, 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['read' => true]]];
+$readCreator = ['id' => 10, 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['create' => true, 'read' => true]]];
+$createOnly = ['id' => 12, 'role' => 'non-admin', 'active' => true, 'permissions' => ['invoices' => ['create' => true]]];
 $nobody = ['id' => 9, 'role' => 'non-admin', 'active' => true, 'permissions' => []];
 $admin = ['id' => 1, 'role' => 'admin', 'active' => true, 'permissions' => []];
 
@@ -231,10 +233,18 @@ expectException(IngestionValidationException::class, fn () => $service->store($b
 expectException(IngestionForbiddenException::class, fn () => $service->store($pdf, 'x.pdf', $reader, false), 'Uploading needs invoices create.');
 check(count(storedFiles($storage)) === 4, 'Rejected files leave nothing in storage.');
 
-check(count($service->listUploads($uploader)) === 3 && count($service->listUploads($admin)) === 4, 'Non-admins list only their own uploads; admins list all.');
-check($service->listUploads($reader) === [], 'A reader with no uploads sees an empty list.');
-expectException(IngestionNotFoundException::class, fn () => $service->get($upload['id'], $reader), 'Other users\' uploads look not found.');
+check(count($service->listUploads($uploader)) === 3 && count($service->listUploads($admin)) === 4, 'Uploaders and admins see the shared workspace.');
+check(count($service->listUploads($reader)) === 4, 'A read-only user sees all uploads in the shared workspace.');
+check($service->get($upload['id'], $reader)['uploaded_by'] === 7, 'A reader can view another uploader’s upload.');
+$readerWorkspace = $service->workspace($reader, []);
+$uploaderWorkspace = $service->workspace($uploader, []);
+check($readerWorkspace['pagination']['total'] === 4, 'A read-only user sees all shared workspace rows.');
+check(array_reduce($readerWorkspace['uploads'], static fn (bool $allReadOnly, array $row): bool => $allReadOnly && !$row['can_edit'], true)
+    && $uploaderWorkspace['uploads'][0]['can_edit'], 'Workspace edit controls follow the invoices update permission.');
 expectException(IngestionForbiddenException::class, fn () => $service->listUploads($nobody), 'Listing needs invoices read.');
+expectException(IngestionForbiddenException::class, fn () => $service->get($upload['id'], $nobody), 'Opening an upload needs invoices read.');
+$sharedDuplicate = $service->store($pdf, 'shared-copy.pdf', $readCreator, false);
+check($sharedDuplicate['duplicate_of'] === $upload['id'], 'A read/create user detects duplicates across the shared workspace.');
 
 $text = "ACME SUPPLIES\r\nInvoice INV-1\x00\x07\tTotal 108.00";
 $extracted = $service->submitText($upload['id'], $uploader, ['text' => $text, 'source' => 'pdf_text', 'confidence' => null]);
@@ -252,6 +262,7 @@ expectException(IngestionValidationException::class, fn () => $service->submitTe
 expectException(IngestionValidationException::class, fn () => $service->submitText($upload['id'], $uploader, ['text' => 'x', 'source' => 'email']), 'Unknown source is rejected.');
 expectException(IngestionValidationException::class, fn () => $service->submitText($upload['id'], $uploader, ['text' => 'x', 'source' => 'ocr', 'confidence' => 101]), 'Confidence over 100 is rejected.');
 expectException(IngestionNotFoundException::class, fn () => $service->submitText($upload['id'], ['id' => 99] + $uploader, ['text' => 'x', 'source' => 'ocr']), 'Another uploader cannot submit text for this upload.');
+expectException(IngestionNotFoundException::class, fn () => $service->submitText($upload['id'], $readCreator, ['text' => 'overwritten', 'source' => 'ocr']), 'A read/create user cannot overwrite another uploader’s extraction.');
 check(!$db->pdo->inTransaction(), 'Failed submissions roll back their transaction.');
 
 $db->execute("UPDATE INVOICE_UPLOADS SET STATUS = 'CONFIRMED', INVOICE_ID = 1 WHERE UPLOAD_ID = :id", ['id' => $upload['id']]);
@@ -271,7 +282,7 @@ $db->execute("UPDATE INVOICE_UPLOADS SET STORED_FILENAME = '../../etc/passwd' WH
 expectException(RuntimeException::class, fn () => $service->document(5000, $uploader), 'A tampered stored path is refused.');
 $document = $service->document($upload['id'], $uploader);
 check($document['mime_type'] === 'application/pdf' && file_get_contents($document['path']) === file_get_contents($pdf), 'The original document can be retrieved by its owner.');
-expectException(IngestionNotFoundException::class, fn () => $service->document($upload['id'], $reader), 'Other users cannot open the document.');
+check($service->document($upload['id'], $reader)['mime_type'] === 'application/pdf', 'A read-authorized user can open another uploader’s document.');
 
 // ---- Server reading (second try for unclear documents) -------------------------
 
@@ -392,9 +403,13 @@ $copied = $again['upload'];
 check($again['duplicate_of'] === $failUpload['id'], 'The re-upload is reported as a duplicate.');
 check($copied['server_reading'] !== null && $copied['server_reading']['reused'] === true && $copied['server_reading']['error'] === null, 'A duplicate gets the earlier server reading at upload, without OCR.');
 check(file_get_contents($work . '/reader-args') === $readsBefore, 'The server reader was not run for the duplicate.');
-check($copied['server_reading']['reused_from'] === null, 'Non-admins are not told which upload the reading came from.');
+check($copied['server_reading']['reused_from'] === $failUpload['id'], 'A reader can see the shared source upload ID.');
 check($serverService->get($copied['id'], $admin)['server_reading']['reused_from'] === $failUpload['id'], 'Admins see which upload the reading was copied from.');
 check($copied['reading_choice'] === 'server' && $copied['status'] === 'EXTRACTED' && $copied['extraction']['invoice_number'] === 'BRH-1', 'With no browser reading yet, the copied reading is used.');
+$readReuse = $serverService->store($otherPng, 'read-reuse.png', $readCreator, false);
+check($readReuse['duplicate_of'] === $failUpload['id'] && $readReuse['upload']['server_reading']['reused_from'] !== null, 'Read/create users can reuse readings from visible shared uploads.');
+$privateReuse = $serverService->store($otherPng, 'private-reuse.png', $createOnly, false);
+check($privateReuse['duplicate_of'] === null && $privateReuse['upload']['server_reading'] === null, 'Create-only users cannot discover or reuse another uploader’s duplicate.');
 $browserAfter = $serverService->submitText($copied['id'], $uploader, ['text' => $clearText, 'source' => 'pdf_text']);
 check($browserAfter['server_reading']['reused'] === true && $browserAfter['needs_server_read'] === false, 'The browser can still read a duplicate; it is not sent to the server again.');
 check($browserAfter['browser_extraction']['invoice_number'] === 'BRH-1' && $browserAfter['server_extraction']['invoice_number'] === 'BRH-1', 'Detailed responses carry both readings\' values.');
@@ -494,7 +509,7 @@ expectException(IngestionValidationException::class, fn () => $serverService->sp
 expectException(IngestionValidationException::class, fn () => $serverService->split($multi['id'], $uploader, ['bills' => [['page_from' => 1, 'page_to' => 9], ['page_from' => 2, 'page_to' => 2]]]), 'Pages beyond the end are refused.');
 expectException(IngestionValidationException::class, fn () => $serverService->split($multi['id'], $uploader, ['bills' => [['page_from' => 1, 'page_to' => 5]]]), 'A split needs at least two bills.');
 expectException(IngestionForbiddenException::class, fn () => $serverService->split($multi['id'], $reader, []), 'Splitting needs invoices create.');
-expectException(IngestionNotFoundException::class, fn () => $serverService->split($multi['id'], ['id' => 99] + $uploader, []), 'Other users cannot split someone else\'s upload.');
+expectException(IngestionForbiddenException::class, fn () => $serverService->split($multi['id'], $readCreator, []), 'Splitting needs invoices update.');
 expectException(IngestionValidationException::class, fn () => $serverService->split($wordUpload['id'], $uploader, []), 'Only PDFs can be split.');
 check($serverService->get($multi['id'], $uploader)['status'] === 'EXTRACTED', 'A refused split changes nothing.');
 

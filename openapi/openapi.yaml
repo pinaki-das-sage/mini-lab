@@ -3,11 +3,8 @@ info:
   title: IntelliFlow Hub API
   version: 0.1.0
   description: |
-    The starter implements session, permission-registry, and admin user operations.
-    Domain operations marked `x-status: planned` are draft contracts for team review.
-    Those operations are unavailable in the starter. Their paths and payloads may change
-    during implementation. Server-side authorization uses the permission in
-    `x-required-permission` where present.
+    Includes the implemented Team 2 Ingestion API alongside the other API specifications.
+    Ingestion uses its own runtime server path, including the configured APP_BASE_PATH.
 servers:
   - url: /api/index.php
     description: For deployments under a URL prefix, prepend the configured APP_BASE_PATH.
@@ -22,10 +19,36 @@ paths:
     $ref: './common/starter-api.yaml#/user'
   /master_data/vendors:
     $ref: './master_data/master-data.yaml#/vendors'
-  /ingestion/uploads:
-    $ref: './ingestion/upload.yaml#/upload'
-  /ingestion/uploads/{uploadId}/extraction:
-    $ref: './ingestion/extraction.yaml#/extraction'
+  /uploads:
+    $ref: './ingestion/upload.yaml#/uploads'
+  /uploads/{uploadId}:
+    $ref: './ingestion/upload.yaml#/uploadDetail'
+  /uploads/{uploadId}/document:
+    $ref: './ingestion/upload.yaml#/uploadDocument'
+  /uploads/{uploadId}/text:
+    $ref: './ingestion/extraction.yaml#/submitText'
+  /uploads/{uploadId}/server-read:
+    $ref: './ingestion/extraction.yaml#/retryServerRead'
+  /uploads/{uploadId}/review:
+    $ref: './ingestion/upload.yaml#/uploadReview'
+  /uploads/{uploadId}/confirm:
+    $ref: './ingestion/upload.yaml#/confirmUpload'
+  /uploads/{uploadId}/invoice:
+    $ref: './ingestion/upload.yaml#/reviseInvoice'
+  /uploads/{uploadId}/split:
+    $ref: './ingestion/upload.yaml#/splitUpload'
+  /invoices/{invoice_id}/submit:
+    $ref: './ingestion/upload.yaml#/invoiceSubmission'
+  /invoices/{invoice_id}/resubmit:
+    $ref: './ingestion/upload.yaml#/invoiceResubmission'
+  /lookups:
+    $ref: './ingestion/upload.yaml#/lookups'
+  /summary:
+    $ref: './ingestion/upload.yaml#/summary'
+  /workspace:
+    $ref: './ingestion/upload.yaml#/workspace'
+  /workspace/invoices/{invoiceId}:
+    $ref: './ingestion/upload.yaml#/workspaceInvoice'
   /approvals/queue:
     $ref: './approvals/approvals.yaml#/queue'
   /approvals/invoices:

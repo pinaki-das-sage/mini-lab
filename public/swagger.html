@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IntelliFlow Hub - Ingestion API</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.34.1/swagger-ui.css">
+  <style>
+    .swagger-ui .auth-wrapper,
+    .swagger-ui .authorization__btn { display: none; }
+  </style>
+  <script defer src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.34.1/swagger-ui-bundle.js"></script>
+  <script defer src="./assets/js/swagger.js"></script>
+</head>
+<body>
+  <main>
+    <header class="swagger-ui">
+      <div class="wrapper">
+        <h1>IntelliFlow Hub - Ingestion API</h1>
+        <p>Development and testing only.</p>
+        <p id="swagger-session-status" role="status">Checking sign-in status…</p>
+        <a id="swagger-sign-in" hidden>Sign in to test endpoints</a>
+        <p id="swagger-status" role="status">Loading the Ingestion API specification…</p>
+      </div>
+    </header>
+    <div id="swagger-ui"
+         data-spec-url="./docs/index.php/spec/ingestion/openapi.yaml"
+         data-spec-prefix="./docs/index.php/spec/"></div>
+    <noscript>Enable JavaScript to explore the API specifications.</noscript>
+  </main>
+</body>
+</html>
