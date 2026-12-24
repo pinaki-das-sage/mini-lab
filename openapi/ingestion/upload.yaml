@@ -265,11 +265,11 @@ uploadReview:
       '404': {$ref: '#/responses/NotFound'}
       '405': {$ref: '#/responses/MethodNotAllowed'}
       '500': {$ref: '#/responses/ServerError'}
-  put:
+  post:
     tags: [Review]
     operationId: saveInvoiceReview
     summary: Save the review draft
-    description: Saves an incomplete or complete draft without confirming the invoice. Requires invoices:read and invoices:update. Both PUT and POST are accepted.
+    description: Saves an incomplete or complete draft without confirming the invoice. Requires invoices:read and invoices:update.
     x-required-permission: [invoices.read, invoices.update]
     security:
       - sessionCookie: []
@@ -292,33 +292,6 @@ uploadReview:
             tax: "8.00"
             total: "108.00"
             lines: [{description: "Office chairs", quantity: "2.0000", unit_price: "50.0000", amount: "100.00", gl_account_id: 2001, project_code: null}]
-    responses:
-      '200':
-        description: Saved review draft.
-        content:
-          application/json:
-            schema: {$ref: './openapi.yaml#/components/schemas/Review'}
-      '401': {$ref: '#/responses/Unauthorized'}
-      '403': {$ref: '#/responses/ForbiddenOrCsrf'}
-      '404': {$ref: '#/responses/NotFound'}
-      '405': {$ref: '#/responses/MethodNotAllowed'}
-      '422': {$ref: '#/responses/ReviewInvalid'}
-      '500': {$ref: '#/responses/ServerError'}
-  post:
-    tags: [Review]
-    operationId: saveInvoiceReviewPost
-    summary: Save the review draft (POST compatibility method)
-    description: Same behavior and request as PUT /uploads/{uploadId}/review; both methods are implemented.
-    x-required-permission: [invoices.read, invoices.update]
-    security:
-      - sessionCookie: []
-        csrfToken: []
-    requestBody:
-      required: true
-      content:
-        application/json:
-          schema: {$ref: './openapi.yaml#/components/schemas/Draft'}
-          example: {currency: USD, base_currency: USD, subtotal: "100.00", tax: "8.00", total: "108.00", lines: []}
     responses:
       '200':
         description: Saved review draft.
@@ -357,7 +330,9 @@ confirmUpload:
         content:
           application/json:
             schema: {$ref: './openapi.yaml#/components/schemas/ConfirmResult'}
-            example: {invoice_id: 501, upload: {id: 12, status: CONFIRMED, invoice_id: 501}}
+            example:
+              invoice_id: 501
+              upload: {id: 12, original_filename: northwind-1042.pdf, mime_type: application/pdf, size_bytes: 48211, sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, status: CONFIRMED, text_source: pdf_text, ocr_confidence: null, read_ms: 86, reading_choice: browser, server_reading: null, extraction: null, error: null, invoice_id: 501, uploaded_by: 3, created_at: '2026-12-24 09:10:00', parent_upload_id: null, page_from: null, page_to: null}
       '401': {$ref: '#/responses/Unauthorized'}
       '403': {$ref: '#/responses/ForbiddenOrCsrf'}
       '404': {$ref: '#/responses/NotFound'}
@@ -373,7 +348,7 @@ reviseInvoice:
     tags: [Review]
     operationId: reviseConfirmedInvoice
     summary: Revise an eligible confirmed invoice
-    description: Saves edits to a confirmed invoice while its linked status is EXTRACTED or REJECTED. Requires invoices:read and invoices:update. Other statuses remain protected by the workflow rules. Both POST and PUT are accepted.
+    description: Saves edits to a confirmed invoice while its linked status is EXTRACTED or REJECTED. Requires invoices:read and invoices:update. Other statuses remain protected by the workflow rules.
     x-required-permission: [invoices.read, invoices.update]
     security:
       - sessionCookie: []
@@ -384,32 +359,6 @@ reviseInvoice:
         application/json:
           schema: {$ref: './openapi.yaml#/components/schemas/Draft'}
           example: {vendor_id: 1001, invoice_number: NW-1042, invoice_date: '2026-12-01', due_date: '2026-12-31', currency: USD, subtotal: "100.00", tax: "8.00", total: "108.00", lines: [{description: "Office chairs", quantity: "2.0000", unit_price: "50.0000", amount: "100.00", gl_account_id: 2001, project_code: null}]}
-    responses:
-      '200':
-        description: Revised review state.
-        content:
-          application/json:
-            schema: {$ref: './openapi.yaml#/components/schemas/Review'}
-      '401': {$ref: '#/responses/Unauthorized'}
-      '403': {$ref: '#/responses/ForbiddenOrCsrf'}
-      '404': {$ref: '#/responses/NotFound'}
-      '405': {$ref: '#/responses/MethodNotAllowed'}
-      '422': {$ref: '#/responses/ReviewInvalid'}
-      '500': {$ref: '#/responses/ServerError'}
-  put:
-    tags: [Review]
-    operationId: reviseConfirmedInvoicePut
-    summary: Revise an eligible confirmed invoice (PUT compatibility method)
-    description: Same behavior and request as POST /uploads/{uploadId}/invoice; both methods are implemented.
-    x-required-permission: [invoices.read, invoices.update]
-    security:
-      - sessionCookie: []
-        csrfToken: []
-    requestBody:
-      required: true
-      content:
-        application/json:
-          schema: {$ref: './openapi.yaml#/components/schemas/Draft'}
     responses:
       '200':
         description: Revised review state.

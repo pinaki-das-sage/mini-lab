@@ -1,0 +1,159 @@
+objects:
+  servers:
+    - url: /api/index.php
+  get:
+    tags: [Users]
+    operationId: listUserPermissionObjects
+    summary: List permission objects and actions
+    security:
+      - sessionCookie: []
+    responses:
+      '200': {$ref: '../common/starter-api.yaml#/objects/get/responses/200'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+users:
+  servers:
+    - url: /api/index.php
+  get:
+    tags: [Users]
+    operationId: listUsers
+    summary: List users
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: User records.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [users]
+              properties:
+                users:
+                  type: array
+                  items: {$ref: '#/User'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+  post:
+    tags: [Users]
+    operationId: createUser
+    summary: Create a user
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/CreateUser'}
+    responses:
+      '201': {$ref: '#/UserResponse'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+user:
+  servers:
+    - url: /api/index.php
+  parameters:
+    - {$ref: '../common/starter-api.yaml#/user/parameters/0'}
+  get:
+    tags: [Users]
+    operationId: getUser
+    summary: Get a user
+    security:
+      - sessionCookie: []
+    responses:
+      '200': {$ref: '#/UserResponse'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+  post:
+    tags: [Users]
+    operationId: updateUser
+    summary: Update a user
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/UpdateUser'}
+    responses:
+      '200': {$ref: '#/UserResponse'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
+      '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+UserResponse:
+  description: User record.
+  content:
+    application/json:
+      schema:
+        type: object
+        required: [user]
+        properties:
+          user: {$ref: '#/User'}
+User:
+  type: object
+  required: [id, username, display_name, role, active, permissions]
+  properties:
+    id: {type: integer, minimum: 1}
+    username: {type: string}
+    display_name: {type: string}
+    role: {type: string, enum: [admin, non-admin]}
+    active: {type: boolean}
+    permissions: {$ref: '#/Permissions'}
+Permissions:
+  type: object
+  propertyNames:
+    enum: [vendors, gl_accounts, invoices, approvals, approval_level_1, approval_level_2, exports]
+  additionalProperties:
+    type: object
+    additionalProperties: false
+    properties:
+      create: {type: boolean}
+      read: {type: boolean}
+      update: {type: boolean}
+      delete: {type: boolean}
+UserInput:
+  type: object
+  properties:
+    username: {type: string, minLength: 3, maxLength: 100, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]*$'}
+    display_name: {type: string, minLength: 1, maxLength: 200}
+    role: {type: string, enum: [admin, non-admin]}
+    active: {type: boolean}
+    password: {type: string, format: password, writeOnly: true}
+    permissions: {$ref: '#/Permissions'}
+CreateUser:
+  allOf:
+    - {$ref: '#/UserInput'}
+    - required: [username, display_name, role, password]
+UpdateUser:
+  allOf:
+    - {$ref: '#/UserInput'}
+    - required: [username, display_name, role, active]
+deleteUser:
+  servers:
+    - url: /api/index.php
+  parameters:
+    - {$ref: '../common/starter-api.yaml#/user/parameters/0'}
+  post:
+    tags: [Users]
+    operationId: deleteUser
+    summary: Delete a user
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    responses:
+      '200': {$ref: '../common/starter-api.yaml#/user/delete/responses/200'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
+      '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}

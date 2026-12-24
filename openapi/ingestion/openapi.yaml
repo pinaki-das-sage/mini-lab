@@ -14,6 +14,7 @@ servers:
   - url: /ingestion/index.php/api
     description: Prepend the configured APP_BASE_PATH when deployed under a URL prefix.
 tags:
+  - name: Users
   - name: Uploads
     description: Create uploads and retrieve upload records or documents.
   - name: Extraction
@@ -25,6 +26,14 @@ tags:
   - name: Submission
     description: Submit eligible invoices to the approval workflow.
 paths:
+  /objects:
+    $ref: './users.yaml#/objects'
+  /users:
+    $ref: './users.yaml#/users'
+  /users/{userId}:
+    $ref: './users.yaml#/user'
+  /users/{userId}/delete:
+    $ref: './users.yaml#/deleteUser'
   /uploads:
     $ref: './upload.yaml#/uploads'
   /uploads/{uploadId}:
@@ -608,7 +617,7 @@ components:
       required: [error, retry]
       properties:
         error: {type: string}
-        retry: {type: boolean}
+        retry: {type: boolean, const: false}
       example: {error: "Server reading is not set up on this server.", retry: false}
     ServerReadBusy:
       type: object

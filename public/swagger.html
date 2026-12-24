@@ -7,7 +7,11 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.34.1/swagger-ui.css">
   <style>
     .swagger-ui .auth-wrapper,
-    .swagger-ui .authorization__btn { display: none; }
+    .swagger-ui .authorization__btn,
+    .swagger-ui .information-container,
+    .swagger-ui .scheme-container,
+    .swagger-ui .operation-servers,
+    .swagger-ui .opblock-tag small { display: none; }
   </style>
   <script defer src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.34.1/swagger-ui-bundle.js"></script>
   <script defer src="./assets/js/swagger.js"></script>
@@ -17,9 +21,21 @@
     <header class="swagger-ui">
       <div class="wrapper">
         <h1>IntelliFlow Hub - Ingestion API</h1>
-        <p>Development and testing only.</p>
         <p id="swagger-session-status" role="status">Checking sign-in status…</p>
-        <a id="swagger-sign-in" hidden>Sign in to test endpoints</a>
+        <h3>Authentication</h3>
+        <details id="swagger-sign-in" class="opblock opblock-post">
+          <summary class="opblock-summary">
+            <span class="opblock-summary-method">POST</span>
+            <span class="opblock-summary-path">/api/index.php/session</span>
+            <span class="opblock-summary-description">Sign in or switch user</span>
+          </summary>
+          <form id="swagger-sign-in-form">
+            <p><label>Username <input name="username" autocomplete="username" required></label></p>
+            <p><label>Password <input name="password" type="password" autocomplete="current-password" required></label></p>
+            <button type="submit">Sign in</button>
+            <p id="swagger-sign-in-error" role="alert"></p>
+          </form>
+        </details>
         <p id="swagger-status" role="status">Loading the Ingestion API specification…</p>
       </div>
     </header>

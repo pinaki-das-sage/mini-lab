@@ -14,8 +14,10 @@ $publicDocuments = [
     '/spec/ingestion/openapi.yaml' => 'ingestion/openapi.yaml',
     '/spec/ingestion/upload.yaml' => 'ingestion/upload.yaml',
     '/spec/ingestion/extraction.yaml' => 'ingestion/extraction.yaml',
+    '/spec/ingestion/users.yaml' => 'ingestion/users.yaml',
     '/spec/common/security.yaml' => 'common/security.yaml',
     '/spec/common/errors.yaml' => 'common/errors.yaml',
+    '/spec/common/starter-api.yaml' => 'common/starter-api.yaml',
 ];
 if (isset($publicDocuments[$path])) {
     header('Cache-Control: public, max-age=300');
@@ -49,8 +51,8 @@ if (isset($publicDocuments[$path])) {
     }
 
     $document = str_replace(
-        'url: /ingestion/index.php/api',
-        'url: ' . $basePath . '/ingestion/index.php/api',
+        ['url: /ingestion/index.php/api', 'url: /api/index.php'],
+        ['url: ' . $basePath . '/ingestion/index.php/api', 'url: ' . $basePath . '/api/index.php'],
         $document
     );
     header('Content-Type: application/yaml; charset=utf-8');

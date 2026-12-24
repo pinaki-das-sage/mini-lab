@@ -3,41 +3,83 @@
   const status = document.querySelector("#swagger-status");
   const sessionStatus = document.querySelector("#swagger-session-status");
   const signIn = document.querySelector("#swagger-sign-in");
+  const signInForm = document.querySelector("#swagger-sign-in-form");
+  const signInError = document.querySelector("#swagger-sign-in-error");
   const specUrl = new URL(root.dataset.specUrl, window.location.href);
   const specPrefix = new URL(root.dataset.specPrefix, window.location.href);
   const apiUrl = new URL("./ingestion/index.php/api", window.location.href);
+  const usersApiUrl = new URL("./api/index.php", window.location.href);
   const sessionUrl = new URL("./api/index.php/session", window.location.href);
   const documents = new Map();
 
-  const signInUrl = new URL("./login/index.php", window.location.href);
-  signInUrl.searchParams.set("return_to", new URL("./swagger.html", window.location.href).pathname);
-  signIn.href = signInUrl.href;
-
-  function showSessionStatus(authenticated) {
-    signIn.hidden = authenticated;
-    sessionStatus.textContent = authenticated
-      ? "Signed in. Try it out uses your existing session and permissions."
-      : "Sign in to use Try it out. Documentation remains available without signing in.";
+  function showSessionStatus(user) {
+    sessionStatus.textContent = user
+      ? "Signed in as " + user.username + " (" + user.role + ")."
+      : "Not signed in.";
   }
 
   async function getSession() {
     const response = await fetch(sessionUrl, { credentials: "same-origin", cache: "no-store" });
     if (response.status === 401) {
-      showSessionStatus(false);
+      showSessionStatus(null);
       return null;
     }
     if (!response.ok) throw new Error("Could not check the session (HTTP " + response.status + ").");
     const session = await response.json();
-    if (typeof session.csrf_token !== "string" || session.csrf_token === "") {
-      throw new Error("The session response did not include a CSRF token.");
+    if (typeof session.csrf_token !== "string" || session.csrf_token === "" ||
+        typeof session.user?.username !== "string" || typeof session.user?.role !== "string") {
+      throw new Error("The session response was incomplete.");
     }
-    showSessionStatus(true);
+    showSessionStatus(session.user);
     return session;
   }
 
-  getSession().catch(() => {
-    sessionStatus.textContent = "Could not check sign-in status. Sign in to test endpoints.";
-    signIn.hidden = false;
+  function showSessionError() {
+    sessionStatus.textContent = "Could not check sign-in status.";
+  }
+
+  function refreshSessionStatus() {
+    getSession().catch(showSessionError);
+  }
+
+  signInForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const username = signInForm.elements.username;
+    const password = signInForm.elements.password;
+    const button = signInForm.querySelector('button[type="submit"]');
+    signInError.textContent = "";
+    button.disabled = true;
+    try {
+      const response = await fetch(sessionUrl, {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: username.value, password: password.value }),
+      });
+      if (response.status === 401) {
+        signInError.textContent = "Invalid username or password.";
+        return;
+      }
+      if (!response.ok) throw new Error("Sign in failed (HTTP " + response.status + ").");
+      if (await getSession() === null) {
+        signInError.textContent = "Sign in succeeded, but the session could not be established.";
+      } else {
+        signIn.open = false;
+      }
+    } catch (error) {
+      signInError.textContent = "Could not sign in or check the session. Please try again.";
+      showSessionError();
+    } finally {
+      password.value = "";
+      button.disabled = false;
+    }
+  });
+
+  refreshSessionStatus();
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) refreshSessionStatus();
   });
 
   function fetchDocument(url) {
@@ -67,18 +109,28 @@
     withCredentials: true,
     displayRequestDuration: true,
     showMutatedRequest: false,
+    plugins: [() => ({ components: { curl: () => null } })],
     requestInterceptor: async request => {
       const url = new URL(request.url, window.location.href);
       const method = (request.method ?? "GET").toUpperCase();
-      if (url.origin === apiUrl.origin &&
-          (url.pathname === apiUrl.pathname || url.pathname.startsWith(apiUrl.pathname + "/")) &&
-          !["GET", "HEAD", "OPTIONS"].includes(method)) {
+      const ingestionRequest = url.origin === apiUrl.origin &&
+        (url.pathname === apiUrl.pathname || url.pathname.startsWith(apiUrl.pathname + "/"));
+      const usersRequest = url.origin === usersApiUrl.origin &&
+        (url.pathname === usersApiUrl.pathname + "/users" ||
+         url.pathname.startsWith(usersApiUrl.pathname + "/users/") ||
+         url.pathname === usersApiUrl.pathname + "/objects");
+      if (ingestionRequest || usersRequest) {
         request.userFetch = async (resource, options) => {
-          const session = await getSession();
           const headers = new Headers(options?.headers || {});
-          if (session !== null) headers.set("X-CSRF-Token", session.csrf_token);
+          if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+            const session = await getSession().catch(error => {
+              showSessionError();
+              throw error;
+            });
+            if (session !== null) headers.set("X-CSRF-Token", session.csrf_token);
+          }
           const response = await fetch(resource, { ...options, headers, credentials: "same-origin", redirect: "error" });
-          if (response.status === 401) showSessionStatus(false);
+          if (response.status === 401) showSessionStatus(null);
           return response;
         };
       }

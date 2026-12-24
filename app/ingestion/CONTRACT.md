@@ -25,7 +25,7 @@ unclear reading ─ POST /api/uploads/{id}/server-read ─▶ Python reader (Rap
 review screen ◀─ contract JSON + issues
 several bills in one PDF ─ POST /api/uploads/{id}/split ─▶ one upload per bill (by pages), original SPLIT
 review form ◀── GET /api/uploads/{id}/review ── draft from the extraction (vendor matched), or the saved draft
-save draft ───── PUT /api/uploads/{id}/review ─▶ REVIEW_JSON on the upload (any completeness)
+save draft ───── POST /api/uploads/{id}/review ─▶ REVIEW_JSON on the upload (any completeness)
 confirm ──────── POST /api/uploads/{id}/confirm ─▶ INVOICES (EXTRACTED) + INVOICE_ITEMS, upload CONFIRMED
 submit ───────── POST /api/invoices/{invoice_id}/submit ─▶ INVOICES: EXTRACTED → PENDING_APPROVAL
                                            upload remains CONFIRMED; one SUBMITTED APPROVAL_LOGS row via ApprovalSubmitService
@@ -88,7 +88,7 @@ Extraction never fails because a value is missing or wrong: the value becomes `n
 
 ## HTTP API
 
-Base URL: `{APP_BASE_PATH}/ingestion/index.php/api`. Session cookie required (same login as the rest of the app). Every `POST` needs the `X-CSRF-Token` header with the session's CSRF token. Errors are `{"error": "message"}`.
+Base URL: `{APP_BASE_PATH}/ingestion/index.php/api`. Session cookie required (same login as the rest of the app). Every `POST` needs the `X-CSRF-Token` header with the session's CSRF token. Review saving and invoice revision also accept `PUT` for compatibility, with the same CSRF requirement. Errors are `{"error": "message"}`.
 
 | Method and path | Permission | Request | Response |
 | --- | --- | --- | --- |
@@ -108,7 +108,7 @@ The workspace bulk action selects at most five eligible invoices on the current 
 | `GET /uploads/{id}/document` | `invoices` read | — | The original file for any upload in the shared workspace, shown inline. Team 3 can link to this for approvers. |
 | `GET /lookups` | `invoices` read | — | `{"vendors": [{"id", "code", "name", "tax_id", "currency"}], "gl_accounts": [{"id", "number", "name", "type"}]}`: active ones only, from Team 1's `VENDORS` and `GL_ACCOUNTS`, at most 1,000 each. |
 | `GET /uploads/{id}/review` | `invoices` read | — | `Review` (below) for any upload in the shared workspace. |
-| `PUT /uploads/{id}/review` | `invoices` read and update; visible upload, status `UPLOADED` or `EXTRACTED` | JSON `Draft` (below); any completeness | `Review` with `source` `saved`. `422 {"error", "problems": [{"field", "message"}]}` for malformed values. |
+| `POST /uploads/{id}/review` | `invoices` read and update; visible upload, status `UPLOADED` or `EXTRACTED` | JSON `Draft` (below); any completeness | `Review` with `source` `saved`. `422 {"error", "problems": [{"field", "message"}]}` for malformed values. |
 | `POST /uploads/{id}/confirm` | `invoices` read and update; visible upload, status `UPLOADED` or `EXTRACTED` | JSON `Draft`, complete | `201 {"invoice_id": id, "upload": Upload}`: the draft is saved, `INVOICES` (status `EXTRACTED`) and `INVOICE_ITEMS` are created in one transaction, and the upload becomes `CONFIRMED`. `422 {"error", "problems"}` when anything is missing or inconsistent (nothing is saved). Submit for approval with `POST /invoices/{invoice_id}/submit` (read and create). |
 
 `WorkspaceRow` fields are `invoice_id` (kept internally for linking), `upload_id` (the ID displayed in the table), `file_name`, `vendor`, `uploaded_by` (audit display), `status` (raw `INVOICE_UPLOADS.STATUS`), `status_label` (backend-derived display label), `can_submit` (Create permission plus eligible invoice state), `can_resubmit` (Create permission plus eligible invoice state), `can_edit` (Update permission plus eligible upload or invoice state), `reviewed` (`true` when a review draft has been saved, otherwise `false`), `uploaded_at`, `invoice_number`, and `upload_status` (same value as raw `status`). For `CONFIRMED` uploads, `EXTRACTED`, `PENDING_APPROVAL`, `APPROVED`, `REJECTED`, and `EXPORTED` invoice states display as Confirmed, Submitted, Approved, Rejected, and Exported respectively. Missing links fall back to Confirmed; unrecognized linked invoice states display Status unavailable. The Reviewed column is independent of status.
@@ -158,7 +158,7 @@ Detailed responses (`GET /uploads/{id}`, `POST /uploads/{id}/text`, and `POST /u
 
 Format rules (a value that breaks one is a `422` on save and confirm): IDs are positive whole numbers (text accepted); dates `YYYY-MM-DD`; transaction currency 3 letters (stored upper case); optional `base_currency` is one of `USD`, `EUR`, `GBP`, `INR`, or `CAD`; amounts are non-negative **text** with at most 2 decimals (quantity and unit price 4), returned padded (`"45"` becomes `"45.00"`); text is trimmed and inner spaces collapsed, empty text means `null`; `invoice_number` at most 100 characters, `vendor_name` 200, `location` 1,000, line `description` 1,000, `project_code` 50; at most 200 lines. `conversion` is server-generated draft metadata: same-currency drafts use rate `1` and retain the transaction total; different currencies show `rate_unavailable` until an approved rate source exists. Base currency and conversion metadata are saved only in `REVIEW_JSON`; they do not change invoice columns or export mapping. `vendor_name` is the name as read, for display only; `vendor_id` is what is stored. The original `vendor.location` remains in the extraction JSON; the reviewer-edited `location` is stored in `INVOICES.VENDOR_LOCATION`.
 
-`Review` (response of `GET` and `PUT`):
+`Review` (response of `GET` and `POST`):
 
 ```json
 {
