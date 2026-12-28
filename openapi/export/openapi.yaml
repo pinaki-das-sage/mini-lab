@@ -5,7 +5,7 @@ info:
   description: |
     Read-only billing reports for users with Export read permission.
     Sign in to IntelliFlow Hub before using Try it out. The browser sends the existing session cookie.
-    The planned Intacct preview is a draft contract.
+    The export queue and Intacct payload previews are read-only.
 servers:
   - url: /api/index.php
 tags:
@@ -19,6 +19,8 @@ paths:
     $ref: './ap.yaml#/invoice'
   /export/vendor-spend:
     $ref: './dashboards.yaml#/vendorSpend'
+  /export/ready-bills:
+    $ref: './intacct-preview.yaml#/queue'
   /export/invoices/{invoiceId}/intacct-preview:
     $ref: './intacct-preview.yaml#/preview'
 components:

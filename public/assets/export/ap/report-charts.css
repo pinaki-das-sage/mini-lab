@@ -1,0 +1,74 @@
+/* Activity and workflow lead the report. Vendor and currency comparisons share the next row. */
+.ap[data-chart-theme] .ap-chart-grid { gap: 1rem; }
+.ap[data-chart-theme] .ap-chart-card { padding: clamp(.8rem, 1.6vw, 1.25rem); }
+.ap[data-chart-theme] .ap-chart-card .ap-plot:not([data-empty=true]) { height: 345px; }
+.ap-report-trend-layout { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.ap-report-trend-plot { min-height: 0; min-width: 0; position: relative; }
+.ap-report-trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .25rem .7rem;
+  list-style: none;
+  margin: 0;
+  padding: .25rem 0;
+  font-size: .72rem;
+}
+.ap-report-trend-legend li { display: flex; align-items: center; gap: .3rem; }
+.ap-report-trend-legend li span { width: .55rem; height: .55rem; border-radius: .15rem; }
+.ap-report-trend-summary { display: flex; align-items: center; gap: 1rem; padding: .25rem 0 .55rem; }
+.ap-report-trend-summary span { color: var(--ap-muted); font-size: .75rem; }
+.ap-report-trend-summary span + span { border-left: 1px solid var(--ap-line); padding-left: 1rem; }
+.ap-report-trend-summary strong { display: block; color: var(--ap-ink); font-size: 1rem; }
+
+.ap-report-status-layout { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: .35rem; }
+.ap-report-status-ring { position: relative; justify-self: center; width: min(100%, 290px); min-height: 0; }
+.ap-report-status-pie { width: 100%; height: 100%; position: relative; }
+.ap-report-status-total {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  color: var(--ap-ink);
+  text-align: center;
+}
+.ap-report-status-total strong { font-size: clamp(1rem, 2.4vw, 1.65rem); line-height: 1.15; }
+.ap-report-status-total span { color: var(--ap-muted); font-size: .72rem; }
+.ap-report-status-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .2rem;
+  max-height: 6.6rem;
+  overflow: auto;
+  padding: .25rem;
+}
+.ap .ap-report-status-legend button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: .4rem;
+  min-height: 2rem;
+  border-color: transparent;
+  font-size: .74rem;
+}
+.ap-report-status-legend strong { white-space: nowrap; }
+.ap-report-status-dot { width: .6rem; height: .6rem; border-radius: 50%; }
+
+@media (min-width: 851px) {
+  .ap[data-chart-theme] .ap-chart-grid { grid-template-columns: repeat(16, minmax(0, 1fr)); }
+  .ap[data-chart-theme] .ap-chart-card[data-widget=trend] { grid-column: span 10; }
+  .ap[data-chart-theme] .ap-chart-card[data-widget=approval] { grid-column: span 6; }
+  .ap[data-chart-theme] .ap-chart-card:is([data-widget=vendor], [data-widget=currency]) { grid-column: span 8; }
+}
+
+@media (max-width: 480px) {
+  .ap[data-chart-theme] .ap-chart-card .ap-plot:not([data-empty=true]) { height: 300px; }
+  .ap-report-status-ring { width: min(100%, 245px); }
+}
+
+.ap .ap-report-status-legend button[aria-pressed=true] {
+  background: var(--ap-wash);
+  border-color: var(--ap-accent);
+}

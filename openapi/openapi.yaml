@@ -3,7 +3,9 @@ info:
   title: IntelliFlow Hub API
   version: 0.1.0
   description: |
-    Includes the implemented Team 2 Ingestion API alongside the other API specifications.
+    Session, user administration, Master Data, Export dashboard, Ingestion, and Approvals operations are implemented.
+    Operations marked `x-status: planned` are draft contracts and are not yet available.
+    Server-side authorization uses the permission in `x-required-permission` where present.
     Ingestion uses its own runtime server path, including the configured APP_BASE_PATH.
 servers:
   - url: /api/index.php
@@ -17,8 +19,22 @@ paths:
     $ref: './common/starter-api.yaml#/users'
   /users/{userId}:
     $ref: './common/starter-api.yaml#/user'
+  /users/{userId}/update:
+    $ref: './common/starter-api.yaml#/userUpdate'
+  /users/{userId}/delete:
+    $ref: './common/starter-api.yaml#/userDelete'
   /master_data/vendors:
     $ref: './master_data/master-data.yaml#/vendors'
+  /master_data/vendors/payment_terms:
+    $ref: './master_data/master-data.yaml#/vendorPaymentTerms'
+  /master_data/vendors/{vendorId}:
+    $ref: './master_data/master-data.yaml#/vendor'
+  /master_data/vendors/{vendorId}/sync:
+    $ref: './master_data/master-data.yaml#/vendorSync'
+  /master_data/gl_accounts:
+    $ref: './master_data/master-data.yaml#/glAccounts'
+  /master_data/gl_accounts/{glAccountId}:
+    $ref: './master_data/master-data.yaml#/glAccount'
   /uploads:
     $ref: './ingestion/upload.yaml#/uploads'
   /uploads/{uploadId}:
@@ -68,7 +84,15 @@ paths:
   /approvals/level2/reject/{invoiceId}:
     $ref: './approvals/approvals.yaml#/level2Reject'
   /export/dashboard:
-    $ref: './export/dashboards.yaml#/dashboard'
+    $ref: './export/ap.yaml#/dashboard'
+  /export/dashboard/csv:
+    $ref: './export/ap.yaml#/csv'
+  /export/invoices/{invoiceId}:
+    $ref: './export/ap.yaml#/invoice'
+  /export/vendor-spend:
+    $ref: './export/dashboards.yaml#/vendorSpend'
+  /export/ready-bills:
+    $ref: './export/intacct-preview.yaml#/queue'
   /export/invoices/{invoiceId}/intacct-preview:
     $ref: './export/intacct-preview.yaml#/preview'
 components:

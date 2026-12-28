@@ -134,10 +134,13 @@ final class UserService
         $permissions = [];
         $isAdmin = $row['USER_ROLE'] === 'admin';
         foreach ($this->db->select('SELECT OBJECT_KEY, CAN_CREATE, CAN_READ, CAN_UPDATE, CAN_DELETE FROM APP_USER_PERMISSIONS WHERE USER_ID = :id', ['id' => (int) $row['USER_ID']]) as $permission) {
-            if (!array_key_exists($permission['OBJECT_KEY'], intelliFlowObjects())) { continue; }
-            if ($isAdmin && !in_array($permission['OBJECT_KEY'], intelliFlowApprovalLevelObjects(), true)) { continue; }
+            $object = $permission['OBJECT_KEY'];
+            if (!array_key_exists($object, intelliFlowObjects())) { continue; }
+            if ($isAdmin && !in_array($object, intelliFlowApprovalLevelObjects(), true)) { continue; }
+            $supported = intelliFlowObjectActions($object);
             foreach (intelliFlowActions() as $action) {
-                $permissions[$permission['OBJECT_KEY']][$action] = $permission['CAN_' . strtoupper($action)] === 'Y';
+                $permissions[$object][$action] = in_array($action, $supported, true)
+                    && $permission['CAN_' . strtoupper($action)] === 'Y';
             }
         }
         return ['id' => (int) $row['USER_ID'], 'username' => $row['USERNAME'], 'display_name' => $row['DISPLAY_NAME'], 'role' => $row['USER_ROLE'], 'active' => $row['IS_ACTIVE'] === 'Y', 'permissions' => $permissions];
@@ -183,8 +186,10 @@ final class UserService
         if (!is_array($permissions)) { throw new UserValidationException('Permissions must be an object keyed by registered object.'); }
         foreach ($permissions as $object => $actions) {
             if (!is_string($object) || !array_key_exists($object, intelliFlowObjects()) || !is_array($actions)) { throw new UserValidationException('Unknown permission object.'); }
+            $supported = intelliFlowObjectActions($object);
             foreach ($actions as $action => $allowed) {
                 if (!in_array($action, intelliFlowActions(), true) || !is_bool($allowed)) { throw new UserValidationException('Each permission must be a CRUD action with a boolean value.'); }
+                $permissions[$object][$action] = $allowed && in_array($action, $supported, true);
             }
         }
         $grantedLevels = array_filter(intelliFlowApprovalLevelObjects(), fn ($object) => ($permissions[$object][intelliFlowApprovalLevelAction()] ?? false) === true);

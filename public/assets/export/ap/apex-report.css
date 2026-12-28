@@ -1,0 +1,65 @@
+/* Layout adapted from the supplied Invoice & Expense Report prototype. */
+.ap .ap-prototype-only { display: none; }
+
+body:has(#ap-dashboard[data-chart-theme=apexcharts]) { background: #f4f6fb; }
+
+.ap[data-chart-theme=apexcharts] {
+  --ap-ink: #17233c;
+  --ap-muted: #4c5d77;
+  --ap-line: #dce4ef;
+  --ap-accent: #5144c9;
+  --ap-wash: #efedff;
+  --ap-surface: #f4f6fb;
+  --ap-card-radius: 16px;
+  --ap-shadow: none;
+  width: min(100%, 1280px);
+}
+
+.ap[data-chart-theme=apexcharts] .ap-standard-title { display: none; }
+.ap[data-chart-theme=apexcharts] h1.ap-prototype-only { display: block; }
+.ap[data-chart-theme=apexcharts] .ap-heading {
+  background: #211b4d;
+  color: #fff;
+  border: 0;
+  border-radius: 20px;
+}
+.ap[data-chart-theme=apexcharts] .ap-heading :is(p, label) { color: #e1dcff; }
+.ap[data-chart-theme=apexcharts] .ap-filters { background: #fff; }
+
+.ap[data-chart-theme=apexcharts] .ap-quick-views {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  flex-wrap: wrap;
+  margin-bottom: .75rem;
+}
+.ap-quick-views > span { color: var(--ap-muted); font-size: .8rem; }
+.ap[data-chart-theme=apexcharts] .ap-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+}
+.ap[data-chart-theme=apexcharts] .ap-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ap[data-chart-theme=apexcharts] .ap-kpis [data-metric=documents] { border-top: 4px solid #5548d6; }
+.ap[data-chart-theme=apexcharts] .ap-bill-value { order: 1; border-top: 4px solid #007e73; }
+.ap[data-chart-theme=apexcharts] .ap-kpis [data-metric=pending] { order: 2; border-top: 4px solid #a55b00; }
+.ap[data-chart-theme=apexcharts] .ap-kpis [data-metric=rejected] {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  flex-direction: column;
+  gap: .35rem;
+  padding: .9rem 1rem;
+  border-top: 4px solid #b53d61;
+  border-radius: var(--ap-card-radius);
+  order: 3;
+}
+.ap[data-chart-theme=apexcharts] .ap-kpis [data-metric=rejected] strong { font-size: clamp(1.4rem, 3vw, 2rem); }
+.ap[data-chart-theme=apexcharts] .ap-kpis [data-metric=rejected] small { color: var(--ap-muted); }
+.ap[data-chart-theme=apexcharts] .ap-kpis :is([data-metric=ready], [data-metric=exceptions]) { display: none; }
+
+.ap[data-chart-theme=apexcharts] .ap-chart-card { border: 1px solid var(--ap-line); }
+currency]) { grid-column: span 8; }
+}
+
+@media (max-width: 850px) {
+  .ap[data-chart-theme=apexcharts] .ap-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ap[data-char

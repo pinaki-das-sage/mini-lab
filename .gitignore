@@ -10,6 +10,7 @@
 /app/config/ai.php
 /vendor/
 /storage/smarty/
+/storage/cache/master-data/
 
 # User-uploaded source documents and generated exports are runtime data.
 /storage/uploads/*

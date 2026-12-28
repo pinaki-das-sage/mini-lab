@@ -35,7 +35,8 @@
 
     function updatePermissionVisibility() {
         const isAdmin = role.value === 'admin';
-        document.getElementById('preset-buttons').hidden = isAdmin;
+        const presetButtons = document.getElementById('preset-buttons');
+        if (presetButtons) presetButtons.hidden = isAdmin;
         document.querySelectorAll('#permission-editor tbody tr').forEach((row) => {
             row.hidden = isAdmin && !row.hasAttribute('data-admin-grantable');
         });
@@ -51,7 +52,7 @@
     function applyPreset(name) {
         const preset = PRESETS[name];
         form.querySelectorAll('[data-object]').forEach((checkbox) => {
-            checkbox.checked = (preset[checkbox.dataset.object] || []).includes(checkbox.dataset.action);
+            checkbox.checked = !checkbox.disabled && (preset[checkbox.dataset.object] || []).includes(checkbox.dataset.action);
         });
     }
 
@@ -64,7 +65,7 @@
         form.elements.active.checked = user ? user.active : true;
         form.elements.password.required = !user;
         form.querySelectorAll('[data-object]').forEach((checkbox) => {
-            checkbox.checked = !!(user && user.permissions && user.permissions[checkbox.dataset.object] && user.permissions[checkbox.dataset.object][checkbox.dataset.action]);
+            checkbox.checked = !checkbox.disabled && user?.permissions?.[checkbox.dataset.object]?.[checkbox.dataset.action] === true;
         });
         document.getElementById('editor-title').textContent = user ? 'Edit user' : 'New user';
         updatePermissionVisibility();
@@ -142,7 +143,7 @@
         const permissions = {};
         form.querySelectorAll('[data-object]').forEach((checkbox) => {
             if (!permissions[checkbox.dataset.object]) permissions[checkbox.dataset.object] = {};
-            permissions[checkbox.dataset.object][checkbox.dataset.action] = checkbox.checked;
+            permissions[checkbox.dataset.object][checkbox.dataset.action] = !checkbox.disabled && checkbox.checked;
         });
         const id = form.elements.id.value;
         const payload = {
@@ -154,7 +155,7 @@
         };
         if (form.elements.password.value) payload.password = form.elements.password.value;
         try {
-            await request(id ? '/users/' + id : '/users', { method: 'POST', body: JSON.stringify(payload) });
+            await request(id ? '/users/' + id + '/update' : '/users', { method: 'POST', body: JSON.stringify(payload) });
             editor.hidden = true;
             await loadUsers();
             showMessage(id ? 'User updated.' : 'User created.');

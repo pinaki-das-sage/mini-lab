@@ -1,37 +1,44 @@
-dashboard:
+vendorSpend:
   get:
     tags: [Export]
-    operationId: getInvoiceDashboard
-    summary: Read invoice totals by status
-    x-status: planned
+    operationId: getVendorSpend
+    summary: Read USD invoice totals by vendor
+    description: Sum invoice totals by vendor ID and name. The default includes all invoice statuses.
     x-required-permission: exports.read
     security:
       - sessionCookie: []
     parameters:
-      - name: from
+      - name: status
         in: query
-        description: Inclusive earliest invoice date.
-        schema: {type: string, format: date}
-      - name: to
-        in: query
-        description: Inclusive latest invoice date.
-        schema: {type: string, format: date}
+        description: Filter to one invoice status. An omitted or empty value includes all statuses.
+        schema:
+          type: string
+          enum: ['', DRAFT, EXTRACTED, PENDING_REVIEW, PENDING_APPROVAL, PARTIALLY_APPROVED, APPROVED, REJECTED, EXPORTED, EXPORT_FAILED]
     responses:
       '200':
-        description: Invoice counts grouped by local status.
+        description: USD totals for vendors with matching invoices. The array is empty if no invoices match.
         content:
           application/json:
             schema:
               type: object
-              required: [countsByStatus]
+              required: [currency, vendors]
               properties:
-                countsByStatus:
-                  type: object
-                  additionalProperties: {type: integer, minimum: 0}
+                currency: {type: string, const: USD}
+                vendors:
+                  type: array
+                  items:
+                    type: object
+                    required: [vendorId, vendor, amount]
+                    properties:
+                      vendorId: {type: string}
+                      vendor: {type: string}
+                      amount: {type: number, minimum: 0}
       '401':
         $ref: '../common/errors.yaml#/Unauthorized'
       '403':
         $ref: '../common/errors.yaml#/Forbidden'
+      '405':
+        $ref: './ap.yaml#/responses/MethodNotAllowed'
       '422':
         $ref: '../common/errors.yaml#/InvalidRequest'
       '500':

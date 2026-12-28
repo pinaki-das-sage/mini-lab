@@ -2,8 +2,8 @@ vendors:
   get:
     tags: [Master Data]
     operationId: listVendors
-    summary: List vendor reference records
-    x-status: planned
+    summary: List Sage Intacct and unsynchronized Oracle vendors
+    x-status: implemented
     x-required-permission: vendors.read
     security:
       - sessionCookie: []
@@ -11,25 +11,30 @@ vendors:
       - name: search
         in: query
         description: Match a vendor code or name.
-        schema: {type: string}
+        schema: {type: string, maxLength: 100}
+      - name: status
+        in: query
+        description: Filter by normalized vendor status.
+        schema: {type: string, enum: [ACTIVE, ACTIVE_NON_POSTING, INACTIVE]}
+      - name: refresh
+        in: query
+        description: Bypass the Sage Intacct query cache when set to 1.
+        schema: {type: integer, enum: [1]}
     responses:
       '200':
-        description: Vendor records matching the optional search.
+        description: A merged, sorted list. When Sage Intacct is unavailable, the Oracle list is returned with a warning.
         content:
           application/json:
             schema:
               type: object
-              required: [vendors]
+              required: [success, data]
               properties:
-                vendors:
+                success: {type: boolean, const: true}
+                warning: {type: string}
+                data:
                   type: array
                   items:
-                    type: object
-                    required: [id, code, name]
-                    properties:
-                      id: {type: integer, minimum: 1}
-                      code: {type: string}
-                      name: {type: string}
+                    $ref: '#/Vendor'
       '401':
         $ref: '../common/errors.yaml#/Unauthorized'
       '403':
@@ -38,3 +43,316 @@ vendors:
         $ref: '../common/errors.yaml#/InvalidRequest'
       '500':
         $ref: '../common/errors.yaml#/ServerError'
+  post:
+    tags: [Master Data]
+    operationId: createVendor
+    summary: Create a vendor
+    description: Create permission permits any valid initial status, including INACTIVE.
+    x-status: implemented
+    x-required-permission: vendors.create
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/CreateVendorRequest'}
+    responses:
+      '201':
+        description: Vendor created. The record is returned only with vendors.read; otherwise an acknowledgement is returned.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success]
+              oneOf:
+                - required: [data]
+                - required: [message]
+              properties:
+                success: {type: boolean, const: true}
+                data: {$ref: '#/Vendor'}
+                message: {type: string}
+      '400': {$ref: '#/BadRequest'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
+      '409': {$ref: '#/Conflict'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+vendorPaymentTerms:
+  get:
+    tags: [Master Data]
+    operationId: listVendorPaymentTerms
+    summary: List active Sage Intacct payment terms for Vendor creation
+    description: Returns each term's configured name as both the identifier and display name.
+    x-status: implemented
+    x-required-permission: vendors.create
+    security:
+      - sessionCookie: []
+    responses:
+      '200':
+        description: Active payment terms from Sage Intacct.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, data]
+              properties:
+                success: {type: boolean, const: true}
+                data:
+                  type: array
+                  items:
+                    type: object
+                    required: [id, name]
+                    properties:
+                      id: {type: string, minLength: 1}
+                      name: {type: string, minLength: 1}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '503':
+        description: Sage Intacct payment terms could not be retrieved or the integration is not configured.
+        content:
+          application/json:
+            schema: {$ref: '../common/errors.yaml#/Error'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+vendor:
+  get:
+    tags: [Master Data]
+    operationId: getVendor
+    summary: Retrieve an Oracle or Sage Intacct vendor
+    x-status: implemented
+    x-required-permission: vendors.read
+    security:
+      - sessionCookie: []
+    parameters:
+      - name: vendorId
+        in: path
+        required: true
+        description: Oracle vendor ID by default, or the Sage Intacct REST key when source is intacct.
+        schema: {type: string, pattern: '^[A-Za-z0-9_-]{1,50}$'}
+      - name: source
+        in: query
+        schema: {type: string, enum: [oracle, intacct], default: oracle}
+    responses:
+      '200':
+        description: The vendor record.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, data]
+              properties:
+                success: {type: boolean, const: true}
+                data: {$ref: '#/Vendor'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '503': {$ref: '#/IntacctUnavailable'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+vendorSync:
+  post:
+    tags: [Master Data]
+    operationId: syncVendor
+    summary: Synchronize an Oracle vendor with Sage Intacct
+    description: Requires both vendors.read and vendors.create. Links an existing matching vendor or creates one in Sage Intacct.
+    x-status: implemented
+    x-required-permission: vendors.create
+    security:
+      - sessionCookie: []
+        csrfToken: []
+    parameters:
+      - name: vendorId
+        in: path
+        required: true
+        description: Oracle vendor ID.
+        schema: {type: integer, minimum: 1}
+    responses:
+      '200':
+        description: The Sage Intacct vendor and its Oracle synchronization comments.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, data]
+              properties:
+                success: {type: boolean, const: true}
+                data: {$ref: '#/Vendor'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/ForbiddenOrCsrf'}
+      '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '409': {$ref: '#/Conflict'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '503': {$ref: '#/IntacctUnavailable'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+glAccounts:
+  get:
+    tags: [Master Data]
+    operationId: listGLAccounts
+    summary: List Sage Intacct GL accounts
+    x-status: implemented
+    x-required-permission: gl_accounts.read
+    security:
+      - sessionCookie: []
+    parameters:
+      - name: search
+        in: query
+        description: Match an account number or name.
+        schema: {type: string, maxLength: 100}
+      - name: active
+        in: query
+        description: Filter by active state.
+        schema: {type: string, enum: ['Y', 'N']}
+      - name: accountType
+        in: query
+        description: Filter GL accounts by account type.
+        schema: {type: string, enum: [balanceSheet, incomeStatement]}
+      - name: normalBalance
+        in: query
+        description: Filter GL accounts by normal balance.
+        schema: {type: string, enum: [debit, credit]}
+      - name: closingType
+        in: query
+        description: Filter GL accounts by period-end closing type.
+        schema: {type: string, enum: ['non-closing account', 'closing account']}
+      - name: refresh
+        in: query
+        description: Bypass the Sage Intacct query cache when set to 1.
+        schema: {type: integer, enum: [1]}
+    responses:
+      '200':
+        description: GL-account records matching the optional filters; supplied filters are combined using AND.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, data]
+              properties:
+                success: {type: boolean, const: true}
+                data:
+                  type: array
+                  items:
+                    $ref: '#/GLAccount'
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '422': {$ref: '../common/errors.yaml#/InvalidRequest'}
+      '503': {$ref: '#/IntacctUnavailable'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+glAccount:
+  get:
+    tags: [Master Data]
+    operationId: getGLAccount
+    summary: Retrieve a Sage Intacct GL account
+    x-status: implemented
+    x-required-permission: gl_accounts.read
+    security:
+      - sessionCookie: []
+    parameters:
+      - name: glAccountId
+        in: path
+        required: true
+        description: Sage Intacct REST key.
+        schema: {type: string, pattern: '^[A-Za-z0-9_-]{1,50}$'}
+    responses:
+      '200':
+        description: The GL-account record.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, data]
+              properties:
+                success: {type: boolean, const: true}
+                data: {$ref: '#/GLAccount'}
+      '401': {$ref: '../common/errors.yaml#/Unauthorized'}
+      '403': {$ref: '../common/errors.yaml#/Forbidden'}
+      '404': {$ref: '../common/errors.yaml#/NotFound'}
+      '503': {$ref: '#/IntacctUnavailable'}
+      '500': {$ref: '../common/errors.yaml#/ServerError'}
+BadRequest:
+  description: The request body is not valid JSON.
+  content:
+    application/json:
+      schema: {$ref: '../common/errors.yaml#/Error'}
+Conflict:
+  description: The identifier conflicts with an existing record or a synchronization needs reconciliation.
+  content:
+    application/json:
+      schema: {$ref: '../common/errors.yaml#/Error'}
+IntacctUnavailable:
+  description: Sage Intacct is unavailable or the integration configuration could not be used.
+  content:
+    application/json:
+      schema: {$ref: '../common/errors.yaml#/Error'}
+Vendor:
+  type: object
+  required: [id, code, name, status, source]
+  properties:
+    id:
+      description: Oracle vendor ID or Sage Intacct REST key, depending on source.
+      oneOf:
+        - {type: integer, minimum: 1}
+        - {type: string, pattern: '^[A-Za-z0-9_-]{1,50}$'}
+    code: {type: string}
+    name: {type: [string, 'null']}
+    legal_name: {type: [string, 'null'], maxLength: 200}
+    email_address: {type: [string, 'null']}
+    phone_number: {type: [string, 'null']}
+    payment_term_code:
+      type: [string, 'null']
+      description: Stored payment-term identifier, with original capitalization and spaces.
+    currency_code: {type: [string, 'null']}
+    intacct_vendor_id: {type: [string, 'null']}
+    status: {type: string}
+    source:
+      type: string
+      enum: [oracle, intacct, MOCK]
+      description: Oracle create and legacy detail responses retain the existing MOCK source value.
+    can_sync: {type: boolean}
+    comments: {type: [string, 'null'], maxLength: 2000}
+    href: {type: string}
+    details: {type: object, additionalProperties: true}
+CreateVendorRequest:
+  type: object
+  additionalProperties: false
+  required: [vendor_code, vendor_name]
+  examples:
+    - vendor_code: SWAGGER-V001
+      vendor_name: Swagger Test Vendor
+      email_address: swagger@example.com
+      phone_number: '9876543210'
+      payment_term_code: Net 60
+      currency_code: USD
+      status: ACTIVE
+  properties:
+    vendor_code: {type: string, minLength: 1, maxLength: 30}
+    vendor_name: {type: string, minLength: 1, maxLength: 200}
+    legal_name: {type: [string, 'null'], maxLength: 200}
+    email_address: {type: [string, 'null'], format: email, maxLength: 254}
+    phone_number: {type: [string, 'null'], maxLength: 50}
+    tax_id: {type: [string, 'null'], maxLength: 50}
+    payment_term_code:
+      type: string
+      minLength: 1
+      maxLength: 20
+      default: NET30
+      description: Nonblank payment-term identifier. Capitalization and spaces are preserved.
+    currency_code: {type: string, pattern: '^[A-Za-z]{3}$'}
+    status: {type: string, enum: [ACTIVE, ACTIVE_NON_POSTING, INACTIVE]}
+GLAccount:
+  type: object
+  required: [id, number, name, account_type, accountType, normalBalance, closingType, active, source]
+  properties:
+    id: {type: string, pattern: '^[A-Za-z0-9_-]{1,50}$'}
+    number: {type: string}
+    name: {type: [string, 'null']}
+    account_type: {type: [string, 'null']}
+    accountType: {type: [string, 'null'], enum: [balanceSheet, incomeStatement, null]}
+    normalBalance: {type: [string, 'null'], enum: [debit, credit, null]}
+    closingType: {type: [string, 'null'], enum: ['non-closing account', 'closing account', null]}
+    intacct_gl_account_id: {type: string}
+    active: {type: boolean}
+    status: {type: string}
+    source: {type: string, const: intacct}
+    href: {type: string}
+    details: {type: object, additionalProperties: true}

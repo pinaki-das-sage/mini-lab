@@ -6,17 +6,17 @@ Purpose: Gives Team 1 a practical onboarding brief, starter tasks, and completio
 
 # Team 1 brief — Master Data
 
-The team page is currently a placeholder. Login, Smarty views, the Oracle schema, and user permissions are shared foundations; master-data CRUD remains to be implemented. Use the registered `vendors` and `gl_accounts` permissions in server-side actions.
+The Master Data UI and API support listing and viewing vendors and GL accounts. Vendor creation uses `POST /master_data/vendors` and requires `vendors.create` and a valid CSRF token. Login, Smarty views, the Oracle schema, and user permissions are shared foundations.
 
 ## Your mission
 
-Build the trustworthy reference data that every other IntelliFlow Hub module uses. Your first users need to create, find, view, and maintain vendors and GL accounts without introducing duplicates or unsafe SQL.
+Provide the reference data that other IntelliFlow Hub modules use. Users can create vendors and find and view both vendors and GL accounts.
 
 ## You own
 
 - `VENDORS` and `GL_ACCOUNTS` records.
 - Local business identifiers (`VENDOR_CODE`, `ACCOUNT_NUMBER`) and Intacct mapping identifiers (`INTACCT_VENDOR_ID`, `INTACCT_GL_ACCOUNT_ID`).
-- Input validation and friendly validation errors for vendor and GL-account screens.
+- Input validation and validation errors for vendor creation and reference-data filters.
 - Read-only lookup data that Teams 2 and 3 can reuse when they verify invoices and assign GL codes.
 
 ## You do not own
@@ -30,8 +30,8 @@ Build the trustworthy reference data that every other IntelliFlow Hub module use
 1. Read the [master data migrations](../../database/001-master-data), especially the `VENDORS` and `GL_ACCOUNTS` constraints.
 2. Run `./migration.sh --with-seed` in a disposable development schema and inspect the 50 sample records of each type.
 3. Read `../common/db/class.db.php`. Every SQL value must be passed as a named bind variable.
-4. Build a read-only vendor list first. Display vendor code, name, term, status, and Intacct mapping ID.
-5. Add a bound search by vendor name or code before creating an add/edit form.
+4. Use the existing authenticated GET endpoints for vendor and GL-account lookups.
+5. Use the Vendor form to create records with the existing POST endpoint.
 
 ## Suggested task order
 
@@ -40,21 +40,20 @@ Build the trustworthy reference data that every other IntelliFlow Hub module use
 | 1 | Draw the vendor and GL-account field list | Translate schema into UI needs | One-page field/reference map |
 | 2 | Build vendor and GL list pages | `select()` and HTML escaping | Two read-only lists with empty states |
 | 3 | Add search and status filters | Named OCI binds and query parameters | Search works without SQL concatenation |
-| 4 | Add create forms | Server-side validation | New vendor and GL-account records |
-| 5 | Add guarded edit forms | Unique-constraint error handling | Updates change `UPDATED_AT` |
-| 6 | Provide lookup endpoints/helpers | Reusable module boundaries | Team 2/3 can select active vendors/GL accounts |
+| 4 | Add the Vendor create form | Server-side validation | New vendor records |
+| 5 | Provide lookup endpoints/helpers | Reusable module boundaries | Team 2/3 can select active vendors/GL accounts |
 
 ## Important rules
 
 - Treat database constraints as the final protection, but still validate input in PHP so users receive clear messages.
-- Do not use `SELECT MAX(VENDOR_ID) + 1`. Insert with `VENDORS_SEQ.NEXTVAL` or `GL_ACCOUNTS_SEQ.NEXTVAL` in reviewed SQL.
+- Use `VENDORS_SEQ.NEXTVAL` for vendor inserts.
 - `INTACCT_VENDOR_ID` and `INTACCT_GL_ACCOUNT_ID` are local mapping fields, not proof that any record was sent to Sage Intacct.
 - Keep vendor tax IDs masked in list pages. Do not log tax IDs.
 - Payment terms are currently controlled values in `VENDORS.PAYMENT_TERM_CODE`; do not add a new table without agreeing a schema change with the cohort.
 
 ## Definition of done
 
-- A user can list, search, create, and update vendors and GL accounts.
+- A user can list, search, and view vendors and GL accounts, and create vendors.
 - Duplicate codes and invalid status/term values show useful errors and do not corrupt data.
 - Every query containing a value uses a named bind through `OracleDatabase`.
 - Team 2 can obtain active vendors, and Team 3 can obtain active GL accounts, without copying SQL into their modules.

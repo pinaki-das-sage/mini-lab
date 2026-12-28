@@ -237,6 +237,22 @@ Create and update requests use JSON like the example below. `active` is a boolea
 
 JSON files cannot contain comment headers. The purpose, author and copyright metadata for `composer.json` and the generated `composer.lock` are stored in their valid JSON metadata fields. Installed third-party files retain their own license and attribution.
 
+## Swagger UI
+
+Open **`/docs/index.php`** relative to the public root. The shared page uses [Swagger UI 5.34.1 from jsDelivr](https://www.jsdelivr.com/package/npm/swagger-ui-dist?version=5.34.1) and the current IntelliFlow Hub session. Complete API opens by default for administrators. Other users see their permitted team specifications and start with the first available one.
+
+| Selection | OpenAPI entry point | Required read permission |
+| --- | --- | --- |
+| Complete API | `openapi/openapi.yaml` | Users (administrator) |
+| Master Data | `openapi/master_data/openapi.yaml` | Vendors |
+| Ingestion | `openapi/ingestion/openapi.yaml` | Invoices |
+| Approvals | `openapi/approvals/openapi.yaml` | Approvals |
+| Export | `openapi/export/openapi.yaml` | Exports |
+
+The browser requests the selected entry point and the fragments it references. Successful requests are reused for the life of the page. Operations marked `x-status: planned` remain draft contracts. **Try it out** uses the current session cookie and follows each API's existing authorization and CSRF requirements.
+
+To add a contract, put its path item in the owning team's folder and reference it from that team's entry point and `openapi/openapi.yaml`. Add an exact route and its read permission to the allowlist in `app/common/view/openapi.php`. Register an entry in the page catalog when adding a dropdown choice. Keep the directory-relative references intact and test the new route with an authorized user and a user without that permission.
+
 ## Team ownership rules
 
 - Team 1 will own vendor and GL-account lifecycle code. It does not directly edit approval state.

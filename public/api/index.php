@@ -61,6 +61,22 @@ try {
         intelliFlowSignOut();
         apiReply(200, ['message' => 'Signed out.']);
     }
+    if ($path === 'export/vendor-spend') {
+        require_once dirname(__DIR__, 2) . '/app/export/api/vendor_spend.php';
+        intelliFlowExportVendorSpendApi($user, $method);
+    }
+    if (in_array($path, ['export/dashboard', 'export/dashboard/csv'], true)) {
+        require_once dirname(__DIR__, 2) . '/app/export/api/ap_dashboard.php';
+        intelliFlowApDashboardApi($user, $method, $path === 'export/dashboard' ? 'dashboard' : 'csv');
+    }
+    if ($path === 'export/ready-bills' || preg_match('#^export/invoices/([^/]+)/intacct-preview$#D', $path, $previewPath)) {
+        require_once dirname(__DIR__, 2) . '/app/export/api/intacct_preview.php';
+        intelliFlowIntacctPreviewApi($user, $method, $previewPath[1] ?? null);
+    }
+    if (preg_match('#^export/invoices/([^/]+)$#D', $path, $invoicePath)) {
+        require_once dirname(__DIR__, 2) . '/app/export/api/ap_dashboard.php';
+        intelliFlowApDashboardApi($user, $method, 'invoice', $invoicePath[1]);
+    }
     // Team routes check their own permissions, so they run before the administrator-only user API below.
     if (str_starts_with($path, 'approvals/')) {
         require_once dirname(__DIR__, 2) . '/app/approvals/api/routes.php';
@@ -68,28 +84,41 @@ try {
             intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null), 'apiBody');
         apiReply($status, $reply);
     }
+    if ($path === 'master_data' || str_starts_with($path, 'master_data/')) {
+        require_once dirname(__DIR__, 2) . '/app/master_data/api/APIHandler.php';
+        [$status, $reply] = APIHandler::handle($method, $path, $user);
+        apiReply($status, $reply);
+    }
     if (!intelliFlowCan($user, 'users', 'read')) { apiReply(403, ['error' => 'Only administrators can manage users.']); }
+    if (preg_match('#^users(?:/([1-9][0-9]{0,11})(?:/(update|delete))?)?$#D', $path, $match)) {
+        $id = isset($match[1]) ? (int) $match[1] : null;
+        $action = $match[2] ?? null;
+        $allowedMethods = $id === null ? ['GET', 'POST'] : ($action === null ? ['GET', 'POST'] : ['POST']);
+        if (!in_array($method, $allowedMethods, true)) {
+            header('Allow: ' . implode(', ', $allowedMethods));
+            apiReply(405, ['error' => 'Method not allowed.']);
+        }
+        if ($method === 'POST' && !intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
+            apiReply(403, ['error' => 'Invalid CSRF token.']);
+        }
+
+        $service = intelliFlowUserService();
+        if ($method === 'GET') {
+            if ($id === null) { apiReply(200, ['users' => array_map('apiUser', $service->listUsers())]); }
+            apiReply(200, ['user' => apiUser($service->getUser($id))]);
+        }
+        if ($id === null) { apiReply(201, ['user' => apiUser($service->create(apiBody()))]); }
+        if ($action === 'update' || ($action === null && $method === 'POST')) { apiReply(200, ['user' => apiUser($service->update($id, apiBody()))]); }
+        $service->delete($id);
+        apiReply(200, ['message' => 'User deleted.']);
+    }
     if (in_array($method, ['POST', 'PUT', 'DELETE'], true) && !intelliFlowValidCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
         apiReply(403, ['error' => 'Invalid CSRF token.']);
     }
     if ($path === 'objects' && $method === 'GET') {
         apiReply(200, ['objects' => intelliFlowObjects(), 'actions' => intelliFlowActions()]);
     }
-    $service = intelliFlowUserService();
-    if ($path === 'users' && $method === 'GET') { apiReply(200, ['users' => array_map('apiUser', $service->listUsers())]); }
-    if ($path === 'users' && $method === 'POST') { apiReply(201, ['user' => apiUser($service->create(apiBody()))]); }
-    if (preg_match('#^users/([1-9][0-9]{0,11})$#D', $path, $match)) {
-        $id = (int) $match[1];
-        if ($method === 'GET') { apiReply(200, ['user' => apiUser($service->getUser($id))]); }
-        if ($method === 'POST') { apiReply(200, ['user' => apiUser($service->update($id, apiBody()))]); }
-        apiReply(405, ['error' => 'Method not allowed.']);
-    }
-    if (preg_match('#^users/([1-9][0-9]{0,11})/delete$#D', $path, $match)) {
-        if ($method !== 'POST') { apiReply(405, ['error' => 'Method not allowed.']); }
-        $service->delete((int) $match[1]);
-        apiReply(200, ['message' => 'User deleted.']);
-    }
-    if ($path === 'users' || $path === 'session' || $path === 'objects') { apiReply(405, ['error' => 'Method not allowed.']); }
+    if ($path === 'session' || $path === 'objects') { apiReply(405, ['error' => 'Method not allowed.']); }
     apiReply(404, ['error' => 'Endpoint not found.']);
 } catch (UserValidationException $exception) {
     apiReply(422, ['error' => $exception->getMessage()]);

@@ -1,13 +1,86 @@
-<!--
-Purpose: Defines Team 4's initial module boundary for finance analytics and Sage Intacct-ready payload generation.
-@author    Pinaki Das <pinaki.das@sage.com>
-@copyright 2026 Sage Intacct Corporation, All Rights Reserved
--->
+# Export dashboard
 
-# Team 4 — Finance Dashboard and Export
+The Export module provides one permission-checked Finance overview at `/export/index.php`, with five metrics,
+four interactive charts, work queues, bill details and approval-cycle metrics.
 
-**Current state:** The schema, login, shared Smarty layout, and permission registry exist. The Export page is a placeholder; dashboards and payload previews are not implemented. The optional sample-data migration is designed to provide 50 invoices across several statuses.
+Use the **Chart library** dropdown to switch between Chart.js, Apache ECharts, D3.js and ApexCharts on this page.
+All chart panels and reports stay available when switching. The default renderer and enabled engines are configured
+in `app/export/services/dashboard_config.php` (`charts.default` and `charts.engines`). Previous `?view=overview`,
+`?view=studio`, `?view=chartjs`, `?view=echarts` and `?view=ap` links open this same dashboard.
+Bookmarks can use the `engine` query parameter to select an initial chart library.
 
-The team owns read-only dashboard queries, charts, and transformations of approved local records into preview payloads for Sage Intacct AP Bills and Vendors. Use the shared Smarty layout and enforce applicable `exports` permissions in server-side actions.
+## Configurable data feeder
 
-Do not mark a record exported merely because JSON was generated. A later, approved integration design must distinguish payload preview, delivery attempt, accepted response, and failed response, and must validate the current `/v1/purchasing/bills` and `/v1/accounts-payable/vendors` contract before live integration.
+`dashboard_config.php` contains **public browser settings only**. The default configuration uses REST:
+
+```php
+'loader' => 'rest',
+'module' => null,
+'settings' => ['url' => '../api/index.php/export'],
+```
+
+Flow: Smarty view -> dashboard controller -> data feeder -> configured loader -> authenticated API -> shared Oracle wrapper.
+The chart manager consumes a separate, library-independent model built by `chart-data.js`.
+
+To add a source, provide a same-origin JavaScript module exporting `createLoader(settings)`, set `module` to its
+public URL and select its name in `loader`. A factory can also be registered with `registerDataLoader(name, factory)`.
+Every loader implements these asynchronous operations:
+
+| Operation | Return contract |
+| --- | --- |
+| `loadReport(URLSearchParams, AbortSignal)` | Full dashboard response from the Export OpenAPI contract |
+| `loadInvoices(URLSearchParams, AbortSignal)` | `{ invoices, total, page, pages }` for the matching table page |
+| `loadInvoice(id, AbortSignal)` | `{ invoice, items, history, attentionReasons }` |
+| `downloadCsv(URLSearchParams, AbortSignal)` | CSV `Blob` covering all matching rows |
+
+The feeder validates report/page/detail responses and propagates cancellation. New loaders must preserve all
+filter semantics, permissions, currencies and error behavior. An Oracle-specific loader must call a protected server
+endpoint; database queries, OCI8 and credentials never belong in browser modules or this public configuration.
+The existing REST source already reads Oracle. No alternative database driver or connection is introduced here.
+
+## Interactions and correctness
+
+- Global filters, search, bill status and active-filter chips are grouped above the charts.
+- Bill value shows the total for the current filters. In All currencies mode it lists separate totals per currency; no exchange conversion or mixed-currency sum is performed.
+- The trend uses invoice dates, fills zero-activity periods and displays at most 120 calendar periods. Exported,
+  approved-awaiting-export and in-progress bills are separate segments. Selecting a segment filters dates and progress.
+- The Workflow status chart always allows selecting Bill value. Its inline currency chooser applies the selected currency to the dashboard, then displays monetary values; while awaiting a currency, the chart shows a prompt instead of combining currencies.
+- Vendor count/value/name ranking is performed over all matching vendors before limiting to twelve. Value requires
+  a single currency. Currency totals are never added across currencies.
+- A locally ready bill must be approved, have a nonblank Intacct vendor mapping, contain at least one line, have a GL
+  account on every line, and lack delivery markers. This does not replace final payload validation or change approval.
+- Details explain missing lines/coding, vendor setup, rejected/review states, approval aging and export failures.
+- During report loading old charts are dimmed, inert and their callbacks invalidated. Failed engine changes preserve
+  the current charts; CDN scripts are requested only when needed and cached for the page session.
+- Expense is explicitly unavailable in the selector; the current schema contains invoice documents only.
+- Filters, page, sort, measures and engine are stored in the URL. Reload and Back/Forward restore them. Named views
+  can be saved explicitly in browser storage, namespaced by account and application path. They are not server-shared.
+- Table sorting/paging uses `GET /api/index.php/export/dashboard?section=invoices`, which avoids report aggregates and
+  filter-option queries. Ordinary paging takes two SQL queries; approval-aging queues additionally read schema metadata.
+  Refresh reloads the full report; changes in the matching count during paging also trigger a full refresh.
+- CSV includes all matching rows (up to 50,000), keeps the selected sorting and neutralizes spreadsheet formulas.
+
+The documented Intacct preview remains a planned contract. Dashboard viewing, CSV and local eligibility checks do
+not deliver invoices or set their status to exported.
+
+## Extension and verification
+
+Chart adapters in `public/assets/export/ap/charts/` export `renderChart(container, model, applyFilter)` and return
+`destroy()` and `resize()`. Register an adapter and its pinned script in `charts/manager.js`, then enable its key in
+`dashboard_config.php`. Trend adapters must merge the selected series filter with the period filter.
+The manager owns staging, switching, stale-event guards and disposal.
+
+```sh
+php app/export/tests/test_ap_dashboard.php
+php app/export/tests/test_export_query.php
+python3 app/export/tests/test_export_sql.py
+node app/export/tests/test_ap_modules.mjs
+python3 app/export/tests/test_ap_browser.py
+python3 tests/test_http.py
+```
+
+Use a current Node runtime with ES-module syntax detection for the module tests. PHP report and HTTP tests require
+PDO SQLite; browser checks require Chromium, Composer dependencies and network access to the chart CDNs.
+`PHP_BIN` and `CHROMIUM_BIN` can select test executables. Fixtures and Smarty compilation run in temporary copies.
+An optional `EXPORT_REVIEW_SCREENSHOTS` directory captures the dashboard with different engines at desktop and mobile sizes.
+Oracle-specific SQL and production connectivity still require validation against the configured Oracle environment.
