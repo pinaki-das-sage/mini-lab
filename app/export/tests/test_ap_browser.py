@@ -662,14 +662,14 @@ def check_export_workflow(cdp, base, cookie):
     assert cdp.evaluate("window.copiedPreviewText") == preview_text
     assert result["result"]["value"].replace("\r\n", "\n") == preview_text
     copied = json.loads(result["result"]["value"])
-    assert copied["referenceNumber"] == "ref-arc" and copied["term"] == {"id": "NET30"}
+    assert copied["referenceNumber"] == "ref-arc" and "term" not in copied
     assert [line["txnAmount"] for line in copied["lines"]] == ["20.00", "20.00", "60.00"]
     assert not any(f'"{key}"' in preview_text for key in (
         "taxEntries", "purchasingTaxDetail", "txnTaxAmount", "taxSolution", "isTaxInclusive"
     ))
     copied_line = copied["lines"][2]
     assert copied_line["txnAmount"] == "60.00"
-    assert copied_line["dimensions"] == {"project": {"id": "TRAINING"}}
+    assert "dimensions" not in copied_line
     cdp.evaluate("""Object.defineProperty(navigator, 'clipboard', {value: {
       writeText: () => Promise.reject(new Error('Clipboard blocked'))
     }}); true""")
@@ -679,7 +679,14 @@ def check_export_workflow(cdp, base, cookie):
       const json = document.querySelector('[data-preview-json]');
       return json.selectionStart === 0 && json.selectionEnd === json.value.length;
     })()""")
-    assert len(cdp.requests(base + "/api/index.php/export/invoices/1/intacct-preview")) == 1
+    assert len(cdp.requests(base + "/api/index.php/export/invoices/1/intacct-preview")) >= 1
+    cdp.click('[data-preview-close]')
+    assert cdp.evaluate("document.querySelector('[data-preview-content]').hidden")
+    assert cdp.evaluate("document.querySelector('[data-queue-bills] button') !== null")
+    cdp.click('#ap-vendors-tab')
+    assert cdp.evaluate("!document.querySelector('#ap-vendors-panel').hidden")
+    cdp.click('#ap-bills-tab')
+    assert cdp.evaluate("!document.querySelector('#ap-bills-panel').hidden")
     cdp.click("nav [data-dashboard-link]")
     cdp.wait("document.querySelector('#ap-dashboard') !== null")
     cdp.call("Page.navigate", url=base + "/dashboard/index.php?vendor=2")
@@ -687,11 +694,12 @@ def check_export_workflow(cdp, base, cookie):
     cdp.click('[aria-label="View details for INV-004"]')
     cdp.wait("document.querySelector('#ap-detail a[href*=\"invoice=4\"]') !== null")
     cdp.click('#ap-detail a[href*="invoice=4"]')
-    cdp.wait("document.querySelector('[data-preview-export]')?.textContent === 'Copy test JSON'")
-    assert cdp.evaluate("JSON.parse(document.querySelector('[data-preview-json]').value).vendor.id") == "BIRCH"
+    cdp.wait("!document.querySelector('[data-preview-content]').hidden")
+    assert cdp.evaluate("document.querySelector('[data-preview-export]').hidden")
+    assert cdp.evaluate("document.querySelector('[data-preview-json]').value") == ""
     assert cdp.evaluate("document.querySelector('[data-preview-details]').textContent.includes('unresolved')")
     assert cdp.evaluate("!document.querySelector('[data-queue-bills] [data-invoice-id=\"4\"]')")
-    print("Chromium: Dashboard and Export navigation, AP Bill preview, clipboard copy and manual fallback passed.")
+    print("Chromium: Dashboard and Export navigation, AP Bill preview, clipboard copy and unresolved mappings passed.")
 
 
 def check_ready_http(base, cookie):
@@ -722,6 +730,8 @@ def main():
         temporary = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="intelliflow-ap-")))
         for name in ("app", "openapi", "public", "vendor"):
             shutil.copytree(ROOT / name, temporary / name)
+        shutil.copyfile(ROOT / "app/export/tests/master_data_browser_fixture.php",
+                        temporary / "app/master_data/services/IntacctMasterDataService.php")
         (temporary / "storage").mkdir()
         (temporary / "app/bootstrap.php").write_text(
             "<?php require_once __DIR__ . '/export/tests/ap_fixture.php';", encoding="utf8")

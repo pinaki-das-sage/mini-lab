@@ -57,8 +57,8 @@ parameters:
   flag:
     name: flag
     in: query
-    description: ready and intacct_ready select approved, undelivered bills with Intacct vendor and GL mappings, required bill fields, and line amounts that match the subtotal. Exceptions combine the vendor setup, review, aging and retry queues.
-    schema: {type: string, enum: [ready, exceptions, vendor_setup, review, aging, retry, intacct_ready]}
+    description: ready and intacct_ready select approved, undelivered bills with stored vendor and GL mappings, required bill fields, and line amounts that match the subtotal. vendor_pending selects bills meeting the same stored requirements except for vendor synchronization. The export preview additionally verifies identifiers through Master Data. Exceptions combine the vendor setup, review, aging and retry queues.
+    schema: {type: string, enum: [ready, exceptions, vendor_setup, vendor_pending, review, aging, retry, intacct_ready]}
   readyOnly:
     name: ready_only
     in: query
@@ -102,6 +102,7 @@ schemas:
     required: [INVOICE_ID, INVOICE_NUMBER, VENDOR_NAME, STATUS, TOTAL_AMOUNT, CURRENCY_CODE, INVOICE_DATE, DUE_DATE]
     properties:
       INVOICE_ID: {$ref: '#/schemas/id'}
+      VENDOR_ID: {$ref: '#/schemas/id'}
       INVOICE_NUMBER: {type: string}
       VENDOR_NAME: {type: string}
       STATUS: {type: string}

@@ -4,6 +4,7 @@ import { initialState, queryParams, sharedReportFilters } from "./filters.js";
 import { readReportState } from "./report-state.js";
 import { button } from "./tables.js";
 import { createToast } from "./toast.js";
+import { createVendorQueue } from "./vendor-queue.js";
 
 const workflow = document.querySelector("#ap-export-workflow");
 const get = name => workflow.querySelector("[data-" + name + "]");
@@ -24,6 +25,7 @@ const notify = createToast(get("export-toast"), get("export-toast-text"), get("e
 let selection;
 let queueRequest;
 let previewRequest;
+let verifiedBills;
 
 function text(tag, value) {
   return Object.assign(document.createElement(tag), { textContent: value ?? "—" });
@@ -41,7 +43,7 @@ function renderPreview({ invoice, items, ready, validationErrors, payload, manua
   const details = document.createElement("dl");
   for (const [label, value] of [
     ["Vendor", invoice.VENDOR_NAME], ["Vendor code", invoice.VENDOR_CODE],
-    ["Intacct vendor ID", invoice.INTACCT_VENDOR_ID],
+    ["Intacct vendor ID", invoice.RESOLVED_INTACCT_VENDOR_ID],
     ["Reference", invoice.EXTERNAL_REFERENCE],
     ["Bill date", invoice.INVOICE_DATE], ["Due date", invoice.DUE_DATE],
     ["Currency", invoice.CURRENCY_CODE], ["Subtotal", amount(invoice.SUBTOTAL_AMOUNT)],
@@ -63,7 +65,7 @@ function renderPreview({ invoice, items, ready, validationErrors, payload, manua
   for (const item of items) {
     const row = body.insertRow();
     const account = item.ACCOUNT_NUMBER ? [item.ACCOUNT_NUMBER, item.ACCOUNT_NAME].join(" ") : "Unassigned";
-    for (const value of [item.LINE_NUMBER, item.DESCRIPTION, account, item.INTACCT_GL_ACCOUNT_ID, item.PROJECT_CODE, item.TAX_CODE,
+    for (const value of [item.LINE_NUMBER, item.DESCRIPTION, account, item.RESOLVED_INTACCT_GL_ID, item.PROJECT_CODE, item.TAX_CODE,
       item.QUANTITY, amount(item.UNIT_PRICE), amount(item.LINE_AMOUNT)]) {
       row.insertCell().textContent = value ?? "—";
     }
@@ -94,6 +96,7 @@ async function selectInvoice(id) {
   previewRequest = new AbortController();
   const { signal } = previewRequest;
   selection = id;
+  get("preview-close").hidden = false;
   get("export-toast-close").click();
   list.querySelectorAll("button").forEach(control => control.setAttribute("aria-pressed", String(control.dataset.invoiceId === id)));
   json.value = "";
@@ -109,6 +112,33 @@ async function selectInvoice(id) {
   }
 }
 
+async function verifiedCandidates(flag, signal) {
+  const source = await feeder;
+  const params = queryParams(state);
+  params.set('flag', flag);
+  params.delete('ready_only');
+  params.set('page', '1');
+  const first = await source.loadInvoices(params, signal);
+  const invoices = [...first.invoices];
+  for (let page = 2; page <= first.pages; page++) {
+    params.set('page', String(page));
+    invoices.push(...(await source.loadInvoices(params, signal)).invoices);
+  }
+  const result = [];
+  for (let offset = 0; offset < invoices.length; offset += 4) {
+    const batch = invoices.slice(offset, offset + 4);
+    const previews = await Promise.all(batch.map(invoice => source.loadPreview(String(invoice.INVOICE_ID), signal)));
+    batch.forEach((invoice, index) => {
+      const preview = previews[index];
+      if (flag === 'intacct_ready' ? preview.ready : !preview.vendorMappingResolved && preview.validationErrors.length === 1) result.push(invoice);
+    });
+  }
+  return result;
+}
+
+const vendorQueue = createVendorQueue(workflow, signal => verifiedCandidates('vendor_pending', signal), notify,
+  async () => { verifiedBills = undefined; await loadQueue(); if (selection) await selectInvoice(selection); });
+
 async function loadQueue() {
   queueRequest?.abort();
   queueRequest = new AbortController();
@@ -116,11 +146,16 @@ async function loadQueue() {
   get("queue").setAttribute("aria-busy", "true");
   get("queue-previous").disabled = get("queue-next").disabled = true;
   get("queue-empty").hidden = true;
+  if (!verifiedBills) { list.replaceChildren(); get("queue-pagination").hidden = true; }
   message("queue", "Loading bills…");
   try {
-    const params = queryParams(state);
-    params.set("ready_only", "1");
-    const { invoices, total, page, pages } = await (await feeder).loadInvoices(params, signal);
+    const bills = verifiedBills ?? await verifiedCandidates('intacct_ready', signal);
+    if (signal.aborted) return;
+    verifiedBills = bills;
+    const total = verifiedBills.length;
+    const pages = Math.max(1, Math.ceil(total / 15));
+    const page = Math.min(state.page, pages);
+    const invoices = verifiedBills.slice((page - 1) * 15, page * 15);
     if (signal.aborted) return;
     state.page = page;
     list.replaceChildren(...invoices.map(invoice => {
@@ -175,11 +210,42 @@ exportButton.addEventListener("click", async () => {
 });
 
 get("queue-refresh").addEventListener("click", () => {
+  verifiedBills = undefined;
   if (selection) selectInvoice(selection);
   loadQueue();
+  vendorQueue.load();
+});
+get("preview-close").addEventListener("click", () => {
+  previewRequest?.abort();
+  selection = undefined;
+  json.value = "";
+  previewContent.hidden = true;
+  get("preview-close").hidden = true;
+  previewTitle.textContent = "JSON payload preview";
+  message("preview", "Select an AP Bill request to preview its details.");
+  list.querySelectorAll("button").forEach(control => control.setAttribute("aria-pressed", "false"));
+});
+const tabs = [...workflow.querySelectorAll('[role="tab"]')];
+function selectTab(tab) {
+  for (const item of tabs) {
+    const active = item === tab;
+    item.setAttribute('aria-selected', String(active));
+    item.tabIndex = active ? 0 : -1;
+    workflow.querySelector('[data-panel="' + item.dataset.tab + '"]').hidden = !active;
+  }
+}
+tabs.forEach((tab, index) => {
+  tab.addEventListener('click', () => selectTab(tab));
+  tab.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+    selectTab(next); next.focus();
+  });
 });
 get("queue-previous").addEventListener("click", () => { state.page--; loadQueue(); });
 get("queue-next").addEventListener("click", () => { state.page++; loadQueue(); });
 loadQueue();
+vendorQueue.load();
 const requestedInvoice = new URLSearchParams(location.search).get("invoice");
 if (requestedInvoice && /^[1-9][0-9]{0,11}$/.test(requestedInvoice)) selectInvoice(requestedInvoice);

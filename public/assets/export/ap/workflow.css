@@ -1,6 +1,8 @@
 .page-shell:has(> #ap-export-workflow) { width: min(1360px, calc(100% - 3rem)); }
 #ap-export-workflow [hidden] { display: none; }
 .ap-export-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
+.ap-export-tabs { display: flex; gap: .5rem; margin: 1rem 0; border-bottom: 1px solid var(--ap-border, #d8e2df); }
+.ap-export-tabs [aria-selected=true] { border-bottom: 3px solid var(--ap-accent); font-weight: 700; }
 .ap-export-bills { display: grid; gap: .55rem; padding: 0; list-style: none; }
 .ap-export-bills li { overflow-wrap: anywhere; }
 .ap-export-bills li > div { flex: 1 1 12rem; }

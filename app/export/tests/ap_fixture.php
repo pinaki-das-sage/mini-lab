@@ -16,8 +16,8 @@ final class ApFixture
             $value === null ? null : substr($value, 0, $format === 'YYYY-MM-DD' ? 10 : 19));
         $this->pdo->sqliteCreateFunction('TO_CHAR', static fn($value, string $format, string $nls): ?string =>
             $value === null ? null : number_format((float) $value, 2, '.', ''), 3);
-        $this->pdo->sqliteCreateFunction('REGEXP_LIKE', static fn(string $value, string $pattern, string $flags): int =>
-            (int) preg_match('/' . $pattern . '/D', $value), 3);
+        $this->pdo->sqliteCreateFunction('REGEXP_LIKE', static fn(?string $value, string $pattern, string $flags): int =>
+            $value === null ? 0 : (int) preg_match('/' . $pattern . '/D' . ($flags === 'i' ? 'i' : ''), $value), 3);
         $this->pdo->sqliteCreateFunction('TRUNC', static function (string $value, string $bucket): string {
             $date = new DateTimeImmutable($value);
             return match ($bucket) {

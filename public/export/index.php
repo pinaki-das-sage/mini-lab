@@ -36,4 +36,5 @@ intelliFlowRender('export/workflow.tpl', [
     'title' => 'Ready to export',
     'export_page' => 'export',
     'feeder_config' => json_encode($config, JSON_THROW_ON_ERROR),
+    'can_sync_vendors' => intelliFlowCan($user, 'vendors', 'read') && intelliFlowCan($user, 'vendors', 'create'),
 ]);
