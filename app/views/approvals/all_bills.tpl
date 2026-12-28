@@ -35,7 +35,7 @@ Purpose: Bill approvals, All bills section: every bill, shared by all employees,
         <footer class="bill-card__footer">
           <a class="bill-card__link" href="{$base_path|escape}/approvals/index.php?view=detail&amp;id={$invoice.id|escape:'url'}">View details</a>
           <div class="bill-card__buttons">
-            {if $invoice.upload_id !== null && ($invoice.status === 'EXTRACTED' || $invoice.status === 'REJECTED') && $can_submit && ($user.role === 'admin' || $invoice.upload_owner_id == $user.id)}
+            {if $invoice.upload_id !== null && ($invoice.status === 'EXTRACTED' || $invoice.status === 'REJECTED') && $can_submit}
             <a class="button button--small button--secondary" href="{$base_path|escape}/ingestion/index.php?upload_id={$invoice.upload_id|escape:'url'}&amp;mode=edit">Edit</a>
             {/if}
             {if ($invoice.status === 'EXTRACTED' || $invoice.status === 'REJECTED') && $can_send_bill}
@@ -65,7 +65,7 @@ Purpose: Bill approvals, All bills section: every bill, shared by all employees,
             <td{if $invoice.gl_status} class="bill-card__gl--{$invoice.gl_status|lower|escape}"{/if}>{$invoice.gl_status|default:'—'|escape}</td>
             <td class="bill-table__actions">
               <a class="bill-card__link" href="{$base_path|escape}/approvals/index.php?view=detail&amp;id={$invoice.id|escape:'url'}">View details</a>
-              {if $invoice.upload_id !== null && ($invoice.status === 'EXTRACTED' || $invoice.status === 'REJECTED') && $can_submit && ($user.role === 'admin' || $invoice.upload_owner_id == $user.id)}
+              {if $invoice.upload_id !== null && ($invoice.status === 'EXTRACTED' || $invoice.status === 'REJECTED') && $can_submit}
               <a class="button button--small button--secondary" href="{$base_path|escape}/ingestion/index.php?upload_id={$invoice.upload_id|escape:'url'}&amp;mode=edit">Edit</a>
               {/if}
               {if ($invoice.status === 'EXTRACTED' || $invoice.status === 'REJECTED') && $can_send_bill}
