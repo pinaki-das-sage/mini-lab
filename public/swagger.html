@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>IntelliFlow Hub - Ingestion API</title>
+  <title>IntelliFlow Hub - API Documentation</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.34.1/swagger-ui.css">
   <style>
     .swagger-ui .auth-wrapper,
@@ -20,7 +20,7 @@
   <main>
     <header class="swagger-ui">
       <div class="wrapper">
-        <h1>IntelliFlow Hub - Ingestion API</h1>
+        <h1>IntelliFlow Hub - API Documentation</h1>
         <p id="swagger-session-status" role="status">Checking sign-in status…</p>
         <h3>Authentication</h3>
         <details id="swagger-sign-in" class="opblock opblock-post">
@@ -36,12 +36,19 @@
             <p id="swagger-sign-in-error" role="alert"></p>
           </form>
         </details>
-        <p id="swagger-status" role="status">Loading the Ingestion API specification…</p>
+        <p><label>API specification
+          <select id="swagger-specification">
+            <option value="./docs/index.php/spec/openapi.yaml">Complete API</option>
+            <option value="./docs/index.php/spec/master_data/openapi.yaml">Master Data</option>
+            <option value="./docs/index.php/spec/ingestion/openapi.yaml" selected>Ingestion</option>
+            <option value="./docs/index.php/spec/approvals/openapi.yaml">Approvals</option>
+            <option value="./docs/index.php/spec/export/openapi.yaml">Export</option>
+          </select>
+        </label></p>
+        <p id="swagger-status" role="status">Loading the API specification…</p>
       </div>
     </header>
-    <div id="swagger-ui"
-         data-spec-url="./docs/index.php/spec/ingestion/openapi.yaml"
-         data-spec-prefix="./docs/index.php/spec/"></div>
+    <div id="swagger-ui" data-spec-prefix="./docs/index.php/spec/"></div>
     <noscript>Enable JavaScript to explore the API specifications.</noscript>
   </main>
 </body>

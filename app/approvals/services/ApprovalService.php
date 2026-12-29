@@ -18,6 +18,8 @@ final class ApprovalNotFoundException extends ApprovalException {}
 final class ApprovalStaleException extends ApprovalException {}
 /** The user is not allowed to take this decision. */
 final class ApprovalForbiddenException extends ApprovalException {}
+/** Sage Intacct could not be reached, so vendor and GL account activity could not be checked. */
+final class ApprovalUnavailableException extends ApprovalException {}
 /** The request or the invoice data is invalid; errors lists one message per problem. */
 final class ApprovalValidationException extends ApprovalException
 {
@@ -41,11 +43,14 @@ final class ApprovalService
     private $db;
     private ApprovalDecisionService $decisions;
 
-    /** @param OracleDatabase|object $db Any adapter with the OracleDatabase method set (tests use SQLite). */
-    public function __construct($db)
+    /**
+     * @param OracleDatabase|object $db Any adapter with the OracleDatabase method set (tests use SQLite).
+     * @param ApprovalMasterData|null $masterData Where vendor and GL account activity is read; defaults to Sage Intacct.
+     */
+    public function __construct($db, private ?ApprovalMasterData $masterData = null)
     {
         $this->db = $db;
-        $this->decisions = new ApprovalDecisionService($db);
+        $this->decisions = new ApprovalDecisionService($db, $masterData);
     }
 
     /**
@@ -142,7 +147,7 @@ final class ApprovalService
     public function invoices(array $user): array
     {
         $this->requireRead($user);
-        return self::camelKeys((new ApprovalInvoiceReader($this->db))->listAll());
+        return self::camelKeys((new ApprovalInvoiceReader($this->db, $this->masterData))->listAll());
     }
 
     /**
@@ -153,7 +158,7 @@ final class ApprovalService
     public function invoiceDetail(array $user, int $invoiceId): array
     {
         $this->requireRead($user);
-        $detail = (new ApprovalInvoiceReader($this->db))->detail($invoiceId);
+        $detail = (new ApprovalInvoiceReader($this->db, $this->masterData))->detail($invoiceId);
         if ($detail === []) { throw new ApprovalNotFoundException('The invoice does not exist.'); }
         if (!ApprovalAccess::canViewInvoice($user, $detail['invoice']['created_by'])) {
             throw new ApprovalForbiddenException('You are not allowed to view this invoice.');
@@ -228,6 +233,7 @@ final class ApprovalService
             'not_found' => new ApprovalNotFoundException($result['message']),
             'stale' => new ApprovalStaleException($result['message']),
             'forbidden' => new ApprovalForbiddenException($result['message']),
+            'master_data_unavailable' => new ApprovalUnavailableException($result['message']),
             'gl_errors', 'reason_required', 'reason_too_long', 'invalid' => new ApprovalValidationException($result['message'], $result['warnings']),
             default => new RuntimeException('Approval decision failed: ' . $result['message']),
         };

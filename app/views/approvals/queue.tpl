@@ -7,6 +7,7 @@ Purpose: Level approvals screen: one section per approval level the user holds, 
 <div class="page-heading"><div><p class="eyebrow">Bill approvals</p><h1>{$title|escape}</h1></div></div>
 {include file='approvals/bills_tabs.tpl' active_view=$active_view}
 {include file='approvals/flash.tpl'}
+{include file='approvals/master_data_notice.tpl'}
 {foreach $sections as $section}
 <h2>Awaiting level {$section.level|escape} Approvals</h2>
 <div class="card">
@@ -27,10 +28,10 @@ Purpose: Level approvals screen: one section per approval level the user holds, 
         <span class="bill-card__status bill-card__status--pending_approval">Awaiting level {$section.level|escape}</span>
       </header>
       <dl class="bill-card__meta">
-        <div><dt>Vendor</dt><dd>{$invoice.vendor_name|escape}</dd></div>
+        <div><dt>Vendor</dt><dd>{$invoice.vendor_name|escape}{if $invoice.vendor_ok === false} <span class="bill-vendor--bad">({$invoice.vendor_status|escape})</span>{/if}</dd></div>
         <div><dt>Total</dt><dd class="bill-card__total">{$invoice.total_amount|escape} {$invoice.currency_code|escape}</dd></div>
         {if $section.level == 2}<div><dt>Approved at level 1 by</dt><dd>{$invoice.level1_by|default:'Unknown'|escape}{if $invoice.level1_at} <span class="hint">({$invoice.level1_at|escape})</span>{/if}</dd></div>{/if}
-        <div><dt>GL coding</dt><dd{if $invoice.line_count > 0} class="bill-card__gl--{if $invoice.gl_ready}active{else}inactive{/if}"{/if}>{if $invoice.line_count == 0}—{elseif $invoice.gl_ready}Active{else}Inactive{/if}</dd></div>
+        <div><dt>GL coding</dt><dd{if $invoice.line_count > 0 && $invoice.gl_status !== 'Unavailable'} class="bill-card__gl--{if $invoice.gl_ready}active{else}inactive{/if}"{/if}>{if $invoice.line_count == 0}—{elseif $invoice.gl_status === 'Unavailable'}Unavailable{elseif $invoice.gl_ready}Active{else}Inactive{/if}</dd></div>
       </dl>
       <footer class="bill-card__footer">
         <span class="hint">ID {$invoice.id|escape}</span>
@@ -52,12 +53,12 @@ Purpose: Level approvals screen: one section per approval level the user holds, 
         {foreach $section.invoices as $invoice}
           <tr>
             <td><strong>{$invoice.invoice_number|escape}</strong><br><span class="hint">Bill ID {$invoice.id|escape}</span></td>
-            <td>{$invoice.vendor_name|escape}</td>
+            <td>{$invoice.vendor_name|escape}{if $invoice.vendor_ok === false} <span class="bill-vendor--bad">({$invoice.vendor_status|escape})</span>{/if}</td>
             <td>{$invoice.total_amount|escape} {$invoice.currency_code|escape}</td>
             <td>{$invoice.submitted_by|escape}</td>
             <td>{$invoice.waiting_since|escape}<br><span class="hint">Levels needed {$invoice.required_levels|escape}</span></td>
             {if $section.level == 2}<td>{$invoice.level1_by|default:'Unknown'|escape}{if $invoice.level1_at} <span class="hint">({$invoice.level1_at|escape})</span>{/if}</td>{/if}
-            <td{if $invoice.line_count > 0} class="bill-card__gl--{if $invoice.gl_ready}active{else}inactive{/if}"{/if}>{if $invoice.line_count == 0}—{elseif $invoice.gl_ready}Active{else}Inactive{/if}</td>
+            <td{if $invoice.line_count > 0 && $invoice.gl_status !== 'Unavailable'} class="bill-card__gl--{if $invoice.gl_ready}active{else}inactive{/if}"{/if}>{if $invoice.line_count == 0}—{elseif $invoice.gl_status === 'Unavailable'}Unavailable{elseif $invoice.gl_ready}Active{else}Inactive{/if}</td>
             <td class="bill-table__actions">
               <form method="post" action="{$base_path|escape}/approvals/index.php"><input type="hidden" name="csrf" value="{$csrf|escape}"><input type="hidden" name="action" value="open_detail"><input type="hidden" name="invoice_id" value="{$invoice.id|escape}"><button type="submit" class="button button--small button--secondary">Review</button></form>
             </td>

@@ -10,20 +10,50 @@ require_once dirname(__DIR__, 2) . '/services/ApprovalService.php';
 
 ini_set('error_log', sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'intelliflow_approval_decisions_test.log');
 
+/** Stands in for Sage Intacct: GL-1 and GL-2 are active, GL-3 is inactive, vendor V-1 is active. Set $down to simulate an outage. */
+final class ApprovalTestMasterData implements ApprovalMasterData
+{
+    public bool $down = false;
+    public array $glStatuses = ['GL-1' => 'ACTIVE', 'GL-2' => 'ACTIVE', 'GL-3' => 'INACTIVE'];
+    public array $vendorStatuses = ['V-1' => 'ACTIVE'];
+    public int $liveCalls = 0;
+
+    public function glAccountStatuses(array $keys, bool $live): array
+    {
+        return $this->answer($this->glStatuses, $keys, $live);
+    }
+
+    public function vendorStatuses(array $keys, bool $live): array
+    {
+        return $this->answer($this->vendorStatuses, $keys, $live);
+    }
+
+    private function answer(array $statuses, array $keys, bool $live): array
+    {
+        if ($this->down) { throw new ApprovalMasterDataUnavailableException('Sage Intacct is currently unreachable.'); }
+        $this->liveCalls += $live ? 1 : 0;
+        $answer = [];
+        foreach ($keys as $key) { $answer[$key] = $statuses[$key] ?? null; }
+        return $answer;
+    }
+}
+
 /** This test adapter is not an Oracle substitute: it strips FOR UPDATE and does not run Oracle check constraints. */
 final class ApprovalTestDatabase
 {
     public PDO $pdo;
+    public ApprovalTestMasterData $masterData;
     private int $sequence = 5000;
 
-    /** Seeds GL accounts 1 and 2 (active), 3 (inactive) and vendor 1. */
+    /** Seeds GL accounts 1 and 2 (active in Sage Intacct), 3 (inactive) and vendor 1 (active). */
     public function __construct()
     {
+        $this->masterData = new ApprovalTestMasterData();
         $this->pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_CASE => PDO::CASE_UPPER]);
         foreach ([
             'CREATE TABLE APP_USERS (USER_ID INTEGER PRIMARY KEY, USERNAME TEXT NOT NULL, DISPLAY_NAME TEXT NOT NULL)',
-            'CREATE TABLE GL_ACCOUNTS (GL_ACCOUNT_ID INTEGER PRIMARY KEY, IS_ACTIVE TEXT NOT NULL)',
-            'CREATE TABLE VENDORS (VENDOR_ID INTEGER PRIMARY KEY, VENDOR_NAME TEXT NOT NULL)',
+            'CREATE TABLE GL_ACCOUNTS (GL_ACCOUNT_ID INTEGER PRIMARY KEY, INTACCT_GL_ACCOUNT_ID TEXT)',
+            'CREATE TABLE VENDORS (VENDOR_ID INTEGER PRIMARY KEY, VENDOR_NAME TEXT NOT NULL, INTACCT_VENDOR_ID TEXT)',
             "CREATE TABLE INVOICES (INVOICE_ID INTEGER PRIMARY KEY, VENDOR_ID INTEGER NOT NULL, INVOICE_NUMBER TEXT NOT NULL, INVOICE_DATE TEXT NOT NULL, DUE_DATE TEXT,
                 CURRENCY_CODE TEXT NOT NULL DEFAULT 'USD', STATUS TEXT NOT NULL, TOTAL_AMOUNT REAL NOT NULL, CREATED_BY INTEGER, REQUIRED_APPROVAL_LEVELS INTEGER,
                 CURRENT_APPROVAL_LEVEL INTEGER NOT NULL DEFAULT 0, UPDATED_AT TEXT)",
@@ -33,8 +63,8 @@ final class ApprovalTestDatabase
             "CREATE TABLE INVOICE_UPLOADS (UPLOAD_ID INTEGER PRIMARY KEY, UPLOADED_BY INTEGER, ORIGINAL_FILENAME TEXT NOT NULL, STORED_FILENAME TEXT NOT NULL,
                 MIME_TYPE TEXT NOT NULL, FILE_SIZE_BYTES INTEGER NOT NULL, STATUS TEXT NOT NULL, TEXT_SOURCE TEXT, OCR_CONFIDENCE REAL, RAW_TEXT TEXT,
                 EXTRACTION_JSON TEXT, INVOICE_ID INTEGER, CREATED_AT TEXT)",
-            "INSERT INTO GL_ACCOUNTS (GL_ACCOUNT_ID, IS_ACTIVE) VALUES (1, 'Y'), (2, 'Y'), (3, 'N')",
-            "INSERT INTO VENDORS (VENDOR_ID, VENDOR_NAME) VALUES (1, 'Acme Supplies')",
+            "INSERT INTO GL_ACCOUNTS (GL_ACCOUNT_ID, INTACCT_GL_ACCOUNT_ID) VALUES (1, 'GL-1'), (2, 'GL-2'), (3, 'GL-3')",
+            "INSERT INTO VENDORS (VENDOR_ID, VENDOR_NAME, INTACCT_VENDOR_ID) VALUES (1, 'Acme Supplies', 'V-1')",
         ] as $statement) {
             $this->pdo->exec($statement);
         }

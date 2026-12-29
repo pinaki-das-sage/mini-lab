@@ -62,6 +62,8 @@ function intelliFlowApprovalsApi(ApprovalService $service, string $method, strin
         return [409, ['error' => $error->getMessage()]];
     } catch (ApprovalForbiddenException $error) {
         return [403, ['error' => $error->getMessage()]];
+    } catch (ApprovalUnavailableException $error) {
+        return [503, ['error' => $error->getMessage()]];
     }
 }
 

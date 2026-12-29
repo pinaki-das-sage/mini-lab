@@ -19,6 +19,22 @@ function approvalsCheck(bool $value, string $message): void
     if (!$value) { throw new RuntimeException($message); }
 }
 
+/** Stands in for Sage Intacct: GL-1 and GL-2 are active, GL-3 is inactive, vendor V-1 is active. */
+final class SubmitTestMasterData implements ApprovalMasterData
+{
+    public function glAccountStatuses(array $keys, bool $live): array
+    {
+        $known = ['GL-1' => 'ACTIVE', 'GL-2' => 'ACTIVE', 'GL-3' => 'INACTIVE'];
+        return array_combine($keys, array_map(static fn (string $key): ?string => $known[$key] ?? null, $keys));
+    }
+
+    public function vendorStatuses(array $keys, bool $live): array
+    {
+        return array_combine($keys, array_map(static fn (string $key): ?string => $key === 'V-1' ? 'ACTIVE' : null, $keys));
+    }
+}
+$masterData = new SubmitTestMasterData();
+
 /** Not an Oracle substitute: SQLite strips FOR UPDATE and does not run Oracle check constraints. */
 final class ApprovalTestDatabase
 {
@@ -31,8 +47,8 @@ final class ApprovalTestDatabase
         $this->db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_CASE => PDO::CASE_UPPER]);
         foreach ([
             'CREATE TABLE APP_USERS (USER_ID INTEGER PRIMARY KEY, USERNAME TEXT NOT NULL, DISPLAY_NAME TEXT NOT NULL, USER_ROLE TEXT NOT NULL, IS_ACTIVE TEXT NOT NULL)',
-            'CREATE TABLE VENDORS (VENDOR_ID INTEGER PRIMARY KEY, VENDOR_NAME TEXT NOT NULL)',
-            'CREATE TABLE GL_ACCOUNTS (GL_ACCOUNT_ID INTEGER PRIMARY KEY, ACCOUNT_NUMBER TEXT NOT NULL, ACCOUNT_NAME TEXT NOT NULL, IS_ACTIVE TEXT NOT NULL)',
+            'CREATE TABLE VENDORS (VENDOR_ID INTEGER PRIMARY KEY, VENDOR_NAME TEXT NOT NULL, INTACCT_VENDOR_ID TEXT)',
+            'CREATE TABLE GL_ACCOUNTS (GL_ACCOUNT_ID INTEGER PRIMARY KEY, ACCOUNT_NUMBER TEXT NOT NULL, ACCOUNT_NAME TEXT NOT NULL, INTACCT_GL_ACCOUNT_ID TEXT)',
             'CREATE TABLE INVOICES (INVOICE_ID INTEGER PRIMARY KEY, VENDOR_ID INTEGER NOT NULL, INVOICE_NUMBER TEXT NOT NULL, INVOICE_DATE TEXT, DUE_DATE TEXT, CURRENCY_CODE TEXT, '
                 . 'SUBTOTAL_AMOUNT REAL, TAX_AMOUNT REAL, TOTAL_AMOUNT REAL NOT NULL, STATUS TEXT NOT NULL, CREATED_BY INTEGER, REQUIRED_APPROVAL_LEVELS INTEGER, '
                 . 'CURRENT_APPROVAL_LEVEL INTEGER NOT NULL DEFAULT 0, CREATED_AT TEXT, UPDATED_AT TEXT)',
@@ -97,8 +113,8 @@ function approvalDb(): ApprovalTestDatabase
         $db->execute('INSERT INTO APP_USERS (USER_ID, USERNAME, DISPLAY_NAME, USER_ROLE, IS_ACTIVE) VALUES (:id, :username, :name, :role, :active)',
             ['id' => $user['id'], 'username' => $user['username'], 'name' => $user['display_name'], 'role' => $user['role'], 'active' => 'Y']);
     }
-    $db->execute("INSERT INTO VENDORS (VENDOR_ID, VENDOR_NAME) VALUES (1, 'Acme')");
-    $db->execute("INSERT INTO GL_ACCOUNTS (GL_ACCOUNT_ID, ACCOUNT_NUMBER, ACCOUNT_NAME, IS_ACTIVE) VALUES (1, '6000', 'Office', 'Y'), (2, '6100', 'Travel', 'Y'), (3, '6200', 'Old', 'N')");
+    $db->execute("INSERT INTO VENDORS (VENDOR_ID, VENDOR_NAME, INTACCT_VENDOR_ID) VALUES (1, 'Acme', 'V-1')");
+    $db->execute("INSERT INTO GL_ACCOUNTS (GL_ACCOUNT_ID, ACCOUNT_NUMBER, ACCOUNT_NAME, INTACCT_GL_ACCOUNT_ID) VALUES (1, '6000', 'Office', 'GL-1'), (2, '6100', 'Travel', 'GL-2'), (3, '6200', 'Old', 'GL-3')");
     return $db;
 }
 
@@ -219,7 +235,7 @@ approvalsCheck((new ApprovalSubmitService($db))->threshold() === '500', 'Thresho
 // GL validator: every case.
 $db = approvalDb();
 seedInvoice($db, 1, 'EXTRACTED', 100.0, 1);
-$validator = new GlCodingValidator($db);
+$validator = new GlCodingValidator($db, $masterData);
 approvalsCheck($validator->validate(1) === [['line_number' => 0, 'error' => 'Invoice has no lines']], 'An invoice with no lines must fail.');
 approvalsCheck($validator->validate(404) === [['line_number' => 0, 'error' => 'Invoice has no lines']], 'A missing invoice has no lines.');
 seedLine($db, 101, 1, 1, 1);
@@ -267,7 +283,7 @@ seedLog($db, 13, 'SUBMITTED', 1, 'alice', 1);
 seedLog($db, 13, 'REJECTED', 1, 'approver', 3, 'old reason');
 seedLog($db, 13, 'SUBMITTED', 1, 'alice', 1);
 seedLog($db, 13, 'REJECTED', 2, 'approver', 3, 'wrong GL');
-$reader = new ApprovalInvoiceReader($db);
+$reader = new ApprovalInvoiceReader($db, $masterData);
 $all = $reader->listAll();
 approvalsCheck(array_column($all, 'id') === [14, 13, 12, 11, 30, 20, 10], 'All bills must list every bill, whoever uploaded it, newest update first.');
 approvalsCheck(array_column($all, 'status_label') === ['Approved', 'Rejected', 'Partially approved', 'Submitted', 'Submitted', 'Extracted', 'Extracted'], 'Status labels are wrong.');
@@ -305,20 +321,20 @@ approvalsCheck(ApprovalInvoiceReader::statusLabel('EXPORTED') === 'EXPORTED', 'A
 seedLine($db, 131, 13, 1, 1);
 seedLine($db, 132, 13, 2, 3);
 seedLine($db, 133, 13, 3, null);
-$detail = approvalInvoiceDetail(13, $db);
+$detail = approvalInvoiceDetail(13, $db, $masterData);
 approvalsCheck($detail['invoice']['id'] === 13 && $detail['invoice']['vendor_name'] === 'Acme' && $detail['invoice']['submitted_by'] === 'alice', 'Invoice header is wrong.');
 approvalsCheck($detail['invoice']['status_label'] === 'Rejected' && $detail['invoice']['rejection'] === ['level' => 2, 'reason' => 'wrong GL'], 'Detail must show the latest rejection reason.');
-approvalsCheck(approvalInvoiceDetail(20, $db)['invoice']['rejection'] === null, 'A bill that is not rejected has no rejection reason.');
+approvalsCheck(approvalInvoiceDetail(20, $db, $masterData)['invoice']['rejection'] === null, 'A bill that is not rejected has no rejection reason.');
 approvalsCheck($detail['lines'][0]['gl_account_number'] === '6000' && $detail['lines'][0]['gl_active'] === true && $detail['lines'][1]['gl_active'] === false && $detail['lines'][2]['gl_account_id'] === null, 'Detail lines are wrong.');
 approvalsCheck(count($detail['submissions']) === 2 && $detail['submissions'][0]['number'] === 1 && $detail['submissions'][1]['number'] === 2, 'History must group into submissions.');
 approvalsCheck(!$detail['submissions'][0]['expanded'] && $detail['submissions'][1]['expanded'], 'Only the latest submission must be expanded.');
 approvalsCheck(array_column($detail['submissions'][0]['entries'], 'action') === ['SUBMITTED', 'REJECTED'] && $detail['submissions'][0]['entries'][1]['comments'] === 'old reason', 'Submission 1 entries are wrong.');
 seedLog($db, 14, 'APPROVED', 1, 'approver', 3);
-$legacyHistory = approvalInvoiceDetail(14, $db);
+$legacyHistory = approvalInvoiceDetail(14, $db, $masterData);
 approvalsCheck(count($legacyHistory['submissions']) === 1 && $legacyHistory['submissions'][0]['number'] === null && $legacyHistory['submissions'][0]['expanded'], 'History without a SUBMITTED row needs one unnumbered group.');
-$legacy = approvalInvoiceDetail(30, $db);
+$legacy = approvalInvoiceDetail(30, $db, $masterData);
 approvalsCheck($legacy['invoice']['submitted_by'] === null && $legacy['submissions'] === [], 'A bill that was never submitted through the app must still open, with no history.');
-approvalsCheck(approvalInvoiceDetail(999, $db) === [], 'A missing invoice must return an empty detail.');
+approvalsCheck(approvalInvoiceDetail(999, $db, $masterData) === [], 'A missing invoice must return an empty detail.');
 
 // Bills are shared; admin passes every approval level, others need their flag.
 $noInvoiceAccess = approvalUser(6, 'outsider');

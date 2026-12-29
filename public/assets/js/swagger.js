@@ -1,16 +1,17 @@
 (async () => {
   const root = document.querySelector("#swagger-ui");
   const status = document.querySelector("#swagger-status");
+  const selector = document.querySelector("#swagger-specification");
   const sessionStatus = document.querySelector("#swagger-session-status");
   const signIn = document.querySelector("#swagger-sign-in");
   const signInForm = document.querySelector("#swagger-sign-in-form");
   const signInError = document.querySelector("#swagger-sign-in-error");
-  const specUrl = new URL(root.dataset.specUrl, window.location.href);
   const specPrefix = new URL(root.dataset.specPrefix, window.location.href);
   const apiUrl = new URL("./ingestion/index.php/api", window.location.href);
-  const usersApiUrl = new URL("./api/index.php", window.location.href);
+  const appApiUrl = new URL("./api/index.php", window.location.href);
   const sessionUrl = new URL("./api/index.php/session", window.location.href);
   const documents = new Map();
+  let selection = 0;
 
   function showSessionStatus(user) {
     sessionStatus.textContent = user
@@ -67,6 +68,8 @@
         signInError.textContent = "Sign in succeeded, but the session could not be established.";
       } else {
         signIn.open = false;
+        documents.clear();
+        showSelected();
       }
     } catch (error) {
       signInError.textContent = "Could not sign in or check the session. Please try again.";
@@ -115,11 +118,9 @@
       const method = (request.method ?? "GET").toUpperCase();
       const ingestionRequest = url.origin === apiUrl.origin &&
         (url.pathname === apiUrl.pathname || url.pathname.startsWith(apiUrl.pathname + "/"));
-      const usersRequest = url.origin === usersApiUrl.origin &&
-        (url.pathname === usersApiUrl.pathname + "/users" ||
-         url.pathname.startsWith(usersApiUrl.pathname + "/users/") ||
-         url.pathname === usersApiUrl.pathname + "/objects");
-      if (ingestionRequest || usersRequest) {
+      const appApiRequest = url.origin === appApiUrl.origin &&
+        (url.pathname === appApiUrl.pathname || url.pathname.startsWith(appApiUrl.pathname + "/"));
+      if (ingestionRequest || appApiRequest) {
         request.userFetch = async (resource, options) => {
           const headers = new Headers(options?.headers || {});
           if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
@@ -146,15 +147,28 @@
     },
   });
 
-  try {
-    const response = await fetchDocument(specUrl);
-    if (!response.ok) throw new Error("HTTP " + response.status);
-    const document = await response.text();
-    ui.specActions.updateUrl(specUrl.href);
-    ui.specActions.updateSpec(document);
-    ui.specActions.updateLoadingStatus("success");
-    status.textContent = "";
-  } catch (error) {
-    status.textContent = "Could not load the Ingestion API specification (" + error.message + ").";
+  async function showSelected() {
+    const current = ++selection;
+    const url = new URL(selector.value, window.location.href);
+    status.textContent = "Loading the " + selector.selectedOptions[0].textContent + " specification…";
+    try {
+      const response = await fetchDocument(url);
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const document = await response.text();
+      if (current !== selection) return;
+      ui.errActions?.clear?.({ source: "resolver" });
+      ui.specActions.updateUrl(url.href);
+      ui.specActions.updateSpec(document);
+      ui.specActions.updateLoadingStatus("success");
+      status.textContent = "";
+    } catch (error) {
+      if (current === selection) {
+        status.textContent = "Could not load the " + selector.selectedOptions[0].textContent +
+          " specification (" + error.message + "). Sign in with an account that can read it.";
+      }
+    }
   }
+
+  selector.addEventListener("change", showSelected);
+  await showSelected();
 })();

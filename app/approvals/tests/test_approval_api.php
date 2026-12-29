@@ -10,7 +10,7 @@ require_once __DIR__ . '/support/approval_test_support.php';
 require_once dirname(__DIR__) . '/api/routes.php';
 
 $db = new ApprovalTestDatabase();
-$service = new ApprovalService($db);
+$service = new ApprovalService($db, $db->masterData);
 $creator = approvalUser(10, 'creator', []);
 $levelOne = approvalUser(20, 'level.one', [1]);
 $otherOne = approvalUser(21, 'other.one', [1]);

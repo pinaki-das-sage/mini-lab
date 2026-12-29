@@ -12,6 +12,7 @@ final class IntacctMasterDataService
         'term.id', 'currency', 'status',
     ];
     private const ACCOUNT = 'general-ledger/account';
+    private const ACCOUNT_FIELDS = ['key', 'id', 'name', 'accountType', 'normalBalance', 'closingType', 'status', 'href'];
     private const SUCCESS = 'Success';
     private const FAILURE = 'Vendor synchronization failed';
     private const PENDING = 'PENDING: Sage Intacct synchronization is awaiting confirmation.';
@@ -133,7 +134,7 @@ final class IntacctMasterDataService
         $rows = [];
         foreach ($this->intacct->queryForListing(
             self::ACCOUNT,
-            ['key', 'id', 'name', 'accountType', 'normalBalance', 'closingType', 'status', 'href'],
+            self::ACCOUNT_FIELDS,
             $refresh
         ) as $record) {
             $row = $this->accountRow($record);
@@ -154,6 +155,51 @@ final class IntacctMasterDataService
     {
         $record = $this->intacct->get(self::ACCOUNT, $key);
         return $this->accountRow($record) + ['details' => $this->intacct->publicDetails($record)];
+    }
+
+    /**
+     * Sage Intacct status (ACTIVE, ACTIVE_NON_POSTING or INACTIVE) per GL account key; null when the key does not exist.
+     * $live reads each key from Sage Intacct; otherwise the cached account list is used.
+     *
+     * @param list<string> $keys
+     * @return array<string, ?string>
+     */
+    public function glAccountStatuses(array $keys, bool $live): array
+    {
+        return $this->statusesByKey(self::ACCOUNT, self::ACCOUNT_FIELDS, $keys, $live);
+    }
+
+    /**
+     * Same as glAccountStatuses() for vendors.
+     *
+     * @param list<string> $keys
+     * @return array<string, ?string>
+     */
+    public function vendorStatuses(array $keys, bool $live): array
+    {
+        return $this->statusesByKey(self::VENDOR, self::VENDOR_FIELDS, $keys, $live);
+    }
+
+    private function statusesByKey(string $object, array $fields, array $keys, bool $live): array
+    {
+        $keys = array_values(array_unique(array_map('strval', $keys)));
+        $statuses = [];
+        $listing = $live || $keys === [] ? [] : $this->intacct->queryForListing($object, $fields, false);
+        foreach ($keys as $key) {
+            $record = null;
+            if ($live && IntacctClient::validKey($key)) {
+                try {
+                    $record = $this->intacct->get($object, $key);
+                } catch (IntacctException $error) {
+                    if ($error->httpStatus !== 404) { throw $error; }
+                }
+            } elseif (!$live) {
+                $record = $listing[$key] ?? null;
+            }
+            $statuses[$key] = $record === null ? null
+                : $this->status($this->text($this->intacct->publicDetails($record)->status ?? null));
+        }
+        return $statuses;
     }
 
     public function syncVendor(int $id): array

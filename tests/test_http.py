@@ -88,9 +88,11 @@ def main():
                 raise RuntimeError('PHP server did not start.')
             assert status == 200 and '<h1>Sign in</h1>' in page and '/assets/css/app.css' in page
             status, swagger_page = request(admin, base, '/swagger.html')
-            assert status == 200 and 'IntelliFlow Hub - Ingestion API' in swagger_page
+            assert status == 200 and 'IntelliFlow Hub - API Documentation' in swagger_page
             assert 'swagger-ui-bundle.js' in swagger_page and './assets/js/swagger.js' in swagger_page
-            assert 'data-spec-url="./docs/index.php/spec/ingestion/openapi.yaml"' in swagger_page
+            assert 'id="swagger-specification"' in swagger_page
+            for spec_path in ('openapi.yaml', 'master_data/openapi.yaml', 'ingestion/openapi.yaml', 'approvals/openapi.yaml', 'export/openapi.yaml'):
+                assert './docs/index.php/spec/' + spec_path in swagger_page
             assert request(admin, base, '/openapi/index.php/export/ap.yaml')[0] == 401
             spec_admin = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
             assert request(spec_admin, base, '/api/index.php/session', 'POST',

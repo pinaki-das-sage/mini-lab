@@ -83,6 +83,7 @@ Purpose: Approval invoice page: styled invoice detail, readable by every employe
 <a class="rv-back" href="{$base_path|escape}/approvals/index.php?view=all">&larr; All bills</a>
 {/if}
 {include file='approvals/flash.tpl'}
+{include file='approvals/master_data_notice.tpl' master_data_error=$detail.invoice.master_data_error}
 {include file='approvals/invoice_detail.tpl' detail=$detail buttons=$buttons|default:''}
 {if !empty($decide_level)}{include file='approvals/decision.tpl' level=$decide_level detail=$detail}{/if}
 </div>

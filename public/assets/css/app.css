@@ -232,6 +232,8 @@ th, td { padding: .7rem; border-bottom: 1px solid #dfe5f0; }
 /* GL account status, in the theme's success and danger colours. */
 .bill-card__meta .bill-card__gl--active { color: #1e5c3a; }
 .bill-card__meta .bill-card__gl--inactive { color: #a62938; }
+.bill-table .bill-card__gl--active { color: #1e5c3a; }
+.bill-table .bill-card__gl--inactive, .bill-vendor--bad { color: #a62938; font-weight: 600; }
 
 /* Cards / List view toggle on the bills pages. */
 .view-toggle { display: inline-flex; width: max-content; margin: 0 0 1rem auto; border: 1px solid #c9d3e3; border-radius: .4rem; overflow: hidden; }

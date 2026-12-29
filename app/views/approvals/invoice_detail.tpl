@@ -12,7 +12,7 @@ Callers check access first. Styles live in invoice.tpl.
 <section class="rv-head">
 <div>
 <h1>{$inv.invoice_number|escape}</h1>
-<p class="rv-sub">{$inv.vendor_name|escape}</p>
+<p class="rv-sub">{$inv.vendor_name|escape}{if $inv.vendor_ok === false} <span class="rv-gl rv-gl--bad">Vendor: {$inv.vendor_status|escape}</span>{/if}</p>
 <p style="margin:10px 0 0"><span class="rv-badge rv-badge--{$inv.status|lower|replace:'_':'-'|escape}">{$inv.status_text|escape}</span></p>
 {if $req > 0 && $inv.status != 'REJECTED'}
 <ul class="rv-steps">
@@ -32,7 +32,7 @@ Callers check access first. Styles live in invoice.tpl.
 <div><dt>Invoice number</dt><dd>{$inv.invoice_number|escape}</dd></div>
 <div><dt>Invoice ID</dt><dd>{$inv.id|escape}</dd></div>
 <div><dt>External reference</dt><dd{if empty($inv.external_reference)} class="is-empty"{/if}>{$inv.external_reference|default:'None'|escape}</dd></div>
-<div><dt>Vendor</dt><dd>{$inv.vendor_name|escape}</dd></div>
+<div><dt>Vendor</dt><dd>{$inv.vendor_name|escape}{if $inv.vendor_ok === false} <span class="rv-gl rv-gl--bad">{$inv.vendor_status|escape}</span>{elseif $inv.vendor_ok === null} <span class="rv-gl rv-gl--warn">Status unavailable</span>{/if}</dd></div>
 <div><dt>Invoice date</dt><dd>{$inv.invoice_date|default:''|escape}</dd></div>
 <div><dt>Due date</dt><dd{if empty($inv.due_date)} class="is-empty"{/if}>{$inv.due_date|default:'None'|escape}</dd></div>
 <div><dt>Currency</dt><dd>{$inv.currency_code|escape}</dd></div>
@@ -81,8 +81,7 @@ Callers check access first. Styles live in invoice.tpl.
 <td>{$line.line_number|escape}</td>
 <td>{$line.description|escape}</td>
 <td class="num">{$line.amount|escape}</td>
-<td>{if $line.gl_account_id === null}<span class="rv-gl rv-gl--bad">Not coded</span>{elseif $line.gl_account_number === null}<span class="rv-gl rv-gl--bad">Unknown account</span>{elseif $line.gl_active === false}<span class="rv-gl rv-gl--bad">{$line.gl_account_number|escape} {$line.gl_account_name|escape} (inactive)</span>
-{$line.gl_account_number|escape} {$line.gl_account_name|escape} (inactive)</span>{else}<span class="rv-gl">{$line.gl_account_number|escape} {$line.gl_account_name|escape}</span>{/if}</td>
+<td>{if $line.gl_account_id === null}<span class="rv-gl rv-gl--bad">Not coded</span>{elseif $line.gl_account_number === null}<span class="rv-gl rv-gl--bad">Unknown account</span>{elseif $line.gl_active === false}<span class="rv-gl rv-gl--bad">{$line.gl_account_number|escape} {$line.gl_account_name|escape} ({$line.gl_state|escape})</span>{elseif $line.gl_active === null}<span class="rv-gl rv-gl--warn">{$line.gl_account_number|escape} {$line.gl_account_name|escape} (status unavailable)</span>{else}<span class="rv-gl">{$line.gl_account_number|escape} {$line.gl_account_name|escape}</span>{/if}</td>
 </tr>
 {foreachelse}
 <tr><td colspan="4">This invoice has no lines.</td></tr>

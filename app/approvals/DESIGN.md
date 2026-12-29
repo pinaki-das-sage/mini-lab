@@ -129,7 +129,7 @@ For every decision:
 2. `beginTransaction()`.
 3. `SELECT ... FROM INVOICES WHERE INVOICE_ID = :id FOR UPDATE`.
 4. Confirm status and level are still what the transition expects. Otherwise roll back with a "stale action" message.
-5. Check rules: every line has an active GL account (approve), reason present (reject).
+5. Check rules: the vendor and every line's GL account exist in Sage Intacct and are active, read live through the master data service (approve), reason present (reject). If Sage Intacct cannot be reached, the approval is refused and nothing changes.
 6. `UPDATE INVOICES` with named binds.
 7. Insert exactly one `APPROVAL_LOGS` row.
 8. `commit()`. On any error, `rollback()` and show a safe retry message.
@@ -139,7 +139,7 @@ Bulk approve runs this once per invoice, each in its own transaction, and report
 ### 8.3 Tests
 
 - Allowed transition succeeds with exactly one log row. Disallowed transition changes nothing.
-- Approve with a missing or inactive GL account fails with line errors.
+- Approve with a missing, unlinked, unknown or inactive GL account, or an inactive vendor, fails with line errors. An unreachable Sage Intacct refuses the approval.
 - Reject without a reason (or whitespace only) fails.
 - Level 2 cannot act before level 1 approves in the current cycle, and never sees invoices <= X.
 - Total <= X is APPROVED after level 1. Total > X waits for level 2.

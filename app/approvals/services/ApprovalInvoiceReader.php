@@ -8,15 +8,29 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/ApprovalMasterDataStatus.php';
+
 final class ApprovalInvoiceReader
 {
     private const LATEST_REJECTION_JOIN =
         'LEFT JOIN (SELECT INVOICE_ID, MAX(APPROVAL_LOG_ID) AS LOG_ID FROM APPROVAL_LOGS WHERE ACTION_TYPE = \'REJECTED\' GROUP BY INVOICE_ID) lr '
         . 'ON lr.INVOICE_ID = i.INVOICE_ID LEFT JOIN APPROVAL_LOGS rl ON rl.APPROVAL_LOG_ID = lr.LOG_ID';
 
-    /** @param OracleDatabase|object $db Any adapter with the OracleDatabase method set. */
-    public function __construct(private $db)
+    private ApprovalMasterDataStatus $status;
+
+    /**
+     * @param OracleDatabase|object $db Any adapter with the OracleDatabase method set.
+     * @param ApprovalMasterData|null $masterData Where vendor and GL account activity is read; defaults to Sage Intacct.
+     */
+    public function __construct(private $db, ?ApprovalMasterData $masterData = null)
     {
+        $this->status = new ApprovalMasterDataStatus($masterData);
+    }
+
+    /** Why vendor and GL activity could not be read from Sage Intacct, or null when every lookup worked. */
+    public function masterDataError(): ?string
+    {
+        return $this->status->error();
     }
 
     /** Label shown in the bill lists. */
@@ -44,9 +58,7 @@ final class ApprovalInvoiceReader
             'SELECT i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.INVOICE_DATE, i.TOTAL_AMOUNT, i.CURRENCY_CODE, i.STATUS, '
             . 'sl.MODIFIED_BY AS SUBMITTED_BY, sl.MODIFIED_AT AS SUBMITTED_AT, rl.MODIFIED_BY AS REJECT_BY, rl.COMMENTS AS REJECT_REASON, '
             . '(SELECT MAX(u.UPLOAD_ID) FROM INVOICE_UPLOADS u WHERE u.INVOICE_ID = i.INVOICE_ID AND u.STATUS = \'CONFIRMED\') AS UPLOAD_ID, '
-            . '(SELECT u.UPLOADED_BY FROM INVOICE_UPLOADS u WHERE u.UPLOAD_ID = (SELECT MAX(m.UPLOAD_ID) FROM INVOICE_UPLOADS m WHERE m.INVOICE_ID = i.INVOICE_ID AND m.STATUS = \'CONFIRMED\')) AS UPLOAD_OWNER_ID, '
-            . '(SELECT COUNT(DISTINCT ii.GL_ACCOUNT_ID) FROM INVOICE_ITEMS ii WHERE ii.INVOICE_ID = i.INVOICE_ID) AS GL_COUNT, '
-            . '(SELECT COUNT(DISTINCT ii.GL_ACCOUNT_ID) FROM INVOICE_ITEMS ii JOIN GL_ACCOUNTS ga ON ga.GL_ACCOUNT_ID = ii.GL_ACCOUNT_ID WHERE ii.INVOICE_ID = i.INVOICE_ID AND ga.IS_ACTIVE <> \'Y\') AS GL_INACTIVE_COUNT '
+            . '(SELECT u.UPLOADED_BY FROM INVOICE_UPLOADS u WHERE u.UPLOAD_ID = (SELECT MAX(m.UPLOAD_ID) FROM INVOICE_UPLOADS m WHERE m.INVOICE_ID = i.INVOICE_ID AND m.STATUS = \'CONFIRMED\')) AS UPLOAD_OWNER_ID '
             . 'FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID '
             . 'LEFT JOIN (SELECT INVOICE_ID, MAX(APPROVAL_LOG_ID) AS LOG_ID FROM APPROVAL_LOGS WHERE ACTION_TYPE = \'SUBMITTED\' GROUP BY INVOICE_ID) ls ON ls.INVOICE_ID = i.INVOICE_ID '
             . 'LEFT JOIN APPROVAL_LOGS sl ON sl.APPROVAL_LOG_ID = ls.LOG_ID '
@@ -55,6 +67,8 @@ final class ApprovalInvoiceReader
             . 'AND NOT (i.STATUS IN (\'PENDING_APPROVAL\', \'PARTIALLY_APPROVED\') AND i.REQUIRED_APPROVAL_LEVELS IS NULL) '
             . 'ORDER BY i.UPDATED_AT DESC, i.INVOICE_ID DESC'
         );
+
+        $summaries = $this->status->summarize($this->db, array_column($rows, 'INVOICE_ID'));
 
         return array_map(static fn (array $row): array => [
             'id' => (int) $row['INVOICE_ID'],
@@ -71,7 +85,9 @@ final class ApprovalInvoiceReader
             'submitted_at' => self::dateOnly($row['SUBMITTED_AT']),
             'rejected_by' => $row['STATUS'] === 'REJECTED' ? $row['REJECT_BY'] : null,
             'rejection_reason' => $row['STATUS'] === 'REJECTED' ? (string) $row['REJECT_REASON'] : null,
-            'gl_status' => (int) $row['GL_COUNT'] === 0 ? null : ((int) $row['GL_INACTIVE_COUNT'] === 0 ? 'Active' : 'Inactive'),
+            'gl_status' => $summaries[(int) $row['INVOICE_ID']]['gl_status'],
+            'vendor_status' => $summaries[(int) $row['INVOICE_ID']]['vendor_status'],
+            'vendor_ok' => $summaries[(int) $row['INVOICE_ID']]['vendor_ok'],
         ], $rows);
     }
 
@@ -208,7 +224,7 @@ final class ApprovalInvoiceReader
     public function detail(int $invoiceId): array
     {
         $row = $this->db->selectOne(
-            'SELECT i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, i.INVOICE_DATE, i.DUE_DATE, i.CURRENCY_CODE, i.SUBTOTAL_AMOUNT, '
+            'SELECT i.INVOICE_ID, i.INVOICE_NUMBER, v.VENDOR_NAME, v.INTACCT_VENDOR_ID AS VENDOR_KEY, i.INVOICE_DATE, i.DUE_DATE, i.CURRENCY_CODE, i.SUBTOTAL_AMOUNT, '
             . 'i.TAX_AMOUNT, i.TOTAL_AMOUNT, i.STATUS, i.REQUIRED_APPROVAL_LEVELS, '
             . 'i.CURRENT_APPROVAL_LEVEL, i.UPDATED_AT, rl.APPROVAL_LEVEL AS REJECT_LEVEL, rl.COMMENTS AS REJECT_REASON '
             . 'FROM INVOICES i JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID '
@@ -221,7 +237,7 @@ final class ApprovalInvoiceReader
 
         $lines = $this->db->select(
             'SELECT ii.INVOICE_ITEM_ID, ii.LINE_NUMBER, ii.DESCRIPTION, ii.LINE_AMOUNT, ii.GL_ACCOUNT_ID, '
-            . 'ga.ACCOUNT_NUMBER, ga.ACCOUNT_NAME, ga.IS_ACTIVE AS GL_IS_ACTIVE '
+            . 'ga.ACCOUNT_NUMBER, ga.ACCOUNT_NAME, ga.INTACCT_GL_ACCOUNT_ID AS GL_KEY '
             . 'FROM INVOICE_ITEMS ii LEFT JOIN GL_ACCOUNTS ga ON ga.GL_ACCOUNT_ID = ii.GL_ACCOUNT_ID '
             . 'WHERE ii.INVOICE_ID = :id ORDER BY ii.LINE_NUMBER',
             ['id' => $invoiceId]
@@ -234,11 +250,29 @@ final class ApprovalInvoiceReader
 
         $submitters = array_column(array_filter($logs, static fn (array $log): bool => $log['ACTION_TYPE'] === 'SUBMITTED'), 'MODIFIED_BY');
 
+        $glStatuses = $this->status->glStatuses(array_column($lines, 'GL_KEY'));
+        $vendorKey = ApprovalMasterDataStatus::vendorKey($row['VENDOR_KEY'] ?? null);
+        $vendorStatuses = $this->status->vendorStatuses([$vendorKey]);
+        $unavailable = $this->status->error() !== null;
+        if ($vendorKey === '') {
+            [$vendorLabel, $vendorOk] = ['Not linked to Sage Intacct', false];
+        } elseif ($unavailable) {
+            [$vendorLabel, $vendorOk] = ['Unavailable', null];
+        } elseif (($vendorStatuses[$vendorKey] ?? null) === null) {
+            [$vendorLabel, $vendorOk] = ['Not found in Sage Intacct', false];
+        } else {
+            $vendorOk = ApprovalMasterDataStatus::vendorActive($vendorStatuses[$vendorKey]);
+            $vendorLabel = $vendorOk ? 'Active' : ($vendorStatuses[$vendorKey] === 'INACTIVE' ? 'Inactive' : 'Not active');
+        }
+
         return [
             'invoice' => [
                 'id' => (int) $row['INVOICE_ID'],
                 'invoice_number' => $row['INVOICE_NUMBER'],
                 'vendor_name' => $row['VENDOR_NAME'],
+                'vendor_status' => $vendorLabel,
+                'vendor_ok' => $vendorOk,
+                'master_data_error' => $this->status->error(),
                 'invoice_date' => $row['INVOICE_DATE'],
                 'due_date' => $row['DUE_DATE'],
                 'currency_code' => $row['CURRENCY_CODE'],
@@ -258,16 +292,34 @@ final class ApprovalInvoiceReader
                 'current_level' => (int) $row['CURRENT_APPROVAL_LEVEL'],
                 'updated_at' => $row['UPDATED_AT'],
             ],
-            'lines' => array_map(static fn (array $line): array => [
-                'item_id' => (int) $line['INVOICE_ITEM_ID'],
-                'line_number' => (int) $line['LINE_NUMBER'],
-                'description' => $line['DESCRIPTION'],
-                'amount' => $line['LINE_AMOUNT'],
-                'gl_account_id' => $line['GL_ACCOUNT_ID'] === null ? null : (int) $line['GL_ACCOUNT_ID'],
-                'gl_account_number' => $line['ACCOUNT_NUMBER'],
-                'gl_account_name' => $line['ACCOUNT_NAME'],
-                'gl_active' => $line['GL_IS_ACTIVE'] === null ? null : $line['GL_IS_ACTIVE'] === 'Y',
-            ], $lines),
+            'lines' => array_map(static function (array $line) use ($glStatuses, $unavailable): array {
+                $key = trim((string) ($line['GL_KEY'] ?? ''));
+                $status = $glStatuses[$key] ?? null;
+                if ($line['ACCOUNT_NUMBER'] === null) {
+                    [$state, $active] = [null, null];
+                } elseif ($unavailable) {
+                    [$state, $active] = ['Unavailable', null];
+                } elseif ($key === '') {
+                    [$state, $active] = ['Not linked to Sage Intacct', false];
+                } elseif ($status === null) {
+                    [$state, $active] = ['Not found in Sage Intacct', false];
+                } else {
+                    $active = ApprovalMasterDataStatus::glActive($status);
+                    [$state, $active] = [$active ? 'Active' : 'Inactive', $active];
+                }
+
+                return [
+                    'item_id' => (int) $line['INVOICE_ITEM_ID'],
+                    'line_number' => (int) $line['LINE_NUMBER'],
+                    'description' => $line['DESCRIPTION'],
+                    'amount' => $line['LINE_AMOUNT'],
+                    'gl_account_id' => $line['GL_ACCOUNT_ID'] === null ? null : (int) $line['GL_ACCOUNT_ID'],
+                    'gl_account_number' => $line['ACCOUNT_NUMBER'],
+                    'gl_account_name' => $line['ACCOUNT_NAME'],
+                    'gl_active' => $active,
+                    'gl_state' => $state,
+                ];
+            }, $lines),
             'submissions' => $this->groupSubmissions($logs),
         ];
     }
@@ -307,7 +359,7 @@ final class ApprovalInvoiceReader
 }
 
 /** Loader for the shared detail partial; returns [] when the invoice does not exist. */
-function approvalInvoiceDetail(int $invoiceId, $db = null): array
+function approvalInvoiceDetail(int $invoiceId, $db = null, ?ApprovalMasterData $masterData = null): array
 {
-    return (new ApprovalInvoiceReader($db ?? intelliFlowDatabase()))->detail($invoiceId);
+    return (new ApprovalInvoiceReader($db ?? intelliFlowDatabase(), $masterData))->detail($invoiceId);
 }

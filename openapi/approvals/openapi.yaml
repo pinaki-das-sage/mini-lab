@@ -2,12 +2,28 @@ openapi: 3.1.0
 info:
   title: IntelliFlow Hub Approvals API
   version: 0.1.0
-  description: Operations marked planned are draft contracts and may be unavailable.
+  description: Approval queue, invoice details, submission, and level 1 and level 2 approve and reject operations.
 servers:
   - url: /api/index.php
 paths:
-  /approvals/invoices/{invoiceId}/decision:
-    $ref: './approvals.yaml#/decision'
+  /approvals/queue:
+    $ref: './approvals.yaml#/queue'
+  /approvals/invoices:
+    $ref: './approvals.yaml#/invoices'
+  /approvals/invoices/{invoiceId}:
+    $ref: './approvals.yaml#/invoice'
+  /approvals/invoices/logs/{invoiceId}:
+    $ref: './approvals.yaml#/logs'
+  /approvals/invoices/submit/{invoiceId}:
+    $ref: './approvals.yaml#/submit'
+  /approvals/level1/approve/{invoiceId}:
+    $ref: './approvals.yaml#/level1Approve'
+  /approvals/level1/reject/{invoiceId}:
+    $ref: './approvals.yaml#/level1Reject'
+  /approvals/level2/approve/{invoiceId}:
+    $ref: './approvals.yaml#/level2Approve'
+  /approvals/level2/reject/{invoiceId}:
+    $ref: './approvals.yaml#/level2Reject'
 components:
   securitySchemes:
     sessionCookie:

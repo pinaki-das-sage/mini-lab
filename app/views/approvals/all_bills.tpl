@@ -8,6 +8,7 @@ Purpose: Bill approvals, All bills section: every bill, shared by all employees,
 <div class="page-heading"><div><p class="eyebrow">Bill approvals</p><h1>All bills</h1></div></div>
 {include file='approvals/bills_tabs.tpl' active_view='all'}
 {include file='approvals/flash.tpl'}
+{include file='approvals/master_data_notice.tpl'}
 <div class="card">
   {include file='approvals/bills_filters.tpl' search_hint='Invoice, vendor, status or date'}
   <div class="view-toggle" role="group" aria-label="Bill layout" data-bill-view-toggle data-bill-view-default="list">
@@ -27,7 +28,7 @@ Purpose: Bill approvals, All bills section: every bill, shared by all employees,
           <span class="bill-card__status bill-card__status--{$invoice.status|lower|escape}">{$invoice.status_label|escape}</span>
         </header>
         <dl class="bill-card__meta">
-          <div><dt>Vendor</dt><dd>{$invoice.vendor_name|escape}</dd></div>
+          <div><dt>Vendor</dt><dd>{$invoice.vendor_name|escape}{if $invoice.vendor_ok === false} <span class="bill-vendor--bad">({$invoice.vendor_status|escape})</span>{/if}</dd></div>
           <div><dt>Invoice date</dt><dd>{$invoice.invoice_date|default:'—'|escape}</dd></div>
           <div><dt>Total</dt><dd class="bill-card__total">{$invoice.total_amount|escape} {$invoice.currency_code|escape}</dd></div>
           <div><dt>GL account</dt><dd{if $invoice.gl_status} class="bill-card__gl--{$invoice.gl_status|lower|escape}"{/if}>{$invoice.gl_status|default:'—'|escape}</dd></div>
@@ -57,7 +58,7 @@ Purpose: Bill approvals, All bills section: every bill, shared by all employees,
         {foreach $invoices as $invoice}
           <tr>
             <td><strong>{$invoice.invoice_number|escape}</strong><br><span class="hint">Bill ID {$invoice.id|escape}</span></td>
-            <td>{$invoice.vendor_name|escape}</td>
+            <td>{$invoice.vendor_name|escape}{if $invoice.vendor_ok === false} <span class="bill-vendor--bad">({$invoice.vendor_status|escape})</span>{/if}</td>
             <td>{$invoice.invoice_date|default:'—'|escape}</td>
             <td>{$invoice.total_amount|escape} {$invoice.currency_code|escape}</td>
             <td><span class="bill-card__status bill-card__status--{$invoice.status|lower|escape}">{$invoice.status_label|escape}</span></td>

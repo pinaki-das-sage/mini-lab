@@ -9,7 +9,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/support/approval_test_support.php';
 
 $db = new ApprovalTestDatabase();
-$service = new ApprovalService($db);
+$service = new ApprovalService($db, $db->masterData);
 
 $creator = approvalUser(10, 'creator', [1]);
 $levelOne = approvalUser(20, 'level.one', [1]);

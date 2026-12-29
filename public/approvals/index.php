@@ -149,6 +149,7 @@ try {
             'can_submit' => intelliFlowCan($user, 'invoices', 'update'),
             'can_send_bill' => intelliFlowCan($user, 'invoices', 'create'),
             'approval_levels' => $approvalLevels,
+            'master_data_error' => $reader->masterDataError(),
             'flash' => $flash,
         ]);
         exit;
@@ -187,12 +188,15 @@ try {
         if (!in_array($level, $approvalLevels, true)) {
             approvalsFail($user, 403, 'You do not have access to level ' . $level . ' approvals.');
         }
+        $queueReader = new ApprovalQueueReader($db);
+        $queueInvoices = $queueReader->listForLevel($level);
         intelliFlowRender('approvals/queue.tpl', [
             'user' => $user,
             'title' => 'Awaiting level ' . $level,
-            'sections' => [['level' => $level, 'invoices' => (new ApprovalQueueReader($db))->listForLevel($level)]],
+            'sections' => [['level' => $level, 'invoices' => $queueInvoices]],
             'active_view' => $view,
             'approval_levels' => $approvalLevels,
+            'master_data_error' => $queueReader->masterDataError(),
             'flash' => $flash,
         ]);
         exit;

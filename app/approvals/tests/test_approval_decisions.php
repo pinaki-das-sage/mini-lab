@@ -12,8 +12,8 @@ require_once dirname(__DIR__) . '/services/ApprovalQueueReader.php';
 require_once dirname(__DIR__) . '/services/ApprovalSubmitService.php';
 
 $db = new ApprovalTestDatabase();
-$decisions = new ApprovalDecisionService($db);
-$queue = new ApprovalQueueReader($db);
+$decisions = new ApprovalDecisionService($db, $db->masterData);
+$queue = new ApprovalQueueReader($db, $db->masterData);
 // No override: the threshold comes from app/common/config/approvals.php.
 $submitter = new ApprovalSubmitService($db);
 
@@ -93,6 +93,48 @@ $result = $decisions->approve($approver, 4, 1);
 checkApproval(!$result['ok'] && $result['code'] === 'gl_errors' && snapshot($db, 4) === $before
     && $result['warnings'] === ['Line 1: Missing GL account.', 'Line 2: Inactive GL account.', 'Line 3: Unknown GL account.'],
     'Invalid GL coding must refuse approval with line errors and change nothing.');
+
+// 4b. Vendor and GL activity come from Sage Intacct: an inactive vendor, an unlinked account or an outage blocks approval.
+submitted($db, $submitter, 41, 100.00, $alice);
+$before = snapshot($db, 41);
+$db->masterData->vendorStatuses['V-1'] = 'INACTIVE';
+$result = $decisions->approve($approver, 41, 1);
+checkApproval(!$result['ok'] && $result['code'] === 'gl_errors' && $result['warnings'] === ['Inactive vendor.'] && snapshot($db, 41) === $before,
+    'An inactive vendor must refuse approval and change nothing.');
+$row = array_column((new ApprovalQueueReader($db, $db->masterData))->listForLevel(1), null, 'id')[41];
+checkApproval($row['vendor_ok'] === false && $row['vendor_status'] === 'Inactive' && $row['gl_ready'] === true,
+    'The queue must flag an inactive vendor without touching the GL coding status.');
+$db->masterData->vendorStatuses['V-1'] = 'ACTIVE_NON_POSTING';
+checkApproval($decisions->approve($approver, 41, 1)['warnings'] === ['Vendor is not active in Sage Intacct (ACTIVE_NON_POSTING).'],
+    'A vendor that is not fully active must refuse approval.');
+$db->masterData->vendorStatuses['V-1'] = 'ACTIVE';
+$db->masterData->glStatuses['GL-2'] = 'ACTIVE_NON_POSTING';
+$result = $decisions->approve($approver, 41, 1);
+checkApproval($result['ok'] && $db->status(41) === 'APPROVED', 'A GL account that is active but non-posting must still allow approval.');
+$db->masterData->glStatuses['GL-2'] = 'ACTIVE';
+
+submitted($db, $submitter, 42, 100.00, $alice);
+$before = snapshot($db, 42);
+$db->execute('UPDATE GL_ACCOUNTS SET INTACCT_GL_ACCOUNT_ID = NULL WHERE GL_ACCOUNT_ID = 2');
+$result = $decisions->approve($approver, 42, 1);
+checkApproval(!$result['ok'] && $result['warnings'] === ['Line 2: GL account is not linked to Sage Intacct.'] && snapshot($db, 42) === $before,
+    'A GL account without a Sage Intacct key must refuse approval.');
+$db->execute("UPDATE GL_ACCOUNTS SET INTACCT_GL_ACCOUNT_ID = 'GL-2' WHERE GL_ACCOUNT_ID = 2");
+unset($db->masterData->glStatuses['GL-2']);
+checkApproval($decisions->approve($approver, 42, 1)['warnings'] === ['Line 2: GL account was not found in Sage Intacct.'],
+    'A GL key that Sage Intacct does not know must refuse approval.');
+$db->masterData->glStatuses['GL-2'] = 'ACTIVE';
+
+$db->masterData->down = true;
+$result = $decisions->approve($approver, 42, 1);
+checkApproval(!$result['ok'] && $result['code'] === 'master_data_unavailable' && snapshot($db, 42) === $before,
+    'An unreachable Sage Intacct must refuse approval and change nothing.');
+$outage = new ApprovalQueueReader($db, $db->masterData);
+$row = array_column($outage->listForLevel(1), null, 'id')[42];
+checkApproval($outage->masterDataError() !== null && $row['gl_ready'] === false && $row['vendor_ok'] === null && $row['gl_status'] === 'Unavailable',
+    'The queue must report unknown status, not inactive, during an outage.');
+$db->masterData->down = false;
+checkApproval($decisions->approve($approver, 42, 1)['ok'] === true, 'Approval must work again once Sage Intacct answers.');
 
 // 5. A second decision on the same invoice is refused as stale and writes no second log row.
 $result = $decisions->approve($approver, 1, 1);

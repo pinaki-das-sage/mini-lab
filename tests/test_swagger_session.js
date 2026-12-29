@@ -9,7 +9,12 @@ const elements = Object.fromEntries([
   'swagger-status', 'swagger-session-status', 'swagger-sign-in', 'swagger-sign-in-error',
 ].map(id => [id, { textContent: '', hidden: false }]));
 elements['swagger-ui'] = {
-  dataset: { specUrl: './docs/index.php/spec/ingestion/openapi.yaml', specPrefix: './docs/index.php/spec/' },
+  dataset: { specPrefix: './docs/index.php/spec/' },
+};
+elements['swagger-specification'] = {
+  value: './docs/index.php/spec/ingestion/openapi.yaml',
+  selectedOptions: [{ textContent: 'Ingestion' }],
+  addEventListener() {},
 };
 let submit;
 const button = { disabled: false };
@@ -23,6 +28,7 @@ let csrfSeen = false;
 let swaggerConfig;
 const sessionUrl = 'http://example.test/qa/api/index.php/session';
 const usersUrl = 'http://example.test/qa/api/index.php/users';
+const masterDataUrl = 'http://example.test/qa/api/index.php/master_data/vendors';
 const ingestionUrl = 'http://example.test/qa/ingestion/index.php/api/uploads';
 
 async function fetchMock(resource, options = {}) {
@@ -38,7 +44,7 @@ async function fetchMock(resource, options = {}) {
       ? new Response(JSON.stringify({ user, csrf_token: 'test-csrf' }))
       : new Response('{}', { status: 401 });
   }
-  if (url === usersUrl || url === ingestionUrl) {
+  if (url === usersUrl || url === ingestionUrl || url === masterDataUrl) {
     assert.equal(options.credentials, 'same-origin');
     if (options.method === 'POST') csrfSeen = options.headers.get('X-CSRF-Token') === 'test-csrf';
     return new Response('{}', { status: url === usersUrl && user.role !== 'admin' ? 403 : 200 });
@@ -84,6 +90,10 @@ async function main() {
   const postUpload = await swaggerConfig.requestInterceptor({ url: ingestionUrl, method: 'POST' });
   csrfSeen = false;
   assert.equal((await postUpload.userFetch(ingestionUrl, { method: 'POST' })).status, 200);
+  assert.equal(csrfSeen, true);
+  const postVendor = await swaggerConfig.requestInterceptor({ url: masterDataUrl, method: 'POST' });
+  csrfSeen = false;
+  assert.equal((await postVendor.userFetch(masterDataUrl, { method: 'POST' })).status, 200);
   assert.equal(csrfSeen, true);
   assert.equal(swaggerConfig.plugins[0]().components.curl(), null);
   console.log('Swagger account switching and CSRF checks passed.');

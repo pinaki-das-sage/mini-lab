@@ -25,8 +25,11 @@ final class ApprovalDecisionService
 
     private ApprovalLogRepository $log;
 
-    /** @param OracleDatabase|object $db Any adapter with the OracleDatabase method set (tests use SQLite). */
-    public function __construct(private $db)
+    /**
+     * @param OracleDatabase|object $db Any adapter with the OracleDatabase method set (tests use SQLite).
+     * @param ApprovalMasterData|null $masterData Where vendor and GL account activity is read; defaults to Sage Intacct.
+     */
+    public function __construct(private $db, private ?ApprovalMasterData $masterData = null)
     {
         $this->log = new ApprovalLogRepository($db);
     }
@@ -126,9 +129,16 @@ final class ApprovalDecisionService
                 return $this->abort($invoiceId, $number, 'forbidden', 'You do not have permission to decide at approval level ' . $level . '.');
             }
             if ($action === ApprovalTransitions::APPROVE) {
+                try {
+                    $problems = (new GlCodingValidator($this->db, $this->masterData))->validate($invoiceId);
+                } catch (ApprovalMasterDataUnavailableException $error) {
+                    error_log('Approval blocked for invoice ' . $invoiceId . ': ' . $error->getMessage());
+                    return $this->abort($invoiceId, $number, 'master_data_unavailable',
+                        'Sage Intacct could not be reached to check the vendor and GL accounts of invoice ' . $number . '. Try again shortly.');
+                }
                 $lineErrors = array_map(
                     static fn (array $error): string => $error['line_number'] > 0 ? 'Line ' . $error['line_number'] . ': ' . $error['error'] . '.' : $error['error'] . '.',
-                    (new GlCodingValidator($this->db))->validate($invoiceId)
+                    $problems
                 );
                 if ($lineErrors !== []) {
                     return $this->abort($invoiceId, $number, 'gl_errors', 'Fix the GL coding before approving invoice ' . $number . '.', $lineErrors);

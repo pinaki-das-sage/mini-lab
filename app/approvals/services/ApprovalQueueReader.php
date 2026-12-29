@@ -7,6 +7,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/ApprovalMasterDataStatus.php';
+
 final class ApprovalQueueReader
 {
     /** Fixed SQL per level; the level number never reaches the SQL text. */
@@ -15,9 +17,21 @@ final class ApprovalQueueReader
         2 => "i.STATUS = 'PARTIALLY_APPROVED' AND i.CURRENT_APPROVAL_LEVEL = 1 AND i.REQUIRED_APPROVAL_LEVELS = 2",
     ];
 
-    /** @param OracleDatabase|object $db Any adapter with the OracleDatabase method set (tests use SQLite). */
-    public function __construct(private $db)
+    private ApprovalMasterDataStatus $status;
+
+    /**
+     * @param OracleDatabase|object $db Any adapter with the OracleDatabase method set (tests use SQLite).
+     * @param ApprovalMasterData|null $masterData Where vendor and GL account activity is read; defaults to Sage Intacct.
+     */
+    public function __construct(private $db, ?ApprovalMasterData $masterData = null)
     {
+        $this->status = new ApprovalMasterDataStatus($masterData);
+    }
+
+    /** Why vendor and GL activity could not be read from Sage Intacct on the last call, or null. */
+    public function masterDataError(): ?string
+    {
+        return $this->status->error();
     }
 
     /**
@@ -40,7 +54,7 @@ final class ApprovalQueueReader
                     sl.MODIFIED_BY AS SUBMITTED_BY, TO_CHAR(i.UPDATED_AT, 'YYYY-MM-DD HH24:MI') AS WAITING_SINCE,
                     a1.MODIFIED_BY AS LEVEL1_BY, TO_CHAR(a1.MODIFIED_AT, 'YYYY-MM-DD HH24:MI') AS LEVEL1_AT,
                     COALESCE(li.LINE_COUNT, 0) AS LINE_COUNT, COALESCE(li.LINES_TOTAL, 0) AS LINES_TOTAL,
-                    COALESCE(li.UNCODED_LINES, 0) AS UNCODED_LINES, COALESCE(li.INACTIVE_LINES, 0) AS INACTIVE_LINES
+                    COALESCE(li.UNCODED_LINES, 0) AS UNCODED_LINES
              FROM INVOICES i
              JOIN VENDORS v ON v.VENDOR_ID = i.VENDOR_ID
              LEFT JOIN APPROVAL_LOGS sl ON sl.APPROVAL_LOG_ID = (SELECT MAX(s.APPROVAL_LOG_ID) FROM APPROVAL_LOGS s
@@ -50,19 +64,23 @@ final class ApprovalQueueReader
              LEFT JOIN (SELECT ii.INVOICE_ID,
                                COUNT(*) AS LINE_COUNT,
                                SUM(ii.LINE_AMOUNT) AS LINES_TOTAL,
-                               SUM(CASE WHEN ii.GL_ACCOUNT_ID IS NULL THEN 1 ELSE 0 END) AS UNCODED_LINES,
-                               SUM(CASE WHEN ga.IS_ACTIVE <> 'Y' THEN 1 ELSE 0 END) AS INACTIVE_LINES
+                               SUM(CASE WHEN ii.GL_ACCOUNT_ID IS NULL THEN 1 ELSE 0 END) AS UNCODED_LINES
                         FROM INVOICE_ITEMS ii
-                        LEFT JOIN GL_ACCOUNTS ga ON ga.GL_ACCOUNT_ID = ii.GL_ACCOUNT_ID
                         GROUP BY ii.INVOICE_ID) li ON li.INVOICE_ID = i.INVOICE_ID
              WHERE " . self::WAITING[$level] . '
              ORDER BY i.UPDATED_AT, i.INVOICE_ID'
         );
 
-        return array_map(static function (array $row) use ($level): array {
+        $summaries = $this->status->summarize(
+            $this->db,
+            array_map(static fn (array $row): int => (int) $row['INVOICE_ID'], $rows)
+        );
+
+        return array_map(static function (array $row) use ($level, $summaries): array {
             $lineCount = (int) $row['LINE_COUNT'];
             $uncoded = (int) $row['UNCODED_LINES'];
-            $inactive = (int) $row['INACTIVE_LINES'];
+            $summary = $summaries[(int) $row['INVOICE_ID']];
+            $inactive = $summary['bad_lines'];
 
             return [
                 'id' => (int) $row['INVOICE_ID'],
@@ -79,8 +97,11 @@ final class ApprovalQueueReader
                 'lines_total' => number_format((float) $row['LINES_TOTAL'], 2, '.', ','),
                 'uncoded_lines' => $uncoded,
                 'inactive_lines' => $inactive,
-                // Approval needs at least one line and every line coded to an active GL account.
+                // Approval needs at least one line and every line coded to an account that is active in Sage Intacct.
                 'gl_ready' => $lineCount > 0 && $uncoded === 0 && $inactive === 0,
+                'gl_status' => $summary['gl_status'],
+                'vendor_status' => $summary['vendor_status'],
+                'vendor_ok' => $summary['vendor_ok'],
             ];
         }, $rows);
     }

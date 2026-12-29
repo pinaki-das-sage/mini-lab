@@ -253,7 +253,7 @@ level1Approve:
             schema:
               $ref: '../common/errors.yaml#/Error'
       '422':
-        description: GL coding errors on the invoice. Problems are listed in errors.
+        description: The vendor or a GL account is missing, not linked to Sage Intacct, not found or not active in Sage Intacct. Problems are listed in errors.
         content:
           application/json:
             schema:
@@ -264,6 +264,12 @@ level1Approve:
                 errors: {type: array, items: {type: string}}
       '500':
         $ref: '../common/errors.yaml#/ServerError'
+      '503':
+        description: Sage Intacct could not be reached, so the vendor and GL accounts could not be checked. Nothing was changed.
+        content:
+          application/json:
+            schema:
+              $ref: '../common/errors.yaml#/Error'
 level1Reject:
   parameters:
     - name: invoiceId
@@ -359,8 +365,24 @@ level2Approve:
         $ref: '../common/errors.yaml#/Error'
       '409':
         $ref: '../common/errors.yaml#/Error'
+      '422':
+        description: The vendor or a GL account is missing, not linked to Sage Intacct, not found or not active in Sage Intacct. Problems are listed in errors.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [error]
+              properties:
+                error: {type: string}
+                errors: {type: array, items: {type: string}}
       '500':
         $ref: '../common/errors.yaml#/ServerError'
+      '503':
+        description: Sage Intacct could not be reached, so the vendor and GL accounts could not be checked. Nothing was changed.
+        content:
+          application/json:
+            schema:
+              $ref: '../common/errors.yaml#/Error'
 level2Reject:
   parameters:
     - name: invoiceId
